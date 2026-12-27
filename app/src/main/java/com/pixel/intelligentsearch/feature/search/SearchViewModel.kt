@@ -52,7 +52,9 @@ data class DirectAction(
     /** When true, tapping this suggestion automatically dismisses it once executed. */
     val autoDismissOnClick: Boolean = false,
     /** Clean query string when [intent] came from [webSearchLaunch], so fallback routing never uses decorated subtitles. */
-    val webSearchQuery: String? = null
+    val webSearchQuery: String? = null,
+    /** Run right after this one by the same tap: "timer 10 min and text Sam I'm late". */
+    val then: DirectAction? = null
 )
 
 @androidx.compose.runtime.Immutable
@@ -134,6 +136,8 @@ data class SearchUiState(
     val liveAnswer: com.pixel.intelligentsearch.core.answers.LiveAnswer? = null,
     /** The query whose instant-answer lookup has finished, with [liveAnswer] or with nothing to show. */
     val liveAnswerSettled: String? = null,
+    /** The forecast or translation shown before this query, which "tomorrow" or "in french" may be about. */
+    val liveAnswerSubject: com.pixel.intelligentsearch.core.answers.LiveAnswerSubject? = null,
     /** The file type the query names ("pdf invoice"), which [files] are limited to; null when there is none. */
     val fileTypeFilter: com.pixel.intelligentsearch.core.data.FileTypeGroup? = null,
     /**
@@ -167,6 +171,25 @@ data class SearchUiState(
                 miniInstrument == null && compoundModeRequest == null &&
                 (liveAnswer as? com.pixel.intelligentsearch.core.answers.LiveAnswer.Definition)?.query != query
         }
+
+    /** What [query] asks to be answered inline: by its own words, else as a follow-up to the answer before it. */
+    fun liveQuestion(query: String): com.pixel.intelligentsearch.core.answers.LiveAnswerQuery? =
+        com.pixel.intelligentsearch.core.answers.LiveAnswerParser.parse(query) ?: followUp(query)
+
+    /** [query] as the web needs it: a follow-up like "tomorrow" says the place it means. */
+    fun webQueryFor(query: String): String {
+        if (com.pixel.intelligentsearch.core.answers.LiveAnswerParser.parse(query) != null) return query
+        val weather = followUp(query) as? com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Weather ?: return query
+        return listOfNotNull(
+            "weather",
+            weather.place,
+            "tomorrow".takeIf { weather.day == com.pixel.intelligentsearch.core.answers.ForecastDay.TOMORROW }
+        ).joinToString(" ")
+    }
+
+    private fun followUp(query: String) = com.pixel.intelligentsearch.core.answers.LiveAnswerFollowUp.read(
+        query, liveAnswerSubject, android.os.SystemClock.elapsedRealtime()
+    )
 }
 
 /**
@@ -233,6 +256,9 @@ internal val AppItem.inPrivateSpace: Boolean get() = isPrivateProfile || profile
 
 /** How long typing must pause before a query is spell checked for "Did you mean". */
 private const val SPELLING_PAUSE_MS = 450L
+
+/** How long deleting a question's words may take before what is left of it counts as a question of its own. */
+private const val DELETING_WORDS_MS = 10_000L
 
 /** Instant answers the device works out from the query's own words, which a "Did you mean" could only get wrong. */
 private val COMPUTED_ANSWER_TYPES = setOf("currency", "conversion", "date", "time", "random", "storage", "ip")
@@ -1466,7 +1492,7 @@ class SearchViewModel @Inject constructor(
         query: String,
         scoped: Boolean = scopedQueryFor(query) != null,
         question: com.pixel.intelligentsearch.core.answers.LiveAnswerQuery? =
-            if (scoped) null else com.pixel.intelligentsearch.core.answers.LiveAnswerParser.parse(query)
+            if (scoped) null else _uiState.value.liveQuestion(query)
     ): LiveAnswerRequest? =
         question
             ?.takeIf { !scoped && (_queryConfirmed.value || !asksServer(it)) }
@@ -1503,9 +1529,31 @@ class SearchViewModel @Inject constructor(
             com.pixel.intelligentsearch.core.search.SearchScope.SETTINGS -> true
         }
 
+    /**
+     * Remembers the forecast or translation shown for [previousQuery] as the query changes, for a follow-up. While its
+     * words are being deleted ("weather austin" on its way to nothing) the whole question stays the subject.
+     */
+    private fun keepLiveAnswerSubject(previousQuery: String) {
+        val state = _uiState.value
+        val question = liveAnswerRequests.value?.question ?: return
+        if (state.liveAnswer == null || state.liveAnswer.query != previousQuery) return
+        if (question !is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Weather &&
+            question !is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Translate
+        ) return
+        val kept = state.liveAnswerSubject
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (kept != null && now - kept.shownAtMs < DELETING_WORDS_MS &&
+            kept.query.length > previousQuery.length && kept.query.startsWith(previousQuery)
+        ) return
+        _uiState.update {
+            it.copy(liveAnswerSubject = com.pixel.intelligentsearch.core.answers.LiveAnswerSubject(question, previousQuery, now))
+        }
+    }
+
     private fun updateQuery(newQuery: String) {
         val previousQuery = _uiState.value.query
         val queryChanged = newQuery != previousQuery
+        if (queryChanged) keepLiveAnswerSubject(previousQuery)
         val normalizedChanged = normalizeRemoteQuery(newQuery) != normalizeRemoteQuery(previousQuery)
         // Suggestions fetched for another normalized query no longer count as this one's answer.
         if (normalizedChanged) {
@@ -1581,7 +1629,7 @@ class SearchViewModel @Inject constructor(
         val parsedBang = bangs.parseBangQuery(newQuery)
         val scoped = scopedQueryFor(newQuery) { parsedBang }
         val parsedLiveAnswer = if (scoped == null) {
-            com.pixel.intelligentsearch.core.answers.LiveAnswerParser.parse(newQuery)
+            _uiState.value.liveQuestion(newQuery)
         } else null
         val previousLiveRequest = liveAnswerRequests.value
         val nextLiveRequest = liveAnswerRequestFor(newQuery, scoped = scoped != null, question = parsedLiveAnswer)
@@ -1874,24 +1922,24 @@ class SearchViewModel @Inject constructor(
             // sees what Enter will set. It comes first in the subtitle: a long title or large text cuts the words after
             // it, never when.
             fun setFor(atMs: Long) = com.pixel.intelligentsearch.core.util.Durations.dayAndTime(atMs, System.currentTimeMillis(), is24Hour)
-            unifiedResults.parsedIntent?.let { intent ->
+            suspend fun rowFor(intent: com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent): DirectAction =
                 when (intent) {
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.CalendarEvent -> {
-                        directActions.add(DirectAction("Add Calendar Event", "${setFor(intent.startMillis)} · ${intent.title}", "calendar", intent.intent))
+                        DirectAction("Add Calendar Event", "${setFor(intent.startMillis)} · ${intent.title}", "calendar", intent.intent)
                     }
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.Alarm -> {
                         val alarmLabel = intent.intent.getStringExtra(android.provider.AlarmClock.EXTRA_MESSAGE)
                             ?.takeIf { it.isNotBlank() && !it.equals("Alarm", ignoreCase = true) }
                         val alarmSub = if (alarmLabel != null) "${setFor(intent.ringsAtMillis)} · $alarmLabel" else setFor(intent.ringsAtMillis)
-                        directActions.add(DirectAction("Set Alarm", alarmSub, "alarm", intent.intent))
+                        DirectAction("Set Alarm", alarmSub, "alarm", intent.intent)
                     }
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.Timer -> {
                         // Named as the short phrasing names it ("Start 10 min Timer"), so the same timer reads the same.
                         val length = com.pixel.intelligentsearch.core.util.Durations.short(intent.durationSeconds.toLong())
-                        directActions.add(DirectAction("Start $length Timer", "Clock Timer", "timer", intent.intent))
+                        DirectAction("Start $length Timer", "Clock Timer", "timer", intent.intent)
                     }
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.Reminder -> {
-                        directActions.add(DirectAction("Set Reminder", "${setFor(intent.triggerMillis)} · ${intent.task}", "calendar", intent.intent))
+                        DirectAction("Set Reminder", "${setFor(intent.triggerMillis)} · ${intent.task}", "calendar", intent.intent)
                     }
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.DirectMessage -> {
                         // As the contact's own buttons say it: "Message Mom on WhatsApp" / Telegram / Signal, or plain "Message Mom".
@@ -1900,7 +1948,7 @@ class SearchViewModel @Inject constructor(
                         } else {
                             "Message ${intent.recipientName}"
                         }
-                        directActions.add(DirectAction(title, intent.body, "message", intent.intent, intent.fallbackIntent))
+                        DirectAction(title, intent.body, "message", intent.intent, intent.fallbackIntent)
                     }
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.PhoneCall -> {
                         var callIntent = intent.intent
@@ -1928,15 +1976,20 @@ class SearchViewModel @Inject constructor(
                             }
                         }
 
-                        directActions.add(DirectAction("Call $displayName", displaySubtitle, "phone", callIntent))
+                        DirectAction("Call $displayName", displaySubtitle, "phone", callIntent)
                     }
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.Navigation -> {
-                        directActions.add(DirectAction("Navigate to ${intent.destination}", "Directions", "navigation", intent.intent, intent.fallbackIntent))
+                        DirectAction("Navigate to ${intent.destination}", "Directions", "navigation", intent.intent, intent.fallbackIntent)
                     }
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.MediaPlay -> {
-                        directActions.add(DirectAction("Play ${intent.query}", intent.appName ?: "Music app", "media", intent.intent, intent.fallbackIntent))
+                        DirectAction("Play ${intent.query}", intent.appName ?: "Music app", "media", intent.intent, intent.fallbackIntent)
                     }
                 }
+            val chained = unifiedResults.thenIntent != null
+            unifiedResults.parsedIntent?.let { intent ->
+                val row = rowFor(intent)
+                val next = unifiedResults.thenIntent?.let { rowFor(it) }
+                directActions.add(if (next == null) row else chainedRow(row, next))
             }
 
             // Enter runs a timer, alarm or reminder the query asks for, and only when nothing about it was guessed (THE
@@ -1945,7 +1998,8 @@ class SearchViewModel @Inject constructor(
             val parsedRow = directActions.firstOrNull()
             var enterAction: DirectAction? = null
             var guessedAction: DirectAction? = null
-            when (val parsed = unifiedResults.parsedIntent) {
+            // Two actions at once are always a tap: the second may call or write to someone.
+            if (chained) guessedAction = parsedRow else when (val parsed = unifiedResults.parsedIntent) {
                 is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.Timer -> enterAction = parsedRow
                 is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.Alarm ->
                     if (parsed.certain) enterAction = parsedRow else guessedAction = parsedRow
@@ -2068,7 +2122,7 @@ class SearchViewModel @Inject constructor(
             } else null
 
             val q = typed.lowercase(java.util.Locale.ROOT)
-            val question = if (hasPrecomputedLiveAnswerQuery) precomputedLiveAnswerQuery else com.pixel.intelligentsearch.core.answers.LiveAnswerParser.parse(newQuery)
+            val question = if (hasPrecomputedLiveAnswerQuery) precomputedLiveAnswerQuery else _uiState.value.liveQuestion(newQuery)
             val unitConv = mathResult as? com.pixel.intelligentsearch.core.search.MathematicalExpressionEngine.MathEvaluationResult.UnitConversion
             // Date arithmetic is calculation too, so it follows the Calculator switch.
             val dateAnswer = unifiedResults.dateAnswer.takeIf { settings.searchCalculator }
@@ -2265,6 +2319,17 @@ class SearchViewModel @Inject constructor(
             }
         }
     }
+
+    /**
+     * [first] and [next] as one row that says both. The clock app sets the first without opening, as the tap on a row
+     * naming it is the user's yes; the second opens as it does alone.
+     */
+    private fun chainedRow(first: DirectAction, next: DirectAction): DirectAction = first.copy(
+        title = "${first.title}, Then ${next.title}",
+        subtitle = if (first.iconType == "alarm") "${first.subtitle}, then ${next.subtitle}" else next.subtitle,
+        intent = first.intent?.let { android.content.Intent(it).putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true) },
+        then = next
+    )
 
     private suspend fun mergeFileContentHits(
         filenameMatches: List<FileItem>,

@@ -338,6 +338,8 @@ class UnifiedSearchCoordinator @Inject constructor(
         val query: String,
         val mathResult: MathematicalExpressionEngine.MathEvaluationResult? = null,
         val parsedIntent: NaturalLanguageIntentParser.ParsedIntent? = null,
+        /** The second action of "timer 10 min and text Sam I'm late", run right after [parsedIntent]. */
+        val thenIntent: NaturalLanguageIntentParser.ParsedIntent? = null,
         /** "15 min", "7:30am", "laundry in 2 hrs": the short phrasing's action, when nothing else reads the query. */
         val shortAction: ShortActionPhrasing.Suggestion? = null,
         val dateAnswer: DateMathEngine.DateAnswer? = null,
@@ -1897,14 +1899,16 @@ class UnifiedSearchCoordinator @Inject constructor(
         val contactLookup: ((String) -> ContactItem?)? = if (includeContacts && prefs[SettingsManager.SEARCH_CONTACTS]) {
             { target -> namedContact(target) }
         } else null
-        val parsedIntent = if (resultsOnly) null else {
+        val readAction = { words: String ->
             NaturalLanguageIntentParser.parse(
-                query,
+                words,
                 contactLookup = contactLookup,
                 is24Hour = is24Hour,
                 isPackageInstalled = NaturalLanguageIntentParser.packageChecker(context)
             )
         }
+        val chain = if (resultsOnly) null else ChainedActions.parse(query, readAction)
+        val parsedIntent = if (resultsOnly) null else chain?.first ?: readAction(query)
         // Only what the full phrasings, the calculator, the converters, date maths and the clock and chance answers
         // leave: "15 min in seconds", "15 min + 5" and "random 1 to 10" stay theirs.
         val shortAction = if (answers && parsedIntent == null && timeAnswer == null && randomAnswer == null) {
@@ -1925,6 +1929,7 @@ class UnifiedSearchCoordinator @Inject constructor(
                 query = query,
                 mathResult = mathResult,
                 parsedIntent = parsedIntent,
+                thenIntent = chain?.second,
                 shortAction = shortAction,
                 dateAnswer = dateAnswer,
                 timeAnswer = timeAnswer,
@@ -2156,6 +2161,7 @@ class UnifiedSearchCoordinator @Inject constructor(
             query = query,
             mathResult = mathResult,
             parsedIntent = parsedIntent,
+            thenIntent = chain?.second,
             shortAction = shortAction,
             dateAnswer = dateAnswer,
             timeAnswer = timeAnswer,

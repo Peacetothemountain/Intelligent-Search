@@ -399,13 +399,18 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                             ep.applicationScope().launch {
                                 if (!enabled) {
                                     ep.fileContentIndex().syncWithSettings(app, pruneRevoked = true)
-                                } else if (ImageTextReader.prepareAndWait(app) == ImageTextReader.Readiness.UNAVAILABLE) {
-                                    withContext(Dispatchers.Main) {
+                                } else when (ImageTextReader.prepareAndWait(app)) {
+                                    ImageTextReader.Readiness.READY -> ep.fileContentIndex().runScheduledIndex(app)
+                                    ImageTextReader.Readiness.DOWNLOADING -> withContext(Dispatchers.Main) {
+                                        // The idle indexing job picks the images up once the download is in.
+                                        if (imageText) {
+                                            Toast.makeText(app, "Google Play services is still downloading its text reader. Your images will be searchable later.", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                    ImageTextReader.Readiness.UNAVAILABLE -> withContext(Dispatchers.Main) {
                                         imageText = false
                                         Toast.makeText(app, "This phone can't read text in images. It needs Google Play services.", Toast.LENGTH_LONG).show()
                                     }
-                                } else {
-                                    ep.fileContentIndex().runScheduledIndex(app)
                                 }
                             }
                         },

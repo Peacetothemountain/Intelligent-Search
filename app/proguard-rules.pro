@@ -42,3 +42,6 @@
 }
 
 
+
+# ML Kit creates its registrars by reflection, but its own rule keeps only their names, not the constructors.
+-keepclassmembers class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }

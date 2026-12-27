@@ -1,7 +1,6 @@
 package com.pixel.intelligentsearch.feature.search
 
 import com.pixel.intelligentsearch.core.answers.LiveAnswer
-import com.pixel.intelligentsearch.core.answers.LiveAnswerParser
 import com.pixel.intelligentsearch.core.answers.LiveAnswerQuery
 
 /**
@@ -35,7 +34,7 @@ internal object VoiceAnswers {
     /** True while a definition, forecast or screen time for the query may still arrive. */
     fun awaitsLiveAnswer(state: SearchUiState): Boolean {
         if (state.liveAnswer?.query == state.query || state.liveAnswerSettled == state.query) return false
-        return when (LiveAnswerParser.parse(state.query)) {
+        return when (state.liveQuestion(state.query)) {
             null, is LiveAnswerQuery.Translate -> false
             else -> true
         }

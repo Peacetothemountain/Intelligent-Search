@@ -186,6 +186,8 @@ class BackupManager @Inject constructor(
         private val PRIVACY_OPT_INS: Map<SettingKey<Boolean>, String> = mapOf(
             SettingsManager.APP_FUNCTIONS_SHARE_CONTACTS to "Share Contacts with Assistants",
             SettingsManager.APP_FUNCTIONS_SHARE_FILES to "Share Files with Assistants",
+            // Runs Google Play services' text reader, which sends Google usage statistics.
+            SettingsManager.FILES_IMAGE_TEXT to "Search Text in Images",
             SettingsManager.SEARCH_WEB to "Web Search",
             SettingsManager.SMART_CLIPBOARD_SUGGESTIONS to "Smart Clipboard Suggestions",
             SettingsManager.SEARCH_WEB_SUGGESTIONS to "Web Suggestions",

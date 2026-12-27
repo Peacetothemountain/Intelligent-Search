@@ -136,7 +136,7 @@ private fun WeatherAnswer(s: OverlayScope, answer: LiveAnswer.Weather) {
             } else {
                 GoogleApps.weatherIntent(context)
             }
-            if (app == null || !launchSafeIntent(context, app)) s.launchWebSearch(answer.query)
+            if (app == null || !launchSafeIntent(context, app)) s.launchWebSearch(s.viewModel.uiState.value.webQueryFor(answer.query))
         }
     )
     if (choosing) WeatherLocationChooser(s, onDone = { choosing = false })

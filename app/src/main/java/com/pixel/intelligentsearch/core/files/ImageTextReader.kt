@@ -54,19 +54,7 @@ object ImageTextReader {
         !file.mimeType.equals("image/svg+xml", ignoreCase = true)
 
     /** Asks Google Play services for its text reader, which downloads once if the phone doesn't have it yet. */
-    suspend fun prepare(context: Context): Readiness = withContext(Dispatchers.IO) {
-        guarded(Readiness.UNAVAILABLE) {
-            val recognizer = createRecognizer(context)
-            try {
-                val modules = ModuleInstall.getClient(context.applicationContext)
-                if (modules.areModulesAvailable(recognizer).await().areModulesAvailable()) return@guarded Readiness.READY
-                val request = ModuleInstallRequest.newBuilder().addApi(recognizer).build()
-                if (modules.installModules(request).await().areModulesAlreadyInstalled()) Readiness.READY else Readiness.DOWNLOADING
-            } finally {
-                recognizer.close()
-            }
-        }
-    }
+    suspend fun prepare(context: Context): Readiness = checkModule(context, download = true)
 
     /** [prepare], then waits up to [DOWNLOAD_WAIT_MS] for a download it started. */
     suspend fun prepareAndWait(context: Context): Readiness {
@@ -74,9 +62,25 @@ object ImageTextReader {
         val deadline = SystemClock.elapsedRealtime() + DOWNLOAD_WAIT_MS
         while (state == Readiness.DOWNLOADING && isEnabled(context) && SystemClock.elapsedRealtime() < deadline) {
             delay(DOWNLOAD_CHECK_MS)
-            state = prepare(context)
+            // Only looks: Play services slows down an app that keeps asking for the same download.
+            state = checkModule(context, download = false)
         }
         return state
+    }
+
+    private suspend fun checkModule(context: Context, download: Boolean): Readiness = withContext(Dispatchers.IO) {
+        guarded(Readiness.UNAVAILABLE) {
+            val recognizer = createRecognizer(context)
+            try {
+                val modules = ModuleInstall.getClient(context.applicationContext)
+                if (modules.areModulesAvailable(recognizer).await().areModulesAvailable()) return@guarded Readiness.READY
+                if (!download) return@guarded Readiness.DOWNLOADING
+                val request = ModuleInstallRequest.newBuilder().addApi(recognizer).build()
+                if (modules.installModules(request).await().areModulesAlreadyInstalled()) Readiness.READY else Readiness.DOWNLOADING
+            } finally {
+                recognizer.close()
+            }
+        }
     }
 
     /** A reader for one indexing run, or null when the switch is off or Google Play services isn't ready with it. */

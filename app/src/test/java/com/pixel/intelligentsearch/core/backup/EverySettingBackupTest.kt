@@ -46,6 +46,7 @@ class EverySettingBackupTest {
     private val onlyTheUserSwitchesOn = setOf<SettingKey<*>>(
         SettingsManager.APP_FUNCTIONS_SHARE_CONTACTS,
         SettingsManager.APP_FUNCTIONS_SHARE_FILES,
+        SettingsManager.FILES_IMAGE_TEXT,
         SettingsManager.SEARCH_WEB,
         SettingsManager.SMART_CLIPBOARD_SUGGESTIONS,
         SettingsManager.SEARCH_WEB_SUGGESTIONS,

@@ -540,7 +540,7 @@ internal fun navSources(s: OverlayScope): NavSources {
         val live = uiState.liveAnswer?.takeIf { it.query == query }
         val instant = uiState.instantAnswer
         if (live != null) add(ResultListKeys.LIVE_ANSWER to liveAnswerAction(live))
-        else if (instant != null) instantAnswerAction(instant, query)?.let { add(ResultListKeys.INSTANT_ANSWER to it) }
+        else if (instant != null) instantAnswerAction(instant, uiState.webQueryFor(query))?.let { add(ResultListKeys.INSTANT_ANSWER to it) }
     }
     val scopeNotice = scopeNotice(uiState)
     val webSuggestions = if (settings.searchWeb && query.isNotEmpty() &&
@@ -638,6 +638,7 @@ internal fun launchDirectActionIntent(context: Context, action: DirectAction): B
 internal fun openDirectAction(context: Context, action: DirectAction): Boolean {
     val opened = launchDirectActionIntent(context, action)
     if (!opened) android.widget.Toast.makeText(context, directActionMissingAppMessage(action), android.widget.Toast.LENGTH_SHORT).show()
+    if (opened && action.then != null) openDirectAction(context, action.then)
     return opened
 }
 
@@ -746,7 +747,7 @@ internal fun openNavTarget(context: Context, s: OverlayScope, target: NavTarget)
                     } else {
                         com.pixel.intelligentsearch.core.system.GoogleApps.weatherIntent(context)
                     }
-                    if (app == null || !launchSafeIntent(context, app)) s.launchWebSearch(action.query)
+                    if (app == null || !launchSafeIntent(context, app)) s.launchWebSearch(s.viewModel.uiState.value.webQueryFor(action.query))
                 }
                 is AnswerAction.Translate -> openInGoogleTranslate(context, s, action.text, action.source, action.target)
                 is AnswerAction.ContinueInAssistant ->

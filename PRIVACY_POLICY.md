@@ -45,6 +45,7 @@ Intelligent Search requires certain Android platform permissions solely to enabl
   * **Android Photo Picker (`ActivityResultContracts.PickMultipleVisualMedia`)**: Allows you to interactively pick specific photos and videos without granting broad storage access to your media library.
   * **Storage Access Framework (SAF - `ActivityResultContracts.OpenDocumentTree`)**: Allows you to explicitly designate a specific directory for document indexing. Persistable read grants are retained locally on your device.
 * **On-Device Content Search & Quick Look**: For folders you choose via the system picker, Intelligent Search indexes file names and locally extracted document text in an on-device full-text index (`file_content_index_v1.db`) so you can search inside documents and preview them inline with Quick Look. Removing folder access or turning off **Settings -> Search Sources -> Files** purges the local index.
+* **Search Text in Images** (off by default): With **Settings -> Search Sources -> Files -> Search Text in Images** on, the words in the photos and screenshots you chose are read on your phone by Google Play services (Google ML Kit) and kept in the same on-device index. Your images and the text in them never leave the phone. While it is on, ML Kit sends Google usage and performance statistics, such as your phone model, the app version, and how long a reading took ([what ML Kit collects](https://developers.google.com/ml-kit/android-data-disclosure)). While it is off, ML Kit does not run. Turning it off deletes the text read from your images.
 * **Data Guarantee**: File paths, thumbnails, extracted text, and media contents are processed 100% locally, are excluded from Android cloud backup and device-to-device transfer, and are never exfiltrated.
 
 ### E. App Usage Statistics (`android.permission.PACKAGE_USAGE_STATS`)
@@ -163,7 +164,7 @@ When you execute a web search or request live autocomplete suggestions:
 ## 5. Third-Party Libraries & Software Architecture
 
 * **Zero Analytics SDKs**: Intelligent Search contains **no** third-party analytics trackers, telemetric SDKs, or crash-reporting services that monitor user behavior.
-* **Open & Verifiable Dependencies**: The libraries integrated into Intelligent Search are open-source AndroidX (including Jetpack Compose, Room, Navigation, Credentials, and App Functions), Material Components, Kotlin/KotlinX, and Hilt components maintained by Google, JetBrains, and the Android Open Source Project (AOSP).
+* **Open & Verifiable Dependencies**: The libraries integrated into Intelligent Search are open-source AndroidX (including Jetpack Compose, Room, Navigation, Credentials, and App Functions), Material Components, Kotlin/KotlinX, and Hilt components maintained by Google, JetBrains, and the Android Open Source Project (AOSP). The one exception is Google ML Kit, which is not open source and runs only while Search Text in Images is on.
 
 ---
 

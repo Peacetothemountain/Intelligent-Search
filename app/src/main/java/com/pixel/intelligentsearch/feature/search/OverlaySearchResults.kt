@@ -1583,7 +1583,7 @@ internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer)
                     s.settingsState.searchWeb -> {
                         {
                             s.ui.hasStartedTyping = false
-                            s.launchWebSearch(s.resultsUiState.query)
+                            s.launchWebSearch(s.resultsUiState.webQueryFor(s.resultsUiState.query))
                         }
                     }
                     else -> null

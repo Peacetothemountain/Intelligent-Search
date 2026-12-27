@@ -266,12 +266,19 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
         )
 
         /**
-         * Immutable, except the Voice Nebula shortcut's tap: the launcher adds where the tap came from to a tap's
-         * intent, and only a mutable one keeps it, so the voice nebula can sit right above the bar. Both are explicit, and what this app
-         * set (the target) can't be replaced by what the launcher adds.
+         * Immutable, except the taps that need to know where the bar is: the launcher adds that to a tap's intent, and
+         * only a mutable one keeps it. Search grows out of the bar with it, and the voice nebula sits right above the
+         * bar. Both are explicit, and what this app set (the target) can't be replaced by what the launcher adds.
          */
         fun tapFlags(target: Intent): Int =
-            if (target.component?.className == VoiceNebulaActivity::class.java.name) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE
+            if (growsFromBar(target) || target.component?.className == VoiceNebulaActivity::class.java.name) {
+                PendingIntent.FLAG_MUTABLE
+            } else {
+                PendingIntent.FLAG_IMMUTABLE
+            }
+
+        /** Whether [target] is the search overlay the bar opens. */
+        fun growsFromBar(target: Intent): Boolean = target.component?.className == WidgetActivity::class.java.name
     }
 }
 

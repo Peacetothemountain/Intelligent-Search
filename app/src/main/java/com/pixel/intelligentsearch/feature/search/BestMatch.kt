@@ -102,6 +102,14 @@ internal object BestMatch {
         return bestItem
     }
 
+    /** Whether [name] is what [query] says in full, or its [firstWord] is ("robin" for "Robin Reyes"). */
+    fun names(query: String, name: String, firstWord: Boolean = false): Boolean {
+        val q = fold(query)
+        if (q.isEmpty()) return false
+        val n = fold(name)
+        return n == q || (firstWord && n.startsWith(q) && n.getOrNull(q.length) == ' ')
+    }
+
     private class TieredMatch(val tier: Int, val item: Any)
 
     private fun <T : Any> withKey(domain: Domain<T>, key: String): T? =

@@ -39,6 +39,7 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.core.os.BundleCompat
 import com.pixel.intelligentsearch.R
+import com.pixel.intelligentsearch.feature.search.BarOrigin
 import com.pixel.intelligentsearch.core.theme.DynamicThemeDetector
 import com.pixel.intelligentsearch.core.theme.SearchIconColors
 import dagger.hilt.android.AndroidEntryPoint
@@ -546,10 +547,10 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             private var circlePi: PendingIntent? = null
             private val shortcutPis = arrayOfNulls<PendingIntent>(4)
 
-            fun main(): PendingIntent = mainPi ?: overlayPendingIntent(
+            fun main(config: WidgetDesignConfig? = null): PendingIntent = mainPi ?: overlayPendingIntent(
                 context = snapshot.context,
                 requestCode = getWidgetRequestCode(appWidgetId, SLOT_PILL),
-                intent = mainSearchIntent(snapshot.context, snapshot.prefs, appWidgetId),
+                intent = mainSearchIntent(snapshot.context, snapshot.prefs, appWidgetId).withBarShape(config),
                 isPixelLauncher = snapshot.isPixelLauncher,
                 activityOptions = snapshot.activityOptions(),
                 hasActivityOptions = true
@@ -1677,10 +1678,10 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             }
 
             // Tap pill -> main search overlay
-            val mainPI = pendingIntents?.main() ?: overlayPendingIntent(
+            val mainPI = pendingIntents?.main(config) ?: overlayPendingIntent(
                 context = context,
                 requestCode = getWidgetRequestCode(appWidgetId, SLOT_PILL),
-                intent = mainSearchIntent(context, prefs, appWidgetId),
+                intent = mainSearchIntent(context, prefs, appWidgetId).withBarShape(config),
                 isPixelLauncher = snapshot?.isPixelLauncher ?: WidgetLaunchReceiver.homeIsPixelLauncher(context),
                 activityOptions = snapshot?.activityOptions(),
                 hasActivityOptions = snapshot != null
@@ -1901,6 +1902,13 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                     options
                 )
             }
+
+        /** Tells the search overlay what the bar tapped looks like, so it can grow out of it ([BarOrigin]). */
+        private fun Intent.withBarShape(config: WidgetDesignConfig?): Intent = apply {
+            if (config == null || !WidgetLaunchReceiver.growsFromBar(this)) return@apply
+            val circle = config.isMaterialYou && config.actionIconStr != "None"
+            putExtra(BarOrigin.EXTRA_BAR_SHAPE, intArrayOf(config.shape.outline, config.shape.outerRadius, if (circle) 1 else 0))
+        }
 
         /**
          * What tapping the search bar opens: the search overlay, or the Google app's search while the overlay is

@@ -60,10 +60,12 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
     val actionLabel = bestMatchActionLabel(bestMatch, settingsState.contactDirectCall)
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val place = remember { ResultPlace() }
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
+            .then(place.modifier)
             .keyboardHighlight(s, ResultListKeys.BEST_MATCH, RoundedCornerShape(24.dp)),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
@@ -457,7 +459,7 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                     onClick = {
                                         focusManager.clearFocus(force = true)
                                         keyboardController?.hide()
-                                        s.ui.quickLookFile = match
+                                        s.ui.openQuickLook(match, place)
                                     }
                                 ) {
                                     Icon(
@@ -494,7 +496,7 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                             Modifier.bouncyClickable(shape = RoundedCornerShape(12.dp)) {
                                                 focusManager.clearFocus(force = true)
                                                 keyboardController?.hide()
-                                                s.ui.quickLookFile = match
+                                                s.ui.openQuickLook(match, place)
                                             }
                                         } else Modifier
                                     )

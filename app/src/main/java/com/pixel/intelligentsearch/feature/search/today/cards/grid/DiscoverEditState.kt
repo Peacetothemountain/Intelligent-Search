@@ -35,6 +35,7 @@ import com.pixel.intelligentsearch.feature.search.today.cards.CardMode
 import com.pixel.intelligentsearch.feature.search.today.cards.CardSpec
 import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayout
 import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayoutPreset
+import com.pixel.intelligentsearch.feature.search.today.cards.ledBy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -288,6 +289,8 @@ internal class DiscoverEditState(
     private val redoStack = ArrayDeque<DiscoverLayout>()
 
     internal var onLayoutChange: (DiscoverLayout) -> Unit = {}
+    /** The card that leads the default arrangement now (DayLead). */
+    internal var lead: CardKind? = null
     internal var onEditingChanged: (Boolean) -> Unit = {}
     internal var onHoldWidget: (Int) -> Unit = {}
     internal var onReleaseWidget: (Int) -> Unit = {}
@@ -1531,6 +1534,7 @@ internal class DiscoverEditState(
     internal fun applyPreset(preset: DiscoverLayoutPreset) {
         val previous = layout
         val arranged = DiscoverLayout.applyPreset(previous, preset)
+            .let { if (preset == DiscoverLayoutPreset.CLASSIC) it.ledBy(lead) else it }
         val next = arranged.copy(
             cards = arranged.cards.map { card ->
                 val wasPrivate = previous.cards.none { it.kind == card.kind } && hiddenBuiltIns[card.kind]?.private == true

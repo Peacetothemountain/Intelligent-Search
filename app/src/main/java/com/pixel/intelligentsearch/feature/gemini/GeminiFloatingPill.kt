@@ -295,8 +295,9 @@ internal fun GeminiFloatingPill(
         }
 
         // Layer 2: Sculpted obsidian/porcelain Material You stadium pill track matching the speaking/typing bar.
-        // Uses true centered width measurement during trackUnfurl so the 28dp end-caps stay perfect circles
-        // with crisp velvet bevels instead of squashed ellipses.
+        // Its width is measured, and only ever scaled by the same amount both ways, so the 28dp end-caps stay perfect
+        // circles with crisp velvet bevels while it opens and closes, instead of squashed ellipses.
+        val trackScale = { (0.88f + 0.12f * trackUnfurl().coerceIn(0f, 1f)) * (1f - 0.10f * morphOut().coerceIn(0f, 1f)) }
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -309,10 +310,13 @@ internal fun GeminiFloatingPill(
                     val u = trackUnfurl().coerceIn(0f, 1.04f)
                     val fullW = constraints.maxWidth
                     val minW = 56.dp.roundToPx().coerceAtMost(fullW)
-                    val targetW = if (u >= 0.999f) {
+                    val m = morphOut().coerceIn(0f, 1f)
+                    val targetW = if (u >= 0.999f && m == 0f) {
                         fullW
                     } else {
-                        (minW + (fullW - minW) * u).roundToInt().coerceIn(minW, fullW)
+                        // The width it shows at, before the scale below is taken off it again.
+                        val shownW = (minW + (fullW - minW) * u) * (1f - 0.25f * m)
+                        (shownW / trackScale()).roundToInt().coerceIn(minW, fullW)
                     }
                     val placeable = measurable.measure(constraints.copy(minWidth = targetW, maxWidth = targetW))
                     layout(fullW, placeable.height) {
@@ -320,13 +324,12 @@ internal fun GeminiFloatingPill(
                     }
                 }
                 .graphicsLayer {
-                    val u = trackUnfurl()
-                    val uClamped = u.coerceIn(0f, 1f)
+                    val uClamped = trackUnfurl().coerceIn(0f, 1f)
                     val m = morphOut().coerceIn(0f, 1f)
                     val ob = orbBloom()
                     val ea = effectsAlpha().coerceIn(0f, 1f)
-                    scaleX = 1f - 0.25f * m
-                    scaleY = (0.88f + 0.12f * uClamped) * (1f - 0.10f * m)
+                    scaleX = trackScale()
+                    scaleY = scaleX
                     translationY = (1f - ob) * 12.dp.toPx() + 6.dp.toPx() * m
                     alpha = (ea * (uClamped * 2.4f).coerceIn(0f, 1f)) * (1f - m * 1.15f).coerceIn(0f, 1f)
                     clip = false

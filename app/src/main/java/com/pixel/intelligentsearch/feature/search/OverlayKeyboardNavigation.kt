@@ -543,7 +543,8 @@ internal fun navSources(s: OverlayScope): NavSources {
         else if (instant != null) instantAnswerAction(instant, uiState.webQueryFor(query))?.let { add(ResultListKeys.INSTANT_ANSWER to it) }
     }
     val scopeNotice = scopeNotice(uiState)
-    val webSuggestions = if (settings.searchWeb && query.isNotEmpty() &&
+    val clearMatch = hasClearMatch(s)
+    val webSuggestions = if (!clearMatch && settings.searchWeb && query.isNotEmpty() &&
         (uiState.scoped == null || uiState.scopedFoundNothing())
     ) {
         displayedSuggestions(query, uiState.recentSearches, settings.searchPreviousSearches, uiState.webSuggestions, settings.webResultsCount)
@@ -565,7 +566,8 @@ internal fun navSources(s: OverlayScope): NavSources {
         recents = if (settings.searchPreviousSearches && query.isEmpty()) s.distinctRecents else emptyList(),
         answers = answers,
         calendarEvents = if (query.isNotEmpty() && uiState.scoped == null) uiState.calendarEvents else emptyList(),
-        sectionOrder = overlaySectionOrder(s.appWeight, s.webWeight, s.contactWeight, s.fileWeight, uiState.androidSettings.any { it.isStrongMatch }),
+        sectionOrder = overlaySectionOrder(s.appWeight, s.webWeight, s.contactWeight, s.fileWeight, uiState.androidSettings.any { it.isStrongMatch })
+            .let { if (clearMatch) calmSections(it) else it },
         apps = if (settings.searchApps) s.filteredApps else emptyList(),
         appShortcuts = if (settings.searchApps && query.isNotEmpty() && uiState.scoped == null) uiState.appShortcuts else emptyList(),
         playStoreQuery = playStoreSearchQuery(s),

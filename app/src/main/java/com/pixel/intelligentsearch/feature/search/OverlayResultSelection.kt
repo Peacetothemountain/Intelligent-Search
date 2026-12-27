@@ -3,6 +3,8 @@ package com.pixel.intelligentsearch.feature.search
 import android.content.SharedPreferences
 import com.pixel.intelligentsearch.core.ai.AiAnswers
 import com.pixel.intelligentsearch.core.data.AppItem
+import com.pixel.intelligentsearch.core.data.ContactItem
+import com.pixel.intelligentsearch.core.data.FileItem
 import com.pixel.intelligentsearch.core.data.IntelligentSearchSettings
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.get
@@ -41,7 +43,7 @@ internal fun searchProviderName(engine: String, customUrl: String, customName: S
  * Just Type It and Discover play here, over the real search bar: Discover's switch puts its button in that bar.
  */
 internal val OverlayTutorialSteps = mapOf(
-    0 to TutorialStepInfo("Welcome", "Thanks for installing Intelligent Search. Here's a quick tour of what it can do. [bugdroid]", showArrow = false),
+    0 to TutorialStepInfo("Try It", "Search for anything on your phone.", showArrow = false, tryIt = true),
     1 to TutorialStepInfo("Search Bar", "This is your search bar. Start typing to find apps or search the web. Turn on contact and file search in Settings, and swipe a recent search away to remove it.", showArrow = true),
     2 to TutorialStepInfo(
         "Just Type It",
@@ -92,7 +94,54 @@ internal fun bestMatchIn(
         BestMatch.Domain(fileWeight, settingsState.searchFiles, state.files, ResultKeys::file) { it.name }
     ),
     learnedPick = state.learnedPick
-)
+) ?: appSaidInFull(state, apps).takeIf { settingsState.searchApps }
+
+/** The app a query like "photos app" asks for: one whose whole name comes before the last word. */
+private fun appSaidInFull(state: SearchUiState, apps: List<AppItem>): AppItem? {
+    if (state.scoped != null) return null
+    val query = state.query.trim()
+    if (!query.endsWith(" app", ignoreCase = true)) return null
+    val name = query.dropLast(" app".length)
+    return apps.firstOrNull { BestMatch.names(name, it.name) }
+}
+
+/** The shortest first name that says which person is meant on its own. */
+private const val MIN_FIRST_NAME = 3
+
+/**
+ * Whether [match] is clearly the one [state]'s query asks for: the user picked it for this very text before, the query
+ * is its whole name, or it is the only person with that first name. The web then takes one line at the end of the
+ * results ([calmSections]). Not when the user ranks the web above that kind of result.
+ */
+internal fun isClearMatch(
+    state: SearchUiState,
+    match: Any?,
+    appWeight: Int,
+    webWeight: Int,
+    contactWeight: Int,
+    fileWeight: Int
+): Boolean {
+    if (match == null || state.scoped != null) return false
+    val (key, name, weight) = when (match) {
+        is AppItem -> Triple(ResultKeys.app(match), match.name, appWeight)
+        is ContactItem -> Triple(ResultKeys.contact(match), match.name, contactWeight)
+        is FileItem -> Triple(ResultKeys.file(match), match.name, fileWeight)
+        else -> return false
+    }
+    if (webWeight > weight) return false
+    if (key != null && key == state.learnedPick) return true
+    if (BestMatch.names(state.query, name)) return true
+    return match is ContactItem && state.query.trim().length >= MIN_FIRST_NAME &&
+        BestMatch.names(state.query, name, firstWord = true) &&
+        state.contacts.count { BestMatch.names(state.query, it.name, firstWord = true) } == 1
+}
+
+/** Whether [s] shows a result that is clearly the one ([isClearMatch]). */
+internal fun hasClearMatch(s: OverlayScope): Boolean =
+    isClearMatch(s.resultsUiState, s.bestMatch, s.appWeight, s.webWeight, s.contactWeight, s.fileWeight)
+
+/** [sections] with the web last. */
+internal fun calmSections(sections: List<String>): List<String> = sections - "web" + "web"
 
 /**
  * The Android Settings page Enter opens for [state], or null when Enter searches the web as before. Only a typed

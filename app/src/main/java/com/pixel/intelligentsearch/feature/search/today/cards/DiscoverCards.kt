@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
  */
 
 /**
- * What a card shows. The built-in kinds are the page's own parts; [APP] and [SITE] are added by the user. [shaped] kinds
+ * What a card shows. The built-in kinds are the page's own parts; [APP], [SITE] and [SEARCH] are added by the user. [shaped] kinds
  * have a small design that re-forms around a Material shape. [minCardDp] is the narrowest the full card design still
  * reads well at.
  */
@@ -44,7 +44,8 @@ internal enum class CardKind(
     YEAR("year", true, true, "Countdown", 290),
     TOMORROW("tomorrow", true, true, "Tomorrow", 170),
     APP("app", false, true, "App", 150),
-    SITE("site", false, true, "Website", 150);
+    SITE("site", false, true, "Website", 150),
+    SEARCH("search", false, false, "Saved search", 250);
 
     companion object {
         fun of(key: String): CardKind? = entries.firstOrNull { it.key == key }
@@ -90,7 +91,8 @@ internal val CARD_SHAPES = listOf(
 
 /**
  * One card on the page. [id] is stable for the card's life. An [CardKind.APP] card holds its bound [widgetId] and the
- * widget's [provider] (flattened component name); a [CardKind.SITE] card holds its https [url]. [private] cards are
+ * widget's [provider] (flattened component name); a [CardKind.SITE] card holds its https [url];
+ * a [CardKind.SEARCH] card holds the search it keeps ([query]). [private] cards are
  * covered (never blurred) until tapped.
  */
 @Immutable
@@ -103,12 +105,13 @@ internal data class CardSpec(
     val private: Boolean = false,
     val widgetId: Int = 0,
     val provider: String? = null,
-    val url: String? = null
+    val url: String? = null,
+    val query: String? = null
 ) {
     val mode: CardMode
         get() = when {
             form == CardForm.SHAPE && kind.shaped -> CardMode.SHAPED
-            kind.builtIn -> CardMode.NATURAL
+            kind.builtIn || kind == CardKind.SEARCH -> CardMode.NATURAL
             else -> CardMode.BOX
         }
 }

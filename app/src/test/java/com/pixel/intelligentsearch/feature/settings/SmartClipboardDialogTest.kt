@@ -47,6 +47,8 @@ class SmartClipboardDialogTest {
     fun theDialogSaysWhatTheUserGetsWithoutAndroidInternals() {
         compose.setContent { IntelligentSearchTheme(darkTheme = false) { SearchBehaviorScreen(prefs) {} } }
         compose.waitForIdle()
+        compose.onNodeWithText("More Options").performClick()
+        compose.waitForIdle()
 
         compose.onNode(isToggleable() and hasText("Smart Clipboard Suggestions")).performScrollTo().performClick()
         compose.waitForIdle()

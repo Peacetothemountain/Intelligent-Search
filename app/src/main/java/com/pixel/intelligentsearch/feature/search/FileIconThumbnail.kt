@@ -35,7 +35,7 @@ internal fun FileResultPicture(s: OverlayScope, file: FileItem, size: Dp = 40.dp
 
 /** A file result's picture: the image or a video frame in a matte circle, else the file icon. */
 @Composable
-private fun FileIconThumbnail(uri: String, mimeType: String, size: Dp = 40.dp) {
+internal fun FileIconThumbnail(uri: String, mimeType: String, size: Dp = 40.dp) {
     ResultThumbnail(fileThumbnailSource(uri, mimeType), size) {
         Box(modifier = Modifier.size(size).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
             Icon(imageVector = Symbols.AutoMirrored.Filled.InsertDriveFile, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

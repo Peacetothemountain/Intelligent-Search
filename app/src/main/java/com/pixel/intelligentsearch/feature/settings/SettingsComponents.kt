@@ -57,6 +57,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -195,7 +196,8 @@ fun SettingsRow(
     showChevron: Boolean = true,
     trailingIcon: ImageVector? = null,
     trailingIconTint: Color = Color.Unspecified,
-    trailingIconDescription: String? = null
+    trailingIconDescription: String? = null,
+    trailingIconTurn: () -> Float = { 0f }
 ) {
     val inSegmented = LocalInSegmentedCard.current
     val segmentShape = LocalSettingsSegmentShape.current
@@ -249,7 +251,7 @@ fun SettingsRow(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (trailingIcon != null) 0.8f else 0.5f)
                     },
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = trailingIconTurn() }
                 )
             }
         }

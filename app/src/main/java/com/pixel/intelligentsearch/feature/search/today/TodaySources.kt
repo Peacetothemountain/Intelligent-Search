@@ -89,6 +89,8 @@ interface TodaySources {
     val controls: TodayControls
     /** When to leave for [event], from the phone's approximate location to its place; null when either is unknown. */
     suspend fun trip(event: com.pixel.intelligentsearch.core.data.CalendarEvent): TodayTrip? = null
+    /** What the saved search [query] finds on the phone, and again as that changes; null until the files are read. */
+    fun savedSearch(query: String): Flow<SavedSearchFiles?> = kotlinx.coroutines.flow.emptyFlow()
 }
 
 /**
@@ -236,6 +238,8 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
     override fun screenTimeAllowed(): Boolean = runCatching { ScreenTimeRepository(app).hasUsageAccess() }.getOrDefault(false)
 
     override fun notifications(): Flow<List<IndexedNotification>> = app.appEntryPoint.notificationIndex().entries
+
+    override fun savedSearch(query: String): Flow<SavedSearchFiles?> = savedSearchFiles(app, app.appEntryPoint, query)
 
     override suspend fun trip(event: com.pixel.intelligentsearch.core.data.CalendarEvent): TodayTrip? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         if (event.location.isBlank()) return@withContext null

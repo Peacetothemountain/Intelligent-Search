@@ -251,12 +251,15 @@ private fun ResultRows(s: OverlayScope) {
     // These are plain values from the scope, not snapshot state, so they are keyed rather than derived: a
     // derivedStateOf over them would compute once and never again.
     val settingsStrongMatch = uiState.androidSettings.any { it.isStrongMatch }
-    val sortedResultSections = remember(appWeight, webWeight, contactWeight, fileWeight, settingsStrongMatch) {
+    // With the one result the query asks for on top, the web is one line at the end.
+    val clearMatch = remember(uiState, bestMatch, appWeight, webWeight, contactWeight, fileWeight) { hasClearMatch(s) }
+    val sortedResultSections = remember(appWeight, webWeight, contactWeight, fileWeight, settingsStrongMatch, clearMatch) {
         overlaySectionOrder(appWeight, webWeight, contactWeight, fileWeight, settingsStrongMatch)
+            .let { if (clearMatch) calmSections(it) else it }
     }
     // Past searches first, then the engine's suggestions, as Google lists them.
-    val allDisplaySuggestions = remember(uiState.query, uiState.recentSearches, settingsState.searchPreviousSearches, uiState.webSuggestions, settingsState.webResultsCount) {
-        displayedSuggestions(uiState.query, uiState.recentSearches, settingsState.searchPreviousSearches, uiState.webSuggestions, settingsState.webResultsCount)
+    val allDisplaySuggestions = remember(uiState.query, uiState.recentSearches, settingsState.searchPreviousSearches, uiState.webSuggestions, settingsState.webResultsCount, clearMatch) {
+        if (clearMatch) emptyList() else displayedSuggestions(uiState.query, uiState.recentSearches, settingsState.searchPreviousSearches, uiState.webSuggestions, settingsState.webResultsCount)
     }
     val recentSearchesLower = remember(uiState.recentSearches) {
         if (uiState.recentSearches.isEmpty()) emptySet()
@@ -1039,11 +1042,13 @@ private fun ResultRows(s: OverlayScope) {
                                 val shape = segmentedCardShape(index, count)
                                 ResultMenuBox(s, ResultMenuTarget.File(file)) { openMenu ->
                                     val canQuickLook = com.pixel.intelligentsearch.core.files.FileTextExtractor.isQuickLookSupported(file)
+                                    val place = remember { ResultPlace() }
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 16.dp)
                                             .padding(top = if (index == 0) 2.dp else 1.dp, bottom = if (index == count - 1) 6.dp else 1.dp)
+                                            .then(place.modifier)
                                             .background(MaterialTheme.colorScheme.raisedContainer, shape)
                                             .clip(shape)
                                             .keyboardHighlight(s, itemKey, shape)
@@ -1086,7 +1091,7 @@ private fun ResultRows(s: OverlayScope) {
                                                     onClick = {
                                                         focusManager.clearFocus(force = true)
                                                         keyboardController?.hide()
-                                                        s.ui.quickLookFile = file
+                                                        s.ui.openQuickLook(file, place)
                                                     }
                                                 ) {
                                                     Icon(
@@ -1115,7 +1120,7 @@ private fun ResultRows(s: OverlayScope) {
                                                             Modifier.bouncyClickable(shape = RoundedCornerShape(12.dp)) {
                                                                 focusManager.clearFocus(force = true)
                                                                 keyboardController?.hide()
-                                                                s.ui.quickLookFile = file
+                                                                s.ui.openQuickLook(file, place)
                                                             }
                                                         } else Modifier
                                                     )

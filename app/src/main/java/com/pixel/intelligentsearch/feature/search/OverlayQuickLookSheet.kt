@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -43,12 +42,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -149,6 +145,8 @@ internal fun OverlayQuickLookSheet(
     file: FileItem,
     highlightQuery: String,
     prefs: SharedPreferences,
+    /** The tapped result, which the card grows out of; null when it was opened from elsewhere. */
+    from: ResultPlace?,
     onDismiss: () -> Unit,
     onCopiedText: (String) -> Unit = {},
     onRecordOpened: () -> Unit = {},
@@ -156,10 +154,6 @@ internal fun OverlayQuickLookSheet(
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    val sheetState = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden,
-        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
-    )
     val mode = remember(file.uri, file.mimeType) { resolveQuickLookMode(file) }
     var copiedSnippet by remember(file.uri) { mutableStateOf(false) }
 
@@ -170,20 +164,12 @@ internal fun OverlayQuickLookSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        sheetMaxWidth = 640.dp,
-        containerColor = scheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
+    GrowingCard(from = from, title = "Quick Look", color = scheme.surfaceContainerHigh, onClosed = onDismiss) { card ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 16.dp),
+                .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Header
@@ -231,7 +217,7 @@ internal fun OverlayQuickLookSheet(
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .bouncyClickable(shape = RoundedCornerShape(16.dp), role = Role.Button, onClick = onDismiss)
+                        .bouncyClickable(shape = RoundedCornerShape(16.dp), role = Role.Button, onClick = card.close)
                         .semantics { contentDescription = "Close Quick Look" },
                     contentAlignment = Alignment.Center
                 ) {
@@ -240,7 +226,7 @@ internal fun OverlayQuickLookSheet(
             }
 
             // Inline Preview Stage
-            when (mode) {
+            Box(with(card) { Modifier.fillMaxWidth().arrives() }) { when (mode) {
                 QuickLookMode.PDF -> PdfQuickLookBody(file = file)
                 QuickLookMode.IMAGE -> ImageQuickLookBody(file = file)
                 QuickLookMode.TEXT -> TextQuickLookBody(
@@ -265,11 +251,11 @@ internal fun OverlayQuickLookSheet(
                         )
                     }
                 }
-            }
+            } }
 
             // Unified 1-tap footer actions
             FlowRow(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = with(card) { Modifier.fillMaxWidth().arrives() },
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
@@ -325,7 +311,7 @@ private fun shareGrantedFile(context: Context, file: FileItem) {
 /**
  * Shared pinch-to-zoom + bounded pan modifier that ONLY consumes pointer events during multi-touch
  * pinch gestures or when already zoomed in (`zoom > 1.02f`), allowing 1-finger vertical drags at
- * 1× zoom to pass cleanly through to [ModalBottomSheet] drag-to-dismiss.
+ * 1× zoom to pass cleanly through to the card's pull-to-close.
  */
 private fun Modifier.sheetFriendlyPinchZoom(
     key1: Any?,

@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
+import com.pixel.intelligentsearch.feature.search.today.LocalHoldsStill
 import com.pixel.intelligentsearch.feature.search.today.LoopReader
 import com.pixel.intelligentsearch.feature.search.today.rememberLoop
 import com.pixel.intelligentsearch.feature.search.today.rememberPowerSaveMode
@@ -76,7 +77,7 @@ internal fun rememberAmbientTime(wants: Boolean, onScreen: Boolean): LoopReader?
     val animate by rememberAnimationsEnabled()
     val powerSave by rememberPowerSaveMode()
     val owner = remember { Any() }
-    val asking = budget != null && budget.active && wants && onScreen && animate && !powerSave
+    val asking = budget != null && budget.active && wants && onScreen && animate && !powerSave && !LocalHoldsStill.current
     DisposableEffect(budget, asking) {
         if (asking) budget.request(owner)
         onDispose { budget?.release(owner) }

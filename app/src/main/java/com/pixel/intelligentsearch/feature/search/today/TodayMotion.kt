@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -222,6 +223,9 @@ internal class LoopClock {
     }
 }
 
+/** True in a Discover card that holds still: only the lead card, and one the user touched, keep endless motion. */
+internal val LocalHoldsStill = compositionLocalOf { false }
+
 /** The page's one [LoopClock]; without one, each loop has its own. */
 internal val LocalLoopClock = staticCompositionLocalOf<LoopClock?> { null }
 
@@ -265,7 +269,8 @@ internal fun rememberLoop(
     val animate by rememberAnimationsEnabled()
     val powerSave by rememberPowerSaveMode()
     val shared = LocalLoopClock.current
-    val enabled = if (shared != null) {
+    val still = LocalHoldsStill.current
+    val enabled = !still && if (shared != null) {
         animate && !powerSave
     } else {
         val throttle by com.pixel.intelligentsearch.core.performance.ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()

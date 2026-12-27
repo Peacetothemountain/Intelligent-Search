@@ -47,6 +47,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -124,6 +125,9 @@ private val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
 /** How long the panel takes to leave after a swipe to home is released. */
 private const val BACK_EXIT_MS = 200
 
+/** How far a whole Back swipe carries search toward the bar it came from; letting go takes it the rest of the way. */
+private const val BACK_TOWARD_BAR = 0.45f
+
 /** How long a spoken question waits for a definition or forecast to arrive before it goes on to a web search. */
 private const val VOICE_ANSWER_WAIT_MS = 3500L
 
@@ -138,7 +142,9 @@ fun SearchOverlayScreen(
     onLaunchApp: (packageName: String, user: android.os.UserHandle?, activityName: String?, launch: AppLaunchOptions?) -> Boolean,
     viewModel: SearchViewModel = hiltViewModel(),
     settingsViewModel: SettingsViewModel? = null,
-    isKeyboardDisabled: Boolean = false
+    isKeyboardDisabled: Boolean = false,
+    /** The home screen's search bar this was opened from, which search grows out of; null from anywhere else. */
+    barOrigin: BarOrigin? = null
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -183,7 +189,7 @@ fun SearchOverlayScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    val session = rememberOverlaySessionState(prefs = prefs, sensoryEngine = sensoryEngine)
+    val session = rememberOverlaySessionState(prefs = prefs, sensoryEngine = sensoryEngine, barOrigin = barOrigin)
 
     val voice = rememberOverlayVoice(
         onHeard = onHeard@{ text ->
@@ -347,7 +353,7 @@ fun SearchOverlayScreen(
                 sensoryEngine = sensoryEngine,
                 viewModel = viewModel,
                 settingsState = settingsState,
-                distinctRecents = sections.distinctRecents,
+                sections = sections,
                 ui = ui,
                 session = session,
                 onOpenSettings = onOpenSettings
@@ -365,6 +371,7 @@ private class OverlaySessionState(
     val overlayProgressAnim: Animatable<Float, AnimationVector1D>,
     val predictiveBackProgress: Animatable<Float, AnimationVector1D>,
     val backExitProgress: Animatable<Float, AnimationVector1D>,
+    val growth: BarGrowth,
     val exitingByBackState: MutableState<Boolean>,
     val backExit: BackExitController,
     val predictiveBackEdgeState: MutableIntState,
@@ -389,7 +396,8 @@ private class OverlaySessionState(
 @Composable
 private fun rememberOverlaySessionState(
     prefs: SharedPreferences,
-    sensoryEngine: TactileSonicEngine
+    sensoryEngine: TactileSonicEngine,
+    barOrigin: BarOrigin?
 ): OverlaySessionState {
     val transitionState = remember { MutableTransitionState(false).apply { targetState = true } }
     // Overlay expansion progress. A fresh open starts at 0 and plays the entrance (scrim, panel, then search bar,
@@ -397,6 +405,9 @@ private fun rememberOverlaySessionState(
     // Rebuilt after it has opened (a change on the phone), the overlay is already open and doesn't play it again.
     val hasEnteredState = rememberSaveable { mutableStateOf(false) }
     val overlayProgressAnim = remember { Animatable(if (hasEnteredState.value) 1f else 0f) }
+    val windowSize = LocalWindowInfo.current.containerSize
+    val growth = remember(barOrigin, overlayProgressAnim) { BarGrowth(barOrigin, windowSize, overlayProgressAnim) }
+    SideEffect { growth.window = windowSize }
     val predictiveBackProgress = remember { Animatable(0f) }
     // Swipe-to-home after release: 0 to 1 as the panel shrinks and slides away. While it runs the panel moves as
     // one piece (its contents skip their own entrance and exit motion).
@@ -432,7 +443,7 @@ private fun rememberOverlaySessionState(
     val todayFullyOpaqueState = remember { mutableStateOf(false) }
 
     return remember(
-        transitionState, hasEnteredState, overlayProgressAnim, predictiveBackProgress, backExitProgress,
+        transitionState, hasEnteredState, overlayProgressAnim, growth, predictiveBackProgress, backExitProgress,
         exitingByBackState, backExit, predictiveBackEdgeState, focusRequester, searchResultsListState,
         launchOrigin, launchIcons, appOpenings, showTutorialState, spokenQueryState, todayFullyOpaqueState
     ) {
@@ -442,6 +453,7 @@ private fun rememberOverlaySessionState(
             overlayProgressAnim = overlayProgressAnim,
             predictiveBackProgress = predictiveBackProgress,
             backExitProgress = backExitProgress,
+            growth = growth,
             exitingByBackState = exitingByBackState,
             backExit = backExit,
             predictiveBackEdgeState = predictiveBackEdgeState,
@@ -932,7 +944,7 @@ private fun SearchOverlayLifecycleEffects(
             val calcActive = viewModel.calculatorKeyboard.value && settingsState.searchCalculator
             ui.isKeyboardDismissedByUser = !keyboardUpOnOpen(prefs) || voice.active || viewModel.hasPendingVoiceRequest || calcActive
         }
-        ui.quickLookFile = null
+        ui.closeQuickLook()
     }
 
     val voiceRequests by viewModel.voiceRequests.collectAsStateWithLifecycle()
@@ -1069,13 +1081,16 @@ private fun SearchOverlayLifecycleEffects(
     }
 
     PredictiveBackHandler(enabled = !session.showTutorial) { progressFlow ->
+        // Out of the bar, Back carries search back toward it as far as the swipe goes.
+        val towardBar = session.growth.active && !ui.showTorInstallPopup
         var committed = false
         val backPacing = WindowFramePacing.acquireHighRefreshRate(context.findActivity())
         try {
             progressFlow.collect { backEvent ->
                 session.predictiveBackEdge = backEvent.swipeEdge
                 val fluidProgress = FastOutSlowInEasing.transform(backEvent.progress)
-                session.predictiveBackProgress.snapTo(fluidProgress)
+                if (towardBar) session.overlayProgressAnim.snapTo(1f - fluidProgress * BACK_TOWARD_BAR)
+                else session.predictiveBackProgress.snapTo(fluidProgress)
             }
             if (ui.showTorInstallPopup) {
                 ui.showTorInstallPopup = false
@@ -1083,6 +1098,10 @@ private fun SearchOverlayLifecycleEffects(
                     targetValue = 0f,
                     animationSpec = ExpressiveMotionTokens.morphSpring()
                 )
+            } else if (towardBar) {
+                committed = true
+                session.spokenQuery = null
+                actions.closeOverlay()
             } else {
                 if (voice.active) voice.stop()
                 session.spokenQuery = null
@@ -1115,10 +1134,14 @@ private fun SearchOverlayLifecycleEffects(
             if (!committed) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     sensoryEngine.hapticEngine.performPredictiveBackCancelHaptic(view)
-                    session.predictiveBackProgress.animateTo(
-                        targetValue = 0f,
-                        animationSpec = ExpressiveMotionTokens.morphSpring()
-                    )
+                    if (towardBar) {
+                        session.overlayProgressAnim.animateTo(1f, ExpressiveMotionTokens.morphSpring())
+                    } else {
+                        session.predictiveBackProgress.animateTo(
+                            targetValue = 0f,
+                            animationSpec = ExpressiveMotionTokens.morphSpring()
+                        )
+                    }
                 }
             }
         } finally {
@@ -1368,8 +1391,8 @@ private fun SearchOverlayPanelContainer(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            // While the tutorial covers the screen, TalkBack can't reach or activate what lies beneath.
-            .then(if (session.showTutorial) Modifier.clearAndSetSemantics {} else Modifier)
+            // While the tutorial or Quick Look covers the screen, TalkBack can't reach or activate what lies beneath.
+            .then(if (session.showTutorial || ui.quickLookFile != null) Modifier.clearAndSetSemantics {} else Modifier)
             .windowInsetsPadding(
                 if (!isKeyboardDisabled && settingsState.bottomSearch) {
                     WindowInsets.ime.union(WindowInsets.navigationBars).union(WindowInsets.displayCutout)
@@ -1451,7 +1474,9 @@ private fun SearchOverlayPanelContainer(
                 // side, a 4:3 inner screen), only the cutout was padded and the panel ran up under the status
                 // bar, the results cut off beneath its icons.
                 .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
+                .then(with(session.growth) { Modifier.panelPlace() })
                 .graphicsLayer {
+                    val shell = session.growth.shell(this)
                     val progress = session.overlayProgressAnim.value.coerceIn(0.001f, 1f)
                     val backProg = session.predictiveBackProgress.value.coerceIn(0f, 1f)
                     val exit = session.backExitProgress.value.coerceIn(0f, 1f)
@@ -1469,19 +1494,33 @@ private fun SearchOverlayPanelContainer(
                     translationX = direction * (backProg * gestureShiftPx + exit * size.width * 0.12f)
 
                     transformOrigin = TransformOrigin(0.5f, 0.5f)
-                    alpha = if (session.exitingByBack) (1f - exit) else (progress * (1f - backProg * 0.15f)).coerceIn(0f, 1f)
+                    alpha = when {
+                        shell != null -> session.growth.panelAlpha()
+                        session.exitingByBack -> 1f - exit
+                        else -> (progress * (1f - backProg * 0.15f)).coerceIn(0f, 1f)
+                    }
                     // As it opens the keyboard rises and the panel's height changes on every frame: faded as one
                     // offscreen picture it took a new full-panel buffer each frame (over 100 MB of them, kept for
                     // seconds). Each drawing takes the fade itself then; predictive back keeps the one picture.
                     compositingStrategy = if (backProg == 0f && exit == 0f) CompositingStrategy.ModulateAlpha else CompositingStrategy.Auto
-                    shape = if (backProg == 0f) defaultShellShape else backShellShapeCache.shapeFor(shellCornerRadius)
+                    shape = when {
+                        shell != null -> PlacedOutline(shell)
+                        backProg == 0f -> defaultShellShape
+                        else -> backShellShapeCache.shapeFor(shellCornerRadius)
+                    }
                     clip = true
                 }
                 .then(
                     if (settingsState.bottomSearch) {
                         val outlineColor = MaterialTheme.colorScheme.outlineVariant
+                        val panelColor = MaterialTheme.colorScheme.surface.copy(alpha = surfaceAlpha)
                         Modifier
-                            .background(MaterialTheme.colorScheme.surface.copy(alpha = surfaceAlpha))
+                            // Past its own edges too: growing, the panel can still reach below where it will end up.
+                            .drawBehind {
+                                val shell = session.growth.shell(this)
+                                if (shell == null) drawRect(panelColor)
+                                else drawRect(panelColor, androidx.compose.ui.geometry.Offset(shell.left, shell.top), androidx.compose.ui.geometry.Size(shell.width, shell.height))
+                            }
                             .drawWithCache {
                                 val strokePx = 1.dp.toPx()
                                 val halfStroke = strokePx / 2f
@@ -1495,6 +1534,17 @@ private fun SearchOverlayPanelContainer(
                                 val maxRadiusPx = 32.dp.toPx() - halfStroke
                                 onDrawWithContent {
                                     drawContent()
+                                    val shell = session.growth.shell(this)
+                                    if (shell != null) {
+                                        drawRoundRect(
+                                            color = outlineColor,
+                                            topLeft = androidx.compose.ui.geometry.Offset(shell.left + halfStroke, shell.top + halfStroke),
+                                            size = androidx.compose.ui.geometry.Size((shell.width - strokePx).coerceAtLeast(0f), (shell.height - strokePx).coerceAtLeast(0f)),
+                                            cornerRadius = shell.topLeftCornerRadius,
+                                            style = borderStroke
+                                        )
+                                        return@onDrawWithContent
+                                    }
                                     // Follows the layer clip's predictive-back radius (read in draw, so
                                     // the gesture never recomposes); a fixed 24dp outline lost its corners.
                                     val backProg = session.predictiveBackProgress.value.coerceIn(0f, 1f)
@@ -1535,7 +1585,7 @@ private fun SearchOverlayPanelContainer(
                 quickAppPanelContent,
                 searchResultsContent,
                 voice,
-                session.overlayProgressAnim,
+                session.growth,
                 session.searchResultsListState,
                 tabletopSplit
             ) {
@@ -1547,7 +1597,7 @@ private fun SearchOverlayPanelContainer(
                         exitingByBack = session.exitingByBack,
                         hasEntered = session.hasEntered,
                         density = density,
-                        overlayProgressAnim = session.overlayProgressAnim,
+                        growth = session.growth,
                         searchResultsListState = session.searchResultsListState,
                         voice = voice,
                         searchBarContent = searchBarContent,
@@ -1600,13 +1650,7 @@ private fun SearchOverlayPanelContainer(
                                     isTraversalGroup = true
                                     traversalIndex = 2f
                                 }
-                                .graphicsLayer {
-                                    val p = if (session.exitingByBack) 1f else session.overlayProgressAnim.value.coerceIn(0f, 1f)
-                                    val a = (p - 0.2f).coerceIn(0f, 0.8f) / 0.8f
-                                    alpha = a
-                                    compositingStrategy = CompositingStrategy.ModulateAlpha
-                                    translationY = -(1f - a) * contentOffsetPx
-                                }
+                                .then(with(session.growth) { Modifier.part(after = 0.2f, slide = -contentOffsetPx, exiting = session.exitingByBack, resizes = true) })
                         ) {
                             Box(
                                 modifier = Modifier
@@ -1626,12 +1670,7 @@ private fun SearchOverlayPanelContainer(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .graphicsLayer {
-                                    val p = if (session.exitingByBack) 1f else session.overlayProgressAnim.value.coerceIn(0f, 1f)
-                                    val a = (p - 0.2f).coerceIn(0f, 0.8f) / 0.8f
-                                    alpha = a
-                                    translationY = (1f - a) * contentOffsetPx
-                                }
+                                .then(with(session.growth) { Modifier.part(after = 0.2f, slide = contentOffsetPx, exiting = session.exitingByBack) })
                         ) {
                             detailPaneContent()
                         }
@@ -1666,12 +1705,7 @@ private fun SearchOverlayPanelContainer(
                                     isTraversalGroup = true
                                     traversalIndex = 1f
                                 }
-                                .graphicsLayer {
-                                    val p = if (session.exitingByBack) 1f else session.overlayProgressAnim.value.coerceIn(0f, 1f)
-                                    val a = (p - 0.1f).coerceIn(0f, 0.9f) / 0.9f
-                                    alpha = a
-                                    translationY = -(1f - a) * contentOffsetPx
-                                }
+                                .then(with(session.growth) { Modifier.part(after = 0.1f, slide = -contentOffsetPx, exiting = session.exitingByBack) })
                         ) { quickAppPanelContent() }
                         Box(
                             modifier = Modifier
@@ -1681,11 +1715,7 @@ private fun SearchOverlayPanelContainer(
                                     isTraversalGroup = true
                                     traversalIndex = 0f
                                 }
-                                .graphicsLayer {
-                                    val p = if (session.exitingByBack) 1f else session.overlayProgressAnim.value.coerceIn(0f, 1f)
-                                    alpha = p
-                                    translationY = -(1f - p) * contentOffsetPx
-                                }
+                                .then(with(session.growth) { Modifier.field(slide = -contentOffsetPx, exiting = session.exitingByBack) })
                         ) { searchBarContent() }
                     }
                 }
@@ -1723,12 +1753,7 @@ private fun SearchOverlayPanelContainer(
                                     Modifier
                                 }
                             )
-                            .graphicsLayer {
-                                val p = if (session.exitingByBack) 1f else session.overlayProgressAnim.value.coerceIn(0f, 1f)
-                                val a = (p - 0.2f).coerceIn(0f, 0.8f) / 0.8f
-                                alpha = a
-                                translationY = (1f - a) * with(density) { 20.dp.toPx() }
-                            }
+                            .then(with(session.growth) { Modifier.part(after = 0.2f, slide = with(density) { 20.dp.toPx() }, exiting = session.exitingByBack) })
                     ) {
                         detailPaneContent()
                     }
@@ -1756,7 +1781,7 @@ private fun SearchOverlayColumnBody(
     exitingByBack: Boolean,
     hasEntered: Boolean,
     density: Density,
-    overlayProgressAnim: Animatable<Float, AnimationVector1D>,
+    growth: BarGrowth,
     searchResultsListState: LazyListState,
     voice: OverlayVoice,
     searchBarContent: @Composable () -> Unit,
@@ -1782,13 +1807,7 @@ private fun SearchOverlayColumnBody(
                         isTraversalGroup = true
                         traversalIndex = 2f
                     }
-                    .graphicsLayer {
-                        val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
-                        val a = (p - 0.2f).coerceIn(0f, 0.8f) / 0.8f
-                        alpha = a
-                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                        translationY = -(1f - a) * contentOffsetPx
-                    }
+                    .then(with(growth) { Modifier.part(after = 0.2f, slide = -contentOffsetPx, exiting = exitingByBack, resizes = true) })
             ) {
                 Box(
                     modifier = Modifier
@@ -1832,12 +1851,7 @@ private fun SearchOverlayColumnBody(
                             isTraversalGroup = true
                             traversalIndex = 1f
                         }
-                        .graphicsLayer {
-                            val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
-                            val a = (p - 0.1f).coerceIn(0f, 0.9f) / 0.9f
-                            alpha = a
-                            translationY = -(1f - a) * contentOffsetPx
-                        }
+                        .then(with(growth) { Modifier.part(after = 0.1f, slide = -contentOffsetPx, exiting = exitingByBack) })
                 ) { quickAppPanelContent() }
                 Box(
                     modifier = Modifier
@@ -1845,38 +1859,18 @@ private fun SearchOverlayColumnBody(
                             isTraversalGroup = true
                             traversalIndex = 0f
                         }
-                        .graphicsLayer {
-                            val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
-                            alpha = p
-                            translationY = -(1f - p) * contentOffsetPx
-                        }
+                        .then(with(growth) { Modifier.field(slide = -contentOffsetPx, exiting = exitingByBack) })
                 ) { searchBarContent() }
             }
         } else if (!bottomSearch) {
             Spacer(modifier = Modifier.height(if (themeMode.isFullChristmas) 30.dp else if (themeMode.isFestive) 24.dp else 8.dp))
-            Box(modifier = Modifier.graphicsLayer {
-                val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
-                alpha = p
-                translationY = (1f - p) * contentOffsetPx
-            }) { searchBarContent() }
-            Box(modifier = Modifier.graphicsLayer {
-                val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
-                val a = (p - 0.1f).coerceIn(0f, 0.9f) / 0.9f
-                alpha = a
-                translationY = (1f - a) * contentOffsetPx
-            }) { quickAppPanelContent() }
+            Box(modifier = Modifier.then(with(growth) { Modifier.field(slide = contentOffsetPx, exiting = exitingByBack) })) { searchBarContent() }
+            Box(modifier = Modifier.then(with(growth) { Modifier.part(after = 0.1f, slide = contentOffsetPx, exiting = exitingByBack) })) { quickAppPanelContent() }
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .then(if (!isKeyboardDisabled) Modifier.windowInsetsPadding(WindowInsets.ime) else Modifier)
-                    .graphicsLayer {
-                        val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
-                        val a = (p - 0.2f).coerceIn(0f, 0.8f) / 0.8f
-                        alpha = a
-                        // Its height follows the keyboard as it rises, as the panel's does.
-                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                        translationY = (1f - a) * contentOffsetPx
-                    }
+                    .then(with(growth) { Modifier.part(after = 0.2f, slide = contentOffsetPx, exiting = exitingByBack, resizes = true) })
             ) {
                 searchResultsContent()
                 OverlayVoiceOrbStage(
@@ -1895,14 +1889,7 @@ private fun SearchOverlayColumnBody(
                         isTraversalGroup = true
                         traversalIndex = 2f
                     }
-                    .graphicsLayer {
-                        val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
-                        val a = (p - 0.2f).coerceIn(0f, 0.8f) / 0.8f
-                        alpha = a
-                        // Its height follows the keyboard as it rises, as the panel's does.
-                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                        translationY = -(1f - a) * contentOffsetPx
-                    }
+                    .then(with(growth) { Modifier.part(after = 0.2f, slide = -contentOffsetPx, exiting = exitingByBack, resizes = true) })
             ) {
                 // Keep progressiveEdgeBlur strictly on the scrollable results child so 120 Hz OverlayVoiceOrbStage
                 // frames never re-trigger Android 18's masked edge-blur pass or blur the orb's outer silhouette.
@@ -1926,12 +1913,7 @@ private fun SearchOverlayColumnBody(
                         isTraversalGroup = true
                         traversalIndex = 1f
                     }
-                    .graphicsLayer {
-                        val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
-                        val a = (p - 0.1f).coerceIn(0f, 0.9f) / 0.9f
-                        alpha = a
-                        translationY = -(1f - a) * contentOffsetPx
-                    }
+                    .then(with(growth) { Modifier.part(after = 0.1f, slide = -contentOffsetPx, exiting = exitingByBack) })
             ) { quickAppPanelContent() }
             Box(
                 modifier = Modifier
@@ -1939,11 +1921,7 @@ private fun SearchOverlayColumnBody(
                         isTraversalGroup = true
                         traversalIndex = 0f
                     }
-                    .graphicsLayer {
-                        val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
-                        alpha = p
-                        translationY = -(1f - p) * contentOffsetPx
-                    }
+                    .then(with(growth) { Modifier.field(slide = -contentOffsetPx, exiting = exitingByBack) })
             ) { searchBarContent() }
         }
     }
@@ -1956,7 +1934,7 @@ private fun BoxScope.SearchOverlayAuxiliaryLayers(
     sensoryEngine: TactileSonicEngine,
     viewModel: SearchViewModel,
     settingsState: IntelligentSearchSettings,
-    distinctRecents: List<String>,
+    sections: OverlayScope,
     ui: OverlayUiState,
     session: OverlaySessionState,
     onOpenSettings: (String) -> Unit
@@ -1989,7 +1967,7 @@ private fun BoxScope.SearchOverlayAuxiliaryLayers(
             closesAtOnce = { ui.todayClosesAtOnce },
             origin = { ui.todayOrigin },
             hiddenApps = settingsState.hiddenApps,
-            recentSearches = distinctRecents,
+            recentSearches = sections.distinctRecents,
             // Discover took the field's focus and the keyboard as it opened; closing gives them back as search opens
             // (Show Keyboard When Search Opens).
             onClose = onTodayClose,
@@ -2011,6 +1989,16 @@ private fun BoxScope.SearchOverlayAuxiliaryLayers(
     )
 
     if (session.showTutorial) {
+        val focusManager = LocalFocusManager.current
+        val keyboardController = LocalSoftwareKeyboardController.current
+        // What was searched for on the first step goes with it.
+        val clearTried = {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+            ui.hasStartedTyping = false
+            ui.textFieldValue = androidx.compose.ui.text.input.TextFieldValue("")
+            viewModel.onQueryChanged("")
+        }
         TutorialSpotlightOverlay(
             prefs = prefs,
             stepsInfo = OverlayTutorialSteps,
@@ -2019,8 +2007,32 @@ private fun BoxScope.SearchOverlayAuxiliaryLayers(
                     TutorialManager.completeTutorial(prefs)
                 }
                 session.showTutorial = false
+                clearTried()
+            },
+            tryIt = {
+                TutorialTryIt(
+                    state = sections.uiState,
+                    bestMatch = sections.bestMatch,
+                    provider = sections.searchProviderName,
+                    iconPack = settingsState.activeIconPack,
+                    awaitResults = viewModel::awaitSearch,
+                    onType = {
+                        // Not a letter still on its way as the step was left.
+                        if (session.showTutorial && prefs[SettingsManager.TUTORIAL_STEP] == 0) {
+                            ui.textFieldValue = it
+                            viewModel.onQueryChanged(it.text)
+                        }
+                    }
+                )
+            },
+            onBarTap = {
+                try {
+                    session.focusRequester.requestFocus()
+                } catch (_: Exception) {}
+                keyboardController?.show()
             },
             onStepAdvance = { step ->
+                if (step == 1) clearTried()
                 if (step == TutorialManager.FIRST_SETTINGS_STEP) onOpenSettings("main")
             }
         )
@@ -2041,7 +2053,8 @@ private fun BoxScope.SearchOverlayAuxiliaryLayers(
             file = quickLookFile,
             highlightQuery = ui.fieldText,
             prefs = prefs,
-            onDismiss = { ui.quickLookFile = null },
+            from = ui.quickLookFrom,
+            onDismiss = { ui.closeQuickLook() },
             onCopiedText = viewModel::suppressCopiedText,
             onRecordOpened = { viewModel.recordOpened(quickLookFile) },
             onOpenInApp = {
@@ -2050,7 +2063,7 @@ private fun BoxScope.SearchOverlayAuxiliaryLayers(
                 qlFocusManager.clearFocus(force = true)
                 qlKeyboardController?.hide()
                 viewModel.recordOpened(quickLookFile)
-                ui.quickLookFile = null
+                ui.closeQuickLook()
                 openFileResult(qlContext, prefs, quickLookFile)
             }
         )

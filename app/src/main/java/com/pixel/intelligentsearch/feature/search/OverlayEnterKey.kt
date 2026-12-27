@@ -83,6 +83,8 @@ internal object OverlayEnterKey {
  * result are the ones for what was typed.
  */
 internal fun OverlayScope.onEnter(context: Context, highlighted: NavTarget?) {
+    // The tour's first step shows what was found; opening it would leave the tour behind.
+    if (showTutorial) return
     // The collected uiState can lag a keystroke behind; read the live value so Enter never acts on a query missing
     // its last character.
     val query = viewModel.uiState.value.query

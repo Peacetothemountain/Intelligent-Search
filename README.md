@@ -15,6 +15,8 @@
 
 <br/>
 
+<img src="docs/images/demo.webp" width="900" alt="Fifteen-second tour: the search bar opens, finds a contact, works out a tip, offers a timer, then Discover shows the day" />
+
 <img src="docs/images/showcase.png" width="900" alt="Intelligent Search showing Clock as best match, live New York weather, and a 10-minute timer quick action" />
 
 <sub><b>Best match</b> · <b>Instant answers</b> · <b>Quick actions</b></sub>

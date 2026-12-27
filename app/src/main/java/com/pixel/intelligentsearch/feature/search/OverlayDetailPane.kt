@@ -462,7 +462,7 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                     if (canQuickLook) {
                         DetailAction("Quick Look", Symbols.Outlined.Visibility) {
                             hideKeyboard()
-                            s.ui.quickLookFile = item
+                            s.ui.openQuickLook(item)
                         }
                     }
                     DetailAction("Share", Symbols.Outlined.Share) {

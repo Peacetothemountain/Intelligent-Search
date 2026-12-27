@@ -782,7 +782,7 @@ private fun MiniStatTile(label: String, value: String, modifier: Modifier = Modi
     }
 }
 
-private fun formatMoney(symbol: String, value: Double): String =
+internal fun formatMoney(symbol: String, value: Double): String =
     "$symbol${String.format(Locale.US, "%,.2f", value)}"
 
 /**

@@ -1,12 +1,7 @@
 package com.pixel.intelligentsearch.feature.settings
 
 import android.os.SystemClock
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -28,8 +23,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -39,6 +36,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -73,6 +71,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.data.settings.SettingKey
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
 import com.pixel.intelligentsearch.core.haptics.TactileSonicEngine
@@ -238,6 +238,30 @@ fun ResultsCountSetting(key: SettingKey<Int>, label: String, defaultCount: Int) 
     }
 }
 
+/** One turn of a slider's wave, and how often it moves on while nobody holds the thumb: 30 times a second. */
+private const val WAVE_TURN_NANOS = 2_400_000_000L
+private const val WAVE_STEP_NANOS = 33_333_333L
+
+/**
+ * Rolls a slider's wave: on every frame during a drag, and [WAVE_STEP_NANOS] apart otherwise, where it looks the same and
+ * lets the screen rest in between. The steps are cut from the frame clock, so all the sliders on a page move together.
+ */
+private suspend fun rollWave(phase: MutableFloatState, dragging: () -> Boolean) {
+    val turn = WAVE_TURN_NANOS * (currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f).toDouble()
+    if (turn <= 0.0) return
+    var last = Long.MIN_VALUE
+    var turned = phase.floatValue / (2.0 * Math.PI)
+    while (true) {
+        val now = withInfiniteAnimationFrameNanos { frame ->
+            if (last != Long.MIN_VALUE) turned = (turned + (frame - last) / turn) % 1.0
+            last = frame
+            phase.floatValue = (turned * 2.0 * Math.PI).toFloat()
+            frame
+        }
+        if (!dragging()) delay((WAVE_STEP_NANOS - now % WAVE_STEP_NANOS) / 1_000_000L)
+    }
+}
+
 @Composable
 fun Android17Slider(
     value: Float,
@@ -272,18 +296,11 @@ fun Android17Slider(
     // backgrounded, Battery Saver, or severely throttled sliders allocate no infinite transition.
     val animateSquiggle = isSquiggly && showTrack && animationsEnabled && isResumed && inViewport &&
         !powerSave && thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
-    val phase: State<Float> = if (animateSquiggle) {
-        rememberInfiniteTransition(label = "squiggle").animateFloat(
-            initialValue = 0f,
-            targetValue = 2f * Math.PI.toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2400, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "phase"
-        )
-    } else {
-        remember { mutableFloatStateOf(0f) }
+    val dragging = remember { mutableStateOf(false) }
+    var isDragging by dragging
+    val phase = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(animateSquiggle) {
+        if (animateSquiggle) rollWave(phase, dragging = { dragging.value }) else phase.floatValue = 0f
     }
 
     val dragPhaseOffset = remember { mutableFloatStateOf(0f) }
@@ -348,7 +365,6 @@ fun Android17Slider(
     val fractionState = rememberUpdatedState(fraction)
     val cachedPath = remember { Path() }
     val keyboardFocused = remember { mutableStateOf(false) }
-    var isDragging by remember { mutableStateOf(false) }
     val thumbWidthDp = animateDpAsState(
         targetValue = if (isDragging && animationsEnabled) 4.dp else 5.dp,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
@@ -468,7 +484,7 @@ fun Android17Slider(
                             .clampSafely(thumbWidth / 2f, size.width - thumbWidth / 2f)
                         val centerY = size.height / 2f
                         val yDots = centerY + yDotsOffset
-                        val effectivePhase = phase.value + dragPhaseOffset.floatValue
+                        val effectivePhase = phase.floatValue + dragPhaseOffset.floatValue
                         val activeEnd = (thumbX - halfThumbAndGap).coerceAtLeast(0f)
                         val inactiveStart = (thumbX + halfThumbAndGap).coerceAtMost(size.width)
 

@@ -6,6 +6,7 @@ import androidx.core.content.edit
 import com.pixel.intelligentsearch.feature.search.today.cards.CARD_SHAPES
 import com.pixel.intelligentsearch.feature.search.today.cards.CardKind
 import com.pixel.intelligentsearch.feature.search.today.cards.CardForm
+import com.pixel.intelligentsearch.feature.search.today.MAX_SAVED_QUERY
 import com.pixel.intelligentsearch.feature.search.today.cards.CardFrame
 import com.pixel.intelligentsearch.feature.search.today.cards.CardSpec
 import com.pixel.intelligentsearch.feature.search.today.cards.DayModesState
@@ -38,6 +39,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 private const val FILE = "discover_cards"
 private const val KEY = "layout"
 private const val KEY_DAY_MODES = "day_modes_v1"
+private const val KEY_ARRANGED = "arranged"
 private const val VERSION = 3
 
 /**
@@ -56,6 +58,7 @@ internal class CardLayoutStore(context: Context) {
     private val state = MutableStateFlow(DiscoverLayout.DEFAULT)
     private val loadedState = MutableStateFlow(false)
     private val dayModesFlow = MutableStateFlow(DayModesState())
+    private val arrangedState = MutableStateFlow(false)
     private val modeLayouts = java.util.EnumMap<DiscoverDayMode, DiscoverLayout>(DiscoverDayMode::class.java)
     private val lock = Any()
     private val writeLock = Any()
@@ -72,6 +75,9 @@ internal class CardLayoutStore(context: Context) {
 
     /** Opt-in Discover Day Modes state (Workday / Evening / Weekend saved layouts). */
     val dayModes: StateFlow<DayModesState> = dayModesFlow.asStateFlow()
+
+    /** Whether the user arranged the page in Edit Mode: it then stays exactly as they left it (DayLead). */
+    val arranged: StateFlow<Boolean> = arrangedState.asStateFlow()
 
     /** Whether the saved layout has been read, so [layout] is the user's own. */
     val isLoaded: StateFlow<Boolean> = loadedState.asStateFlow()
@@ -118,6 +124,7 @@ internal class CardLayoutStore(context: Context) {
         if (dayModesFlow.value.enabled) {
             modeLayouts[dayModesFlow.value.activeMode] = normalized
         }
+        arrangedState.value = p.getBoolean(KEY_ARRANGED, false)
         state.value = normalized
         loadedState.value = true
         return any
@@ -181,11 +188,15 @@ internal class CardLayoutStore(context: Context) {
         }
     }
 
-    /** Makes [layout] Discover's layout, tidied ([normalizedLayout]) and saved; ignored until the saved one is read. */
-    fun update(layout: DiscoverLayout) {
+    /**
+     * Makes [layout], as [arranged] by the user or not, Discover's layout, tidied ([normalizedLayout]) and saved; ignored
+     * until the saved one is read.
+     */
+    fun update(layout: DiscoverLayout, arranged: Boolean = arrangedState.value) {
         synchronized(lock) {
             if (!loaded) return
             hasPersisted = true
+            arrangedState.value = arranged
             val prev = state.value
             val next = normalizedLayout(layout)
             state.value = next
@@ -540,6 +551,7 @@ internal class CardLayoutStore(context: Context) {
                     val dmSnap = exportDayModesSnapshot(stripAppCards = false)
                     prefs().edit {
                         putString(KEY, snapshot)
+                        putBoolean(KEY_ARRANGED, arrangedState.value)
                         if (dmSnap != null) putString(KEY_DAY_MODES, dmSnap) else remove(KEY_DAY_MODES)
                     }
                 }
@@ -746,6 +758,7 @@ internal fun normalizedLayout(layout: DiscoverLayout): DiscoverLayout {
         if (card.kind.builtIn && card.kind in kinds) continue
         if (card.kind == CardKind.SITE && card.url.isNullOrBlank()) continue
         if (card.kind == CardKind.APP && card.widgetId == 0) continue
+        if (card.kind == CardKind.SEARCH && card.query.isNullOrBlank()) continue
         val id = if (card.id.isBlank() || card.id in ids) (if (card.kind.builtIn) card.kind.key else newCardId()) else card.id
         if (id in ids) continue
         ids += id
@@ -797,6 +810,7 @@ internal fun encodeLayout(layout: DiscoverLayout): String {
                 if (card.widgetId != 0) put("widgetId", card.widgetId)
                 card.provider?.let { put("provider", it) }
                 card.url?.let { put("url", it) }
+                card.query?.let { put("query", it) }
             }
         )
     }
@@ -841,7 +855,8 @@ internal fun decodeLayout(json: String?): DiscoverLayout {
                 private = o.optBoolean("private", false),
                 widgetId = o.optInt("widgetId", 0),
                 provider = o.optString("provider").takeIf { o.has("provider") && it.isNotBlank() },
-                url = o.optString("url").takeIf { o.has("url") && it.isNotBlank() }
+                url = o.optString("url").takeIf { o.has("url") && it.isNotBlank() },
+                query = o.optString("query").takeIf { o.has("query") && it.isNotBlank() }?.take(MAX_SAVED_QUERY)
             )
         }
         val hiddenList = root.optJSONArray("hidden") ?: JSONArray()

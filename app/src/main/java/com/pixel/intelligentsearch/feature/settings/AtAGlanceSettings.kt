@@ -87,7 +87,7 @@ internal data class GlancePrerequisites(
  * while Birthdays never requests broad Contacts access itself and reuses Contact Search only when already enabled.
  */
 @Composable
-internal fun AtAGlanceSettingsCard() {
+internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext ?: context }
     val searchContacts by rememberSetting(SettingsManager.SEARCH_CONTACTS)
@@ -128,8 +128,9 @@ internal fun AtAGlanceSettingsCard() {
     }
     val ready = GlancePrerequisites(notificationAccess, contactsPermission, searchContacts, calendarPermission)
 
-    SettingsSectionHeader("At a Glance")
     var enabled by rememberSetting(SettingsManager.GLANCE_ENABLED)
+    if (part == SettingsPart.MORE && !enabled) return
+    SettingsSectionHeader(if (part == SettingsPart.MORE) "At a Glance Cards" else "At a Glance")
     var timers by rememberSetting(SettingsManager.GLANCE_TIMERS)
     var media by rememberSetting(SettingsManager.GLANCE_MEDIA)
     var showClock by rememberSetting(SettingsManager.GLANCE_CLOCK)
@@ -152,7 +153,7 @@ internal fun AtAGlanceSettingsCard() {
     NotificationAccessDialog(mediaAccess)
 
     SegmentedSettingsCard {
-        item {
+        if (part.everyday) item {
             SettingsRowToggle(
                 title = "At a Glance",
                 subtitle = "Show Timely Cards Above the Empty Search.",
@@ -162,7 +163,7 @@ internal fun AtAGlanceSettingsCard() {
                 showDivider = false
             )
         }
-        attached(visible = enabled) {
+        if (part.more) attached(visible = enabled) {
             item {
                 SettingsRowToggle(
                     title = "Timers and Stopwatches",

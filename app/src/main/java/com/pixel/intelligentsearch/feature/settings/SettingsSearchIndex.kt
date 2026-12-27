@@ -413,6 +413,87 @@ internal object SettingsSearchIndex {
             synonyms = listOf("today", "cards", "weather", "calendar", "quick controls", "widgets", "minus one", "discover")
         ),
 
+        SettingsSearchEntry(
+            id = "assistant_voice",
+            title = "Start Assistant with Voice",
+            subtitle = "The Assistant Gesture Opens Search with the Microphone On.",
+            section = "Search Behavior › Voice",
+            route = Route.SearchBehavior,
+            icon = Symbols.Outlined.Keyboard,
+            synonyms = listOf("assistant", "voice", "microphone", "gesture"),
+            highlightKey = "Start Assistant with Voice"
+        ),
+        SettingsSearchEntry(
+            id = "enter_first_app",
+            title = "Enter Opens the First App",
+            subtitle = "Enter Opens the First App in the Results Instead of Searching the Web.",
+            section = "Search Behavior › Keyboard",
+            route = Route.SearchBehavior,
+            icon = Symbols.Outlined.Keyboard,
+            synonyms = listOf("enter key", "quick launch", "open app", "keyboard"),
+            highlightKey = "Enter Opens the First App"
+        ),
+        SettingsSearchEntry(
+            id = "glance_timers",
+            title = "Timers and Stopwatches",
+            subtitle = "Show Running Timers and Stopwatches.",
+            section = "Search Behavior › At a Glance",
+            route = Route.SearchBehavior,
+            icon = Symbols.Outlined.Today,
+            synonyms = listOf("timer", "stopwatch"),
+            highlightKey = "Timers and Stopwatches"
+        ),
+        SettingsSearchEntry(
+            id = "glance_alarm",
+            title = "Next Alarm",
+            subtitle = "Show Your Next Alarm Within 12 Hours.",
+            section = "Search Behavior › At a Glance",
+            route = Route.SearchBehavior,
+            icon = Symbols.Outlined.Today,
+            synonyms = listOf("alarm", "clock"),
+            highlightKey = "Next Alarm"
+        ),
+        SettingsSearchEntry(
+            id = "glance_media",
+            title = "Media Controls",
+            subtitle = "Play, Pause and Skip What's Playing.",
+            section = "Search Behavior › At a Glance",
+            route = Route.SearchBehavior,
+            icon = Symbols.Outlined.Today,
+            synonyms = listOf("music", "media", "playing"),
+            highlightKey = "Media Controls"
+        ),
+        SettingsSearchEntry(
+            id = "glance_calendar",
+            title = "Calendar Events",
+            subtitle = "Show Your Calendar Events for the Next 24 Hours.",
+            section = "Search Behavior › At a Glance",
+            route = Route.SearchBehavior,
+            icon = Symbols.Outlined.Today,
+            synonyms = listOf("calendar", "events", "schedule"),
+            highlightKey = "Calendar Events"
+        ),
+        SettingsSearchEntry(
+            id = "glance_birthdays",
+            title = "Birthdays",
+            subtitle = "Show Contacts' Birthdays This Week.",
+            section = "Search Behavior › At a Glance",
+            route = Route.SearchBehavior,
+            icon = Symbols.Outlined.Today,
+            synonyms = listOf("birthday", "contacts"),
+            highlightKey = "Birthdays"
+        ),
+        SettingsSearchEntry(
+            id = "glance_clock",
+            title = "Show Clock",
+            subtitle = "Show a Clock in the Corner of At a Glance.",
+            section = "Search Behavior › At a Glance",
+            route = Route.SearchBehavior,
+            icon = Symbols.Outlined.Today,
+            synonyms = listOf("clock", "time"),
+            highlightKey = "Show Clock"
+        ),
+
         // Widget Customization
         SettingsSearchEntry(
             id = "widget_customization",

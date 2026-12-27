@@ -1,6 +1,6 @@
 package com.pixel.intelligentsearch.core.search
 
-import com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.NamedDay
+import com.pixel.intelligentsearch.core.search.WhenPhrases.NamedDay
 import com.pixel.intelligentsearch.core.util.Durations
 import android.content.Intent
 import java.util.Calendar
@@ -24,9 +24,9 @@ import java.util.TimeZone
  * ("pay rent tomorrow 9am") or no day is said ("call mom at 5pm", the next 5 PM), or when it is a time from now
  * ("laundry in 2 hrs"). "At 6" and "dinner at 7" are still offered, their day and time first in the row, for a tap.
  *
- * A reminder follows the full phrasing's whole-phrase rule ([NaturalLanguageIntentParser.isPlainTask]): once the day
+ * A reminder follows the full phrasing's whole-phrase rule ([WhenPhrases.isPlainTask]): once the day
  * and time are read, the task must be plain words, so "call mom tomorrrow 5pm" or "dentist 15.11 at 3pm" is none. Its
- * bare hour is read by the full phrasing's rule too ([NaturalLanguageIntentParser.bareHour]), on either clock; on a
+ * bare hour is read by the full phrasing's rule too ([WhenPhrases.bareHour]), on either clock; on a
  * 24-hour phone a time with minutes ("gym 6:30") is as written.
  */
 object ShortActionPhrasing {
@@ -160,7 +160,7 @@ object ShortActionPhrasing {
         if (!hasDigit && !hasInA(trimmed)) return null
         val collapsed = if (needsWsCollapse) trimmed.replace(Rules.WHITESPACE, " ") else trimmed
         // "call mom @ 5pm" is "call mom at 5pm".
-        val original = NaturalLanguageIntentParser.spellClockTimes(collapsed)
+        val original = WhenPhrases.spellClockTimes(collapsed)
         if (original.isEmpty() || original.length > 80) return null
         val lower = original.lowercase(Locale.ROOT)
         return parseTimer(lower)
@@ -300,7 +300,7 @@ object ShortActionPhrasing {
      * Without, a leading zero ("07:00") or an hour of 0 or past 12 reads as written, and so do minutes on a 24-hour
      * phone ("7:30"); a bare hour, on either clock, is the next of its morning and evening times still ahead ("at 6" at
      * 2 PM is 6 PM), as the full phrasing's "set an alarm for 6" is. It was as written on a 24-hour phone (06:00). A
-     * reminder's bare hour goes by [NaturalLanguageIntentParser.bareHour] instead.
+     * reminder's bare hour goes by [WhenPhrases.bareHour] instead.
      */
     private fun resolveHour(time: ClockTime, now: Calendar, is24Hour: Boolean): Int {
         val meridiem = time.meridiem
@@ -323,7 +323,7 @@ object ShortActionPhrasing {
 
     private fun parseReminder(original: String, nowMs: Long, is24Hour: Boolean, zone: TimeZone, locale: Locale): Suggestion? {
         // "tomorrow 9am eastern call mom": a time in another zone, which would be set at the phone's own hour.
-        if (NaturalLanguageIntentParser.namesTimeZone(original)) return null
+        if (WhenPhrases.namesTimeZone(original)) return null
         Rules.RELATIVE_REMINDER.matchEntire(original)?.let { match ->
             val task = cleanTask(match.groupValues[1]) ?: return null
             val amount = match.groupValues[2].replace(',', '.').toDoubleOrNull() ?: 1.0
@@ -357,7 +357,7 @@ object ShortActionPhrasing {
         // "dentist the 12th at 10am"). Day words it can't read, or that disagree, are no reminder; "buy candy for
         // halloween at 6pm" may be today or Halloween, so it is none either.
         val said = "$taskText $dayWord"
-        val day = NaturalLanguageIntentParser.readDay(said, now, locale, clockFollows = true) ?: return null
+        val day = WhenPhrases.readDay(said, now, locale, clockFollows = true) ?: return null
         if (day.forOccasionOnly) return null
         val task = cleanTask(day.text.replace(Rules.WHITESPACE, " ")) ?: return null
         val at = (now.clone() as Calendar).apply { set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
@@ -368,17 +368,17 @@ object ShortActionPhrasing {
         // as the full phrasing's does: words that say so ("dinner at 7" is 7 PM even said at 5 AM, "dinner tonight at
         // 5:30" 5:30 PM, "pills before bed at 10" 10 PM), then "tonight", which runs past midnight ("at 12" is midnight,
         // 1 to 4 the small hours after it, and 5 either, so no time), then a part of the day, then the full phrasing's
-        // rule for any other bare hour ([NaturalLanguageIntentParser.bareHour]: "pick up kids at 3" is 3 PM). On a
+        // rule for any other bare hour ([WhenPhrases.bareHour]: "pick up kids at 3" is 3 PM). On a
         // 24-hour clock too: people there still say "dinner at 7" or "pick up kids at 3" for the evening and the
         // afternoon, which read as written set a reminder for the small hours. Minutes there are 24-hour notation
         // ("gym 6:30" is 06:30, as the full phrasing reads it), unless the words say the other half ("dinner at 7:30").
         val bare = time.meridiem == null && !saysItself(time, is24Hour) && time.hour in 1..12
         if (time.meridiem == null && !time.zeroPadded && is24Hour && time.hasMinutes &&
-            NaturalLanguageIntentParser.wordsDisagreeWithWrittenHour(task, time.hour)
+            WhenPhrases.wordsDisagreeWithWrittenHour(task, time.hour)
         ) return null
-        val half = if (bare) NaturalLanguageIntentParser.halfOfDay(task, time.hour) else null
+        val half = if (bare) WhenPhrases.halfOfDay(task, time.hour) else null
         // "Pack lunch at 7": the words say a half of the day the hour isn't in.
-        if (half == NaturalLanguageIntentParser.UNFIT_HOUR) return null
+        if (half == WhenPhrases.UNFIT_HOUR) return null
         val said24 = half
         // THE CERTAINTY RULE FOR ENTER: only a time that says itself, or "tonight" at 6 to 11 or a part of the day,
         // is certain; every other rule below is a guess.
@@ -394,7 +394,7 @@ object ShortActionPhrasing {
             // "Tomorrow morning at 12:30" is half past midnight, but noon may be meant, so Enter doesn't set it.
             bare && day.period == "morning" -> { timeSaid = time.hour != 12; time.hour % 12 }
             bare && day.period != null -> { timeSaid = true; if (time.hour == 12) 12 else time.hour + 12 }
-            bare -> NaturalLanguageIntentParser.bareHour(
+            bare -> WhenPhrases.bareHour(
                 time.hour, time.minute, dayNamed = namedDay != NamedDay.NONE && namedDay != NamedDay.TODAY,
                 nowMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
             )
@@ -435,7 +435,7 @@ object ShortActionPhrasing {
         // What is left after the time must not itself be a calculation or conversion ("15 min in", "5 + 3").
         if (task.any { it in "+*/=^%" }) return null
         // The whole-phrase rule: plain words only, so no number or word of when the reader left unread.
-        if (!NaturalLanguageIntentParser.isPlainTask(task)) return null
+        if (!WhenPhrases.isPlainTask(task)) return null
         return task.replaceFirstChar { it.titlecase(Locale.ROOT) }
     }
 

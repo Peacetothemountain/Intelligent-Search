@@ -61,7 +61,7 @@ internal object NaturalLanguageTimerParser {
     )
 
     /**
-     * Numbers spelled out that a task may not hold ([NaturalLanguageIntentParser.isPlainTask]), as it may hold no
+     * Numbers spelled out that a task may not hold ([WhenPhrases.isPlainTask]), as it may hold no
      * digit: "in fifteen", "an hour thirty", "half five", "ten past five" are times the reader doesn't read. "One" is
      * left out, as it is as often a word ("pick one up").
      */
@@ -153,10 +153,10 @@ internal object NaturalLanguageTimerParser {
 
     private fun extractTimerLabel(before: String, after: String): String {
         val parts = listOf(before, after).mapNotNull { part ->
-            part.trim(*NaturalLanguageIntentParser.TASK_WORD_TRIM)
-                .replace(NaturalLanguageIntentParser.WHITESPACE_REGEX, " ")
+            part.trim(*WhenPhrases.TASK_WORD_TRIM)
+                .replace(WhenPhrases.WHITESPACE_REGEX, " ")
                 .replace(TIMER_LABEL_EDGE_REGEX, "")
-                .trim(*NaturalLanguageIntentParser.TASK_WORD_TRIM)
+                .trim(*WhenPhrases.TASK_WORD_TRIM)
                 .takeIf { it.isNotEmpty() }
         }
         return parts.joinToString(" ")
@@ -196,8 +196,8 @@ internal object NaturalLanguageTimerParser {
      * left over, and a number only where it counts a following noun ("2 eggs", "timer 10 min 2 eggs").
      */
     private fun isTimerLabel(words: String): Boolean {
-        val tokens = words.split(NaturalLanguageIntentParser.WHITESPACE_REGEX)
-            .map { it.trim(*NaturalLanguageIntentParser.TASK_WORD_TRIM) }
+        val tokens = words.split(WhenPhrases.WHITESPACE_REGEX)
+            .map { it.trim(*WhenPhrases.TASK_WORD_TRIM) }
             .filter { it.isNotEmpty() }
         for ((index, token) in tokens.withIndex()) {
             if (token in TIMER_LENGTH_WORDS) return false

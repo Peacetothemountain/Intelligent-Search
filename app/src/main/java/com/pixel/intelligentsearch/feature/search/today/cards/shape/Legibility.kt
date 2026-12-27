@@ -80,5 +80,5 @@ internal fun leastMainUnits(kind: CardKind): Float = when (kind) {
     CardKind.WORD -> 23f
     CardKind.YEAR -> 30f
     CardKind.TOMORROW -> 20f
-    CardKind.CONTROLS, CardKind.APP, CardKind.SITE -> 12.5f
+    CardKind.CONTROLS, CardKind.APP, CardKind.SITE, CardKind.SEARCH -> 12.5f
 }

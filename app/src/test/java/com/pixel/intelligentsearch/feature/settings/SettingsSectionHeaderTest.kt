@@ -16,6 +16,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -133,7 +134,9 @@ class SettingsSectionHeaderTest {
                 else -> AiAnswersScreen {}
             }
         }
-        assertSectionHeader("Layout and Suggestions")
+        assertSectionHeader("Layout")
+        compose.onNodeWithText("More Options").performClick()
+        compose.settle()
         assertSectionHeader("Voice and Keyboard")
         page = 1
         compose.settle()

@@ -116,7 +116,9 @@ data class TutorialStepInfo(
     val showArrow: Boolean = true,
     val showCircle: Boolean = false,
     /** A small piece of the app playing between the title and the words. */
-    val demo: TutorialDemo? = null
+    val demo: TutorialDemo? = null,
+    /** The user searches on this step: the search bar takes a tap, and what was found shows under the words. */
+    val tryIt: Boolean = false
 )
 
 
@@ -165,7 +167,11 @@ fun TutorialSpotlightOverlay(
      * Over Settings' tabs: the page shows, dimmed, with the part the step is about in a spotlight; only the card takes
      * a touch, and back stays on the step.
      */
-    spotlight: Boolean = false
+    spotlight: Boolean = false,
+    /** Under the words of a [TutorialStepInfo.tryIt] step. */
+    tryIt: @Composable () -> Unit = {},
+    /** A tap on the search bar on such a step. */
+    onBarTap: () -> Unit = {}
 ) {
     if (!TutorialManager.isTutorialActive(prefs)) return
 
@@ -279,6 +285,10 @@ fun TutorialSpotlightOverlay(
 
     val localTargetRectState = rememberUpdatedState(localTargetRect)
     val cardBoundsState = rememberUpdatedState(cardBounds)
+    val barTapState = rememberUpdatedState(onBarTap)
+    // Only the bar's text takes the tap: the buttons at its ends lead out of the tour.
+    val typingRect = TutorialManager.targetStates[1]?.rect?.takeIf { stepInfo.tryIt }?.translate(-overlayRootOffset.x, -overlayRootOffset.y)
+    val typingRectState = rememberUpdatedState(typingRect)
 
     // Edge-to-edge safe drawing insets for Android 15/16/17 (compileSdk 37)
     val safeInsets = WindowInsets.safeDrawing.asPaddingValues()
@@ -323,7 +333,13 @@ fun TutorialSpotlightOverlay(
                                 distance <= targetRadius
                             }
 
-                            if (!isInsideCard && !isInsideTarget) {
+                            val bar = typingRectState.value
+                            if (!isInsideCard && bar != null && pos.y in bar.top..bar.bottom &&
+                                pos.x in (bar.left + BAR_START_BUTTON.toPx())..(bar.right - BAR_END_BUTTONS.toPx())
+                            ) {
+                                downChange.consume()
+                                barTapState.value()
+                            } else if (!isInsideCard && !isInsideTarget) {
                                 downChange.consume()
                             }
                         }
@@ -817,6 +833,12 @@ fun TutorialSpotlightOverlay(
                             }
                         }
 
+                        if (shownInfo.tryIt) {
+                            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides cardTextColor.copy(alpha = 0.92f)) {
+                                tryIt()
+                            }
+                        }
+
                         // The Discover step turns its button on right here, with the switch Settings has for it.
                         if (shownInfo.demo == TutorialDemo.Discover) {
                             Spacer(modifier = Modifier.height(14.dp))
@@ -905,6 +927,10 @@ private val WELCOME_HEADING_ROOM = 72.dp
 
 /** The Welcome video never shrinks below this to make room: the card scrolls instead. */
 private val WELCOME_VIDEO_MIN = 96.dp
+
+/** The search bar's ends, which hold its buttons rather than its text. */
+private val BAR_START_BUTTON = 56.dp
+private val BAR_END_BUTTONS = 150.dp
 
 /** Below this window height a centered card keeps clear of the search bar on the bar's side only. */
 private val SHORT_WINDOW_HEIGHT = 480.dp

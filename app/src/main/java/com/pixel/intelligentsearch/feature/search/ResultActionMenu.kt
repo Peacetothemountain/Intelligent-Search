@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pixel.intelligentsearch.core.data.AppItem
 import com.pixel.intelligentsearch.core.data.ContactItem
 import com.pixel.intelligentsearch.core.data.FileItem
@@ -59,6 +60,9 @@ import com.pixel.intelligentsearch.core.search.AndroidSettingsSearch
 import com.pixel.intelligentsearch.core.search.ResultKeys
 import com.pixel.intelligentsearch.core.search.ResultShortcuts
 import com.pixel.intelligentsearch.core.util.findActivity
+import com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore
+import com.pixel.intelligentsearch.feature.search.today.hasSavedSearch
+import com.pixel.intelligentsearch.feature.search.today.setSearchSaved
 import com.pixel.intelligentsearch.feature.settings.expressiveRowClickable
 
 /** The TalkBack action that opens a result's long-press menu. */
@@ -100,6 +104,13 @@ internal sealed interface ResultMenuTarget {
     }
 }
 
+/** The search a menu can pin to Discover: the past search it is for, or the one ([query]) that found its file. */
+private fun ResultMenuTarget.search(query: String): String? = when (this) {
+    is ResultMenuTarget.History -> this.query
+    is ResultMenuTarget.File -> query
+    else -> null
+}?.takeIf { it.isNotBlank() }
+
 /** One thing a long-press menu can do, with its Title Case label and outlined icon. */
 internal enum class ResultCommand(val label: String, val icon: ImageVector) {
     PIN("Pin to Top", Symbols.Outlined.PushPin),
@@ -108,6 +119,8 @@ internal enum class ResultCommand(val label: String, val icon: ImageVector) {
     APP_INFO("App Info", Symbols.Outlined.Info),
     HIDE("Hide from Results", Symbols.Outlined.VisibilityOff),
     UNINSTALL("Uninstall", Symbols.Outlined.Delete),
+    SAVE_SEARCH("Pin Search to Discover", Symbols.Outlined.SavedSearch),
+    UNSAVE_SEARCH("Unpin Search from Discover", Symbols.Outlined.SavedSearch),
     REMOVE_FROM_HISTORY("Remove from History", Symbols.Outlined.HistoryToggleOff)
 }
 
@@ -115,18 +128,21 @@ internal enum class ResultCommand(val label: String, val icon: ImageVector) {
  * The menu's commands for [target], in groups shown with a divider between them: what the user can set on the result
  * (pin), then how to open it, then what to do with the app. Contacts add their Call, Message,
  * Email and chat actions after these ([ResultMenuBox]). [splitScreen] and [canUninstall] say whether the device and
- * the app allow those.
+ * the app allow those. [searchSaved] is whether the search the menu belongs to is a card on Discover, null when it has none.
  */
 internal fun resultMenuCommands(
     target: ResultMenuTarget,
     shortcuts: ResultShortcuts,
     splitScreen: Boolean = false,
-    canUninstall: Boolean = false
+    canUninstall: Boolean = false,
+    searchSaved: Boolean? = null
 ): List<List<ResultCommand>> {
-    if (target is ResultMenuTarget.History) return listOf(listOf(ResultCommand.REMOVE_FROM_HISTORY))
+    val search = searchSaved?.let { if (it) ResultCommand.UNSAVE_SEARCH else ResultCommand.SAVE_SEARCH }
+    if (target is ResultMenuTarget.History) return listOf(listOfNotNull(search, ResultCommand.REMOVE_FROM_HISTORY))
     val key = target.key
     val personal = if (key == null) emptyList() else buildList {
         add(if (shortcuts.isPinned(key)) ResultCommand.UNPIN else ResultCommand.PIN)
+        if (search != null) add(search)
     }
     if (target !is ResultMenuTarget.App) return listOf(personal).filter { it.isNotEmpty() }
     val open = if (splitScreen) listOf(ResultCommand.SPLIT_SCREEN) else emptyList()
@@ -305,7 +321,9 @@ private fun ResultActionMenu(s: OverlayScope, target: ResultMenuTarget, onDismis
     val uninstallable by androidx.compose.runtime.produceState(initialValue = false, key1 = app, key2 = context) {
         value = if (app != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { canUninstall(context, app) } else false
     }
-    val groups = resultMenuCommands(target, s.uiState.shortcuts, splitScreen, uninstallable)
+    val search = target.search(s.uiState.query)
+    val discover by remember(context) { cardLayoutStore(context) }.layout.collectAsStateWithLifecycle()
+    val groups = resultMenuCommands(target, s.uiState.shortcuts, splitScreen, uninstallable, search?.let { discover.hasSavedSearch(it) })
     val contactActions = (target as? ResultMenuTarget.Contact)?.let { ContactActions.forContact(it.contact, s.contactActionTargets) }.orEmpty()
     DropdownMenuPopup(
         expanded = true,
@@ -379,6 +397,11 @@ private fun runCommand(
                 keyboardController?.hide()
                 s.viewModel.recordOpened(app)
             }
+        }
+        ResultCommand.SAVE_SEARCH, ResultCommand.UNSAVE_SEARCH -> target.search(s.uiState.query)?.let { query ->
+            val save = command == ResultCommand.SAVE_SEARCH
+            setSearchSaved(context, query, save)
+            Toast.makeText(context, if (save) "Pinned to Discover" else "Unpinned from Discover", Toast.LENGTH_SHORT).show()
         }
         ResultCommand.REMOVE_FROM_HISTORY -> (target as? ResultMenuTarget.History)?.let { history ->
             s.ui.takeRowAway { s.viewModel.removeSearchHistory(history.query) }

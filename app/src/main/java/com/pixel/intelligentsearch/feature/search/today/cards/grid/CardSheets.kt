@@ -149,6 +149,7 @@ import com.pixel.intelligentsearch.feature.search.today.cards.site.SiteAddressRe
 import com.pixel.intelligentsearch.feature.search.today.cards.site.SiteRefusal
 import com.pixel.intelligentsearch.feature.search.today.cards.site.domainAccent
 import com.pixel.intelligentsearch.feature.search.today.cards.site.normalizeSiteAddress
+import com.pixel.intelligentsearch.feature.search.today.cards.withoutLead
 import com.pixel.intelligentsearch.feature.settings.Button
 import com.pixel.intelligentsearch.feature.settings.IconButton
 import com.pixel.intelligentsearch.feature.settings.OutlinedButton
@@ -981,7 +982,7 @@ private fun LayoutsSheet(
     close: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val activePreset = remember(layout) { DiscoverLayout.matchingPreset(layout) }
+    val activePreset = remember(layout, state.lead) { DiscoverLayout.matchingPreset(layout.withoutLead(state.lead)) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2512,6 +2513,7 @@ internal fun partIcon(kind: CardKind): ImageVector = when (kind) {
     CardKind.TOMORROW -> Symbols.Outlined.CalendarMonth
     CardKind.APP -> Symbols.Outlined.Widgets
     CardKind.SITE -> Symbols.Outlined.Language
+    CardKind.SEARCH -> Symbols.Outlined.SavedSearch
 }
 
 @Composable

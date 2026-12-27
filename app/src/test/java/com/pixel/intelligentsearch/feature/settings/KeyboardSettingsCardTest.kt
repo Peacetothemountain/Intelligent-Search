@@ -64,17 +64,23 @@ class KeyboardSettingsCardTest {
     fun searchBehaviorListsItOnceAtTheTopOfTheKeyboardCard() {
         compose.setContent { IntelligentSearchTheme(darkTheme = false) { SearchBehaviorScreen(prefs) {} } }
         compose.waitForIdle()
+        compose.onNodeWithText("More Options").performClick()
+        compose.waitForIdle()
 
         assertEquals(1, compose.onAllNodes(hasText("Start Assistant with Voice")).fetchSemanticsNodes().size)
         // No longer among the overlay's switches, which end with Smart Clipboard Suggestions.
         assertTrue(top("Smart Clipboard Suggestions") < top("Start Assistant with Voice"))
-        assertTrue(top("Start Assistant with Voice") < top("Show Keyboard When Search Opens"))
+        // Show Keyboard is among the everyday options, above More Options.
+        assertTrue(top("Show Keyboard When Search Opens") < top("Start Assistant with Voice"))
+        assertTrue(top("Start Assistant with Voice") < top("Enter Opens the First App"))
     }
 
     /** Quick Launch, which Enter reads when nothing is the Best Match, has a switch of its own; still off by default. */
     @Test
     fun enterOpensTheFirstAppHasASwitchOnSearchBehavior() {
         compose.setContent { IntelligentSearchTheme(darkTheme = false) { SearchBehaviorScreen(prefs) {} } }
+        compose.waitForIdle()
+        compose.onNodeWithText("More Options").performClick()
         compose.waitForIdle()
 
         assertFalse(prefs[SettingsManager.APP_QUICK_LAUNCH])

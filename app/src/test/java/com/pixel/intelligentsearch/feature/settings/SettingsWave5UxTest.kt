@@ -354,6 +354,8 @@ class SettingsWave5UxTest {
             }
         }
         compose.waitForIdle()
+        compose.onNodeWithText("More Options").performScrollTo().performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("Overlay and Navigation").assertExists()
         compose.onAllNodesWithText("System Vibration").assertCountEquals(0)
         compose.onAllNodesWithText("Temperature").assertCountEquals(0)

@@ -274,6 +274,7 @@ internal fun editCardTitle(spec: CardSpec, apps: Map<Int, AppCardData>, sites: M
             sites[url]?.let { it.title.takeIf(String::isNotBlank) ?: it.domain.takeIf(String::isNotBlank) }
                 ?: url.removePrefix("https://").removePrefix("http://").substringBefore('/')
         } ?: "Website card"
+        CardKind.SEARCH -> spec.query ?: spec.kind.label
         else -> spec.kind.label
     }
 
@@ -298,6 +299,7 @@ internal fun cardLabel(spec: CardSpec, apps: Map<Int, AppCardData>, sites: Map<S
             listOfNotNull(data.appLabel, data.widgetLabel.takeIf { it.isNotBlank() && it != data.appLabel }, state).joinToString(", ")
         } ?: "App card"
         CardKind.SITE -> spec.url?.let { url -> sites[url]?.let { "${it.domain}, ${it.title}" } ?: url } ?: "Website card"
+        CardKind.SEARCH -> listOfNotNull(spec.kind.label, spec.query).joinToString(", ")
         else -> spec.kind.label
     }
 }

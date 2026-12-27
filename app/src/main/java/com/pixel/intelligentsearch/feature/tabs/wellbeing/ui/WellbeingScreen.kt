@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -202,6 +204,7 @@ fun WellbeingScreen(
     onSnackDone: () -> Unit = {}
 ) {
     val listState = view.listState
+    val rightListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val pad = chrome.contentPadding
@@ -245,8 +248,27 @@ fun WellbeingScreen(
         view.scrollToIndex = null
         view.scrollTo = null
     }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.canScrollBackward }.collect { if (!it) chrome.revealPill() }
+    val posture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()
+    val twoPaneSplit = remember(posture) {
+        val contentWidthDp = (posture.windowWidthDp - PageGutter * 2).coerceAtLeast(0.dp)
+        if (contentWidthDp >= 680.dp) {
+            posture.verticalSplit(
+                containerWidthDp = contentWidthDp,
+                containerStartOffsetDp = PageGutter,
+                minGapDp = if (posture.isBookPosture) 28.dp else 18.dp,
+                minLeftDp = 310.dp,
+                minRightDp = 310.dp,
+                fallbackLeftFraction = 0.48f,
+                allowWithoutHinge = true
+            )
+        } else {
+            null
+        }
+    }
+    LaunchedEffect(listState, rightListState, twoPaneSplit != null) {
+        snapshotFlow {
+            listState.canScrollBackward || (twoPaneSplit != null && rightListState.canScrollBackward)
+        }.collect { if (!it) chrome.revealPill() }
     }
 
     // The tutorial's Wellbeing step: the page scrolls, if it must and can, to keep the part in the step's spotlight
@@ -280,15 +302,25 @@ fun WellbeingScreen(
     val statusTop = pad.calculateTopPadding()
     val appBarHeight = statusTop + 64.dp
     val headerGonePx = with(density) { 64.dp.toPx() }
-    val headerGone by remember(listState, headerGonePx) {
+    val headerGone by remember(listState, rightListState, headerGonePx, twoPaneSplit != null) {
         derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > headerGonePx
+            listState.firstVisibleItemIndex > 0 ||
+                listState.firstVisibleItemScrollOffset > headerGonePx ||
+                (twoPaneSplit != null && (rightListState.firstVisibleItemIndex > 0 || rightListState.firstVisibleItemScrollOffset > headerGonePx))
         }
     }
-    val topBlurState = remember(density, listState) {
+    val topBlurState = remember(density, listState, rightListState, twoPaneSplit != null) {
         derivedStateOf {
-            if (listState.firstVisibleItemIndex > 0) 1f
-            else (listState.firstVisibleItemScrollOffset / with(density) { TOP_BLUR_RAMP.toPx() }).coerceIn(0f, 1f)
+            val rampPx = with(density) { TOP_BLUR_RAMP.toPx() }
+            val leftStrength = if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / rampPx).coerceIn(0f, 1f)
+            if (twoPaneSplit == null) {
+                leftStrength
+            } else {
+                val rightStrength = if (rightListState.firstVisibleItemIndex > 0) 1f
+                else (rightListState.firstVisibleItemScrollOffset / rampPx).coerceIn(0f, 1f)
+                maxOf(leftStrength, rightStrength)
+            }
         }
     }
 
@@ -299,8 +331,16 @@ fun WellbeingScreen(
             modifier = barModifier.padding(top = statusTop),
             onTitleClick = {
                 scope.launch {
-                    if (listState.firstVisibleItemIndex > 6) listState.scrollToItem(6)
-                    listState.animateScrollToItem(0)
+                    launch {
+                        if (listState.firstVisibleItemIndex > 6) listState.scrollToItem(6)
+                        listState.animateScrollToItem(0)
+                    }
+                    if (twoPaneSplit != null) {
+                        launch {
+                            if (rightListState.firstVisibleItemIndex > 6) rightListState.scrollToItem(6)
+                            rightListState.animateScrollToItem(0)
+                        }
+                    }
                 }
             },
             paneTitle = "Wellbeing"
@@ -310,87 +350,201 @@ fun WellbeingScreen(
     }
 
     val listContent = @Composable { listModifier: Modifier, topPad: Dp ->
-        LazyColumn(
-            state = listState,
-            modifier = listModifier.fillMaxWidth(),
-            contentPadding = PaddingValues(
-                start = PageGutter,
-                end = PageGutter,
-                top = topPad,
-                bottom = pad.calculateBottomPadding() + 24.dp
-            )
-        ) {
-            when (load) {
-                Load.Waiting -> {}
-                Load.NoAccess -> {
-                    item(key = "firstRun", contentType = "firstRun") { FirstRunCard(actions.grantAccess) }
-                    if (actions.openDigitalWellbeing != null) {
-                        item(key = "limits", contentType = "limits") { Column(Modifier.fillMaxWidth()) { LimitsCard(actions) } }
-                    }
-                    item(key = "footer", contentType = "footer") { Column(Modifier.fillMaxWidth()) { Footer(view) } }
-                }
-                is Load.Loading -> {
-                    item(key = "loading", contentType = "loading") { LoadingCard(load) }
-                    if (actions.openDigitalWellbeing != null) {
-                        item(key = "limits", contentType = "limits") { Column(Modifier.fillMaxWidth()) { LimitsCard(actions) } }
-                    }
-                    item(key = "footer", contentType = "footer") { Column(Modifier.fillMaxWidth()) { Footer(view) } }
-                }
-                is Load.Ready -> if (period != null) {
-                    val readyModel = load.model
-                    val stepPeriod: (Int) -> Unit = { dir ->
-                        readyModel.stepTarget(period, dir)?.let { target -> view.go(Period(period.range, target)) }
-                    }
-                    item(key = "header", contentType = "header") {
-                        Column(Modifier.fillMaxWidth()) { PeriodHeader(readyModel, period, view, onStepPeriod = stepPeriod) }
-                    }
-                    item(key = "hero", contentType = "hero") {
-                        Column(Modifier.fillMaxWidth()) {
-                            Box(Modifier.tutorialSpot(TutorialManager.WELLBEING_STEP)) {
-                                HeroCard(readyModel, period, load.fresh, onEditGoal = { view.sheet = Sheet.Goal })
-                            }
-                            Gap(2.dp)
+        if (twoPaneSplit != null && load is Load.Ready && period != null) {
+            // Hinge-aware two-pane Wellbeing dashboard with independent lazy columns so expanding
+            // "Show All N Apps" keeps every app row fully virtualized via appsCardItems while Hero + Chart
+            // remain effortlessly scrollable beside it with zero crease crossing.
+            val readyModel = load.model
+            val stepPeriod: (Int) -> Unit = { dir ->
+                readyModel.stepTarget(period, dir)?.let { target -> view.go(Period(period.range, target)) }
+            }
+            val showLatestRecap = readyModel.isCurrent(period) && period.range != Range.Month
+            val pastWeekStart = if (period.range == Range.Week && !readyModel.isCurrent(period) && readyModel.isWeekRecapReady(period.day)) {
+                readyModel.weekStart(period.day)
+            } else null
+            val panePadding = PaddingValues(top = topPad, bottom = pad.calculateBottomPadding() + 24.dp)
+            com.pixel.intelligentsearch.core.ui.FoldableTwoPaneRow(
+                split = twoPaneSplit,
+                modifier = listModifier.padding(horizontal = PageGutter),
+                left = {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = panePadding
+                    ) {
+                        item(key = "header_left", contentType = "header") {
+                            PeriodTitleHeader(readyModel, period, view, onStepPeriod = stepPeriod)
                         }
-                    }
-                    item(key = "chart", contentType = "chart") {
-                        Column(Modifier.fillMaxWidth()) {
-                            ChartCard(readyModel, period, view, load.fresh, effectiveSel, onStepPeriod = stepPeriod)
-                            Gap(12.dp)
-                        }
-                    }
-                    val showLatestRecap = readyModel.isCurrent(period) && period.range != Range.Month
-                    val pastWeekStart = if (period.range == Range.Week && !readyModel.isCurrent(period) && readyModel.isWeekRecapReady(period.day)) {
-                        readyModel.weekStart(period.day)
-                    } else null
-                    if (showLatestRecap || pastWeekStart != null) {
-                        item(key = "recap", contentType = "recap") {
+                        item(key = "hero", contentType = "hero") {
                             Column(Modifier.fillMaxWidth()) {
-                                RecapEntry(readyModel, weekStart = pastWeekStart) {
-                                    view.recapWeekStart = pastWeekStart
-                                    view.recapSlide = 0
-                                    view.recap = true
+                                Box(Modifier.tutorialSpot(TutorialManager.WELLBEING_STEP)) {
+                                    HeroCard(readyModel, period, load.fresh, onEditGoal = { view.sheet = Sheet.Goal })
                                 }
+                                Gap(2.dp)
+                            }
+                        }
+                        item(key = "chart", contentType = "chart") {
+                            ChartCard(readyModel, period, view, load.fresh, effectiveSel, onStepPeriod = stepPeriod)
+                        }
+                        if (showLatestRecap || pastWeekStart != null) {
+                            item(key = "recap", contentType = "recap") {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Gap(12.dp)
+                                    RecapEntry(readyModel, weekStart = pastWeekStart) {
+                                        view.recapWeekStart = pastWeekStart
+                                        view.recapSlide = 0
+                                        view.recap = true
+                                    }
+                                }
+                            }
+                        }
+                        if (actions.openDigitalWellbeing != null) {
+                            item(key = "limits", contentType = "limits") { Column(Modifier.fillMaxWidth()) { LimitsCard(actions) } }
+                        }
+                        item(key = "footer", contentType = "footer") { Column(Modifier.fillMaxWidth()) { Footer(view) } }
+                    }
+                },
+                right = {
+                    LazyColumn(
+                        state = rightListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = panePadding
+                    ) {
+                        item(key = "header_right", contentType = "header") {
+                            Box(
+                                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 14.dp).heightIn(min = 56.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Box(Modifier.widthIn(max = 360.dp)) {
+                                    RangeSelector(period.range) { r -> if (r != period.range) view.go(Period(r, period.day)) }
+                                }
+                            }
+                        }
+                        appsCardItems(readyModel, period, view, actions, effectiveSel)
+                        item(key = "ai", contentType = "ai") {
+                            Column(Modifier.fillMaxWidth()) {
+                                Gap(12.dp)
+                                AiCard(readyModel, period, view, actions)
+                            }
+                        }
+                        item(key = "interruptions", contentType = "interruptions") {
+                            Column(Modifier.fillMaxWidth()) {
+                                Gap(12.dp)
+                                InterruptionsCard(readyModel, period, view, actions)
+                            }
+                        }
+                    }
+                }
+            )
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = listModifier.fillMaxWidth(),
+                contentPadding = PaddingValues(
+                    start = PageGutter,
+                    end = PageGutter,
+                    top = topPad,
+                    bottom = pad.calculateBottomPadding() + 24.dp
+                )
+            ) {
+                when (load) {
+                    Load.Waiting -> {}
+                    Load.NoAccess -> {
+                        item(key = "firstRun", contentType = "firstRun") {
+                            com.pixel.intelligentsearch.core.ui.FoldableCenteredPane(maxWidth = 600.dp) {
+                                FirstRunCard(actions.grantAccess)
+                            }
+                        }
+                        if (actions.openDigitalWellbeing != null) {
+                            item(key = "limits", contentType = "limits") {
+                                com.pixel.intelligentsearch.core.ui.FoldableCenteredPane(maxWidth = 600.dp) {
+                                    Column(Modifier.fillMaxWidth()) { LimitsCard(actions) }
+                                }
+                            }
+                        }
+                        item(key = "footer", contentType = "footer") {
+                            com.pixel.intelligentsearch.core.ui.FoldableCenteredPane(maxWidth = 600.dp) {
+                                Column(Modifier.fillMaxWidth()) { Footer(view) }
+                            }
+                        }
+                    }
+                    is Load.Loading -> {
+                        item(key = "loading", contentType = "loading") {
+                            com.pixel.intelligentsearch.core.ui.FoldableCenteredPane(maxWidth = 600.dp) {
+                                LoadingCard(load)
+                            }
+                        }
+                        if (actions.openDigitalWellbeing != null) {
+                            item(key = "limits", contentType = "limits") {
+                                com.pixel.intelligentsearch.core.ui.FoldableCenteredPane(maxWidth = 600.dp) {
+                                    Column(Modifier.fillMaxWidth()) { LimitsCard(actions) }
+                                }
+                            }
+                        }
+                        item(key = "footer", contentType = "footer") {
+                            com.pixel.intelligentsearch.core.ui.FoldableCenteredPane(maxWidth = 600.dp) {
+                                Column(Modifier.fillMaxWidth()) { Footer(view) }
+                            }
+                        }
+                    }
+                    is Load.Ready -> if (period != null) {
+                        val readyModel = load.model
+                        val stepPeriod: (Int) -> Unit = { dir ->
+                            readyModel.stepTarget(period, dir)?.let { target -> view.go(Period(period.range, target)) }
+                        }
+                        val showLatestRecap = readyModel.isCurrent(period) && period.range != Range.Month
+                        val pastWeekStart = if (period.range == Range.Week && !readyModel.isCurrent(period) && readyModel.isWeekRecapReady(period.day)) {
+                            readyModel.weekStart(period.day)
+                        } else null
+                        item(key = "header", contentType = "header") {
+                            Column(Modifier.fillMaxWidth()) {
+                                PeriodHeader(readyModel, period, view, onStepPeriod = stepPeriod)
+                            }
+                        }
+                        item(key = "hero", contentType = "hero") {
+                            Column(Modifier.fillMaxWidth()) {
+                                Box(Modifier.tutorialSpot(TutorialManager.WELLBEING_STEP)) {
+                                    HeroCard(readyModel, period, load.fresh, onEditGoal = { view.sheet = Sheet.Goal })
+                                }
+                                Gap(2.dp)
+                            }
+                        }
+                        item(key = "chart", contentType = "chart") {
+                            Column(Modifier.fillMaxWidth()) {
+                                ChartCard(readyModel, period, view, load.fresh, effectiveSel, onStepPeriod = stepPeriod)
                                 Gap(12.dp)
                             }
                         }
-                    }
-                    appsCardItems(readyModel, period, view, actions, effectiveSel)
-                    item(key = "ai", contentType = "ai") {
-                        Column(Modifier.fillMaxWidth()) {
-                            Gap(12.dp)
-                            AiCard(readyModel, period, view, actions)
+                        if (showLatestRecap || pastWeekStart != null) {
+                            item(key = "recap", contentType = "recap") {
+                                Column(Modifier.fillMaxWidth()) {
+                                    RecapEntry(readyModel, weekStart = pastWeekStart) {
+                                        view.recapWeekStart = pastWeekStart
+                                        view.recapSlide = 0
+                                        view.recap = true
+                                    }
+                                    Gap(12.dp)
+                                }
+                            }
                         }
-                    }
-                    item(key = "interruptions", contentType = "interruptions") {
-                        Column(Modifier.fillMaxWidth()) {
-                            Gap(12.dp)
-                            InterruptionsCard(readyModel, period, view, actions)
+                        appsCardItems(readyModel, period, view, actions, effectiveSel)
+                        item(key = "ai", contentType = "ai") {
+                            Column(Modifier.fillMaxWidth()) {
+                                Gap(12.dp)
+                                AiCard(readyModel, period, view, actions)
+                            }
                         }
+                        item(key = "interruptions", contentType = "interruptions") {
+                            Column(Modifier.fillMaxWidth()) {
+                                Gap(12.dp)
+                                InterruptionsCard(readyModel, period, view, actions)
+                            }
+                        }
+                        if (actions.openDigitalWellbeing != null) {
+                            item(key = "limits", contentType = "limits") { Column(Modifier.fillMaxWidth()) { LimitsCard(actions) } }
+                        }
+                        item(key = "footer", contentType = "footer") { Column(Modifier.fillMaxWidth()) { Footer(view) } }
                     }
-                    if (actions.openDigitalWellbeing != null) {
-                        item(key = "limits", contentType = "limits") { Column(Modifier.fillMaxWidth()) { LimitsCard(actions) } }
-                    }
-                    item(key = "footer", contentType = "footer") { Column(Modifier.fillMaxWidth()) { Footer(view) } }
                 }
             }
         }
@@ -483,8 +637,55 @@ fun WellbeingScreen(
 }
 
 // ---------------------------------------------------------------------- header
+/** Left-pane header for two-pane Wellbeing mode: period title + previous/next chevrons aligned to the RangeSelector height. */
 @Composable
-private fun PeriodHeader(m: WellbeingModel, p: Period, view: ViewState, onStepPeriod: (Int) -> Unit) {
+private fun PeriodTitleHeader(
+    m: WellbeingModel,
+    p: Period,
+    view: ViewState,
+    onStepPeriod: (Int) -> Unit
+) {
+    val noun = p.range.name.lowercase()
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 14.dp, start = 4.dp)
+            .heightIn(min = 56.dp)
+            .pointerInput(p, isRtl, onStepPeriod) {
+                var dragX = 0f
+                val threshold = 48.dp.toPx()
+                detectHorizontalDragGestures(
+                    onDragStart = { dragX = 0f },
+                    onDragEnd = {
+                        if (abs(dragX) >= threshold) {
+                            val dir = if (dragX > 0f) (if (isRtl) 1 else -1) else (if (isRtl) -1 else 1)
+                            onStepPeriod(dir)
+                        }
+                        dragX = 0f
+                    },
+                    onDragCancel = { dragX = 0f }
+                ) { _, delta ->
+                    dragX += delta
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(m.title(p), style = WbType.title30, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f).semantics { heading() })
+        val prev = m.stepTarget(p, -1)
+        val next = m.stepTarget(p, 1)
+        PreviewIconButton(Symbols.ChevronLeft, "Previous $noun", enabled = prev != null, onClick = { prev?.let { view.go(Period(p.range, it)) } })
+        PreviewIconButton(Symbols.ChevronRight, "Next $noun", enabled = next != null, onClick = { next?.let { view.go(Period(p.range, it)) } })
+    }
+}
+
+@Composable
+private fun PeriodHeader(
+    m: WellbeingModel,
+    p: Period,
+    view: ViewState,
+    onStepPeriod: (Int) -> Unit
+) {
     val noun = p.range.name.lowercase()
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Row(

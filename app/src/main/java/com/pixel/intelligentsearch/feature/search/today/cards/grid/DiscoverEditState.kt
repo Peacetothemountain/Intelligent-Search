@@ -336,6 +336,8 @@ internal class DiscoverEditState(
 
     /** Each full card's place height when it is as tall as its content, as last laid out, so a pinch can snap back to it. */
     internal val naturalHeights = HashMap<String, Int>()
+    /** Last measured grid page width (px), persisted on state so fold/unfold while unmounted still invalidates [naturalHeights]. */
+    internal var lastMeasuredPageWidth: Int = 0
     internal var gridCoords: LayoutCoordinates? = null
     internal var chromeCoords: LayoutCoordinates? = null
     internal var topBarBottom by mutableFloatStateOf(0f)

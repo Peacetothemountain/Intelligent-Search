@@ -148,6 +148,7 @@ class SettingsActivity : ComponentActivity() {
             val darkTheme = activeThemeMode.isDark(isSystemInDarkTheme())
 
             IntelligentSearchTheme(darkTheme = darkTheme, themeMode = activeThemeMode) {
+                com.pixel.intelligentsearch.core.ui.ProvideFoldablePosture {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = androidx.compose.ui.graphics.Color.Transparent,
@@ -169,6 +170,7 @@ class SettingsActivity : ComponentActivity() {
                             context = this@SettingsActivity
                         )
                     }
+                }
                 }
             }
         }

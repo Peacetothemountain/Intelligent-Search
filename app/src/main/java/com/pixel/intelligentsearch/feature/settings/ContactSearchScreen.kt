@@ -5,9 +5,12 @@ import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Scaffold
@@ -51,8 +54,18 @@ fun ContactSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
             SettingsTopBar("Contact Search", onBack)
         }
     ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            contentAlignment = androidx.compose.ui.Alignment.TopCenter
+        ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            modifier = Modifier
+                .widthIn(max = com.pixel.intelligentsearch.core.ui.FoldablePosture.READING_MAX_WIDTH_DP)
+                .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             PausedSourceBanner(
@@ -115,6 +128,7 @@ fun ContactSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     PrioritySetting(SettingsManager.SEARCH_WEIGHT_CONTACTS, "Contact")
                 }
             }
+        }
         }
     }
 }

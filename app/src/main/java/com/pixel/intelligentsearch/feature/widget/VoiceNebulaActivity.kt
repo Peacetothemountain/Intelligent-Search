@@ -251,7 +251,9 @@ class VoiceNebulaActivity : ComponentActivity() {
         setContent {
             val isDarkTheme = themeMode.isDark(isSystemInDarkTheme())
             IntelligentSearchTheme(darkTheme = isDarkTheme, themeMode = themeMode) {
-                Listening(isDarkTheme = isDarkTheme)
+                com.pixel.intelligentsearch.core.ui.ProvideFoldablePosture {
+                    Listening(isDarkTheme = isDarkTheme)
+                }
             }
         }
         if (isFinishing || isDestroyed) return
@@ -680,6 +682,7 @@ class VoiceNebulaActivity : ComponentActivity() {
                     }
                 }
         ) {
+            val posture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()
             val heightPx = with(density) { maxHeight.toPx() }
             val statusBarTopPx = WindowInsets.statusBars.getTop(density)
             // The tap's top edge is the bar's; without it, where a home screen's bottom search bar sits.
@@ -692,24 +695,36 @@ class VoiceNebulaActivity : ComponentActivity() {
             val bottomMarginPx = with(density) { 24.dp.toPx() }
             val defaultBarHeightPx = with(density) { 56.dp.toPx() }
             val aboveCenterY = top - aboveBarPx
-            val centerY = if (aboveCenterY - nebulaPx * 0.5f < statusBarTopPx) {
+            val baseCenterY = if (aboveCenterY - nebulaPx * 0.5f < statusBarTopPx) {
                 val barBottomPx = if (barBottom > top) barBottom.toFloat() else top + defaultBarHeightPx
                 val maxCenterY = (heightPx - bottomMarginPx - nebulaPx * 0.5f).coerceAtLeast(statusBarTopPx + nebulaPx * 0.5f)
                 (barBottomPx + aboveBarPx).coerceAtMost(maxCenterY)
             } else {
                 aboveCenterY
             }
+            // In Tabletop posture (half-open horizontal hinge), elevate the Nebula cleanly into the upright
+            // upper screen half so the physical horizontal fold never slices across the orb or transcript pill.
+            val centerY = if (posture.isTabletopPosture && posture.hingeBoundsDp != null) {
+                val hingeTopPx = with(density) { posture.hingeBoundsDp.top.toPx() }
+                val upperLimit = hingeTopPx - nebulaPx * 0.5f - with(density) { 16.dp.toPx() }
+                val lowerLimit = statusBarTopPx + nebulaPx * 0.5f + with(density) { 36.dp.toPx() }
+                if (upperLimit >= lowerLimit) baseCenterY.coerceIn(lowerLimit, upperLimit) else baseCenterY
+            } else {
+                baseCenterY
+            }
             Box(
                 Modifier
                     .fillMaxSize()
                     .drawWithCache {
                         if (size.width <= 0f || size.height <= 0f) return@drawWithCache onDrawBehind {}
+                        // Cap the localized halo radius on unfolded foldables so it frames the nebula without darkening the whole display.
+                        val shadeRadius = min(size.width * 0.80f, 360.dp.toPx()).coerceAtLeast(1f)
                         val shadeBrush = Brush.radialGradient(
                             0f to shadeCenterColor,
                             0.56f to shadeMidColor,
                             1f to Color.Transparent,
                             center = androidx.compose.ui.geometry.Offset(size.width / 2f, centerY),
-                            radius = (size.width * 0.80f).coerceAtLeast(1f)
+                            radius = shadeRadius
                         )
                         val auroraBoxSize = (nebulaPx * 1.48f).coerceAtLeast(1f)
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && auroraShader != null) {

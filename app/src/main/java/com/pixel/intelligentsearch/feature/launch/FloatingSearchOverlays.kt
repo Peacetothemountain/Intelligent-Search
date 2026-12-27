@@ -373,6 +373,25 @@ object FloatingSearchOverlays {
         private var unlockReceiver: BroadcastReceiver? = null
         private var activityCallbacksRegistered = false
         private var componentCallbacksRegistered = false
+        private var displayListenerRegistered = false
+        private val mainHandler = Handler(Looper.getMainLooper())
+        private var lastDisplayBounds: Rect? = null
+        // Re-clamps the floating overlay promptly on foldable inner <-> cover display switches even when
+        // Android delivers the display resize before Application.onConfigurationChanged fires.
+        // Guards on actual window-bounds changes so LTPO refresh-rate / brightness ticks do zero work.
+        private val displayListener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId != Display.DEFAULT_DISPLAY) return
+                val bounds = runCatching {
+                    app.getSystemService(WindowManager::class.java)?.currentWindowMetrics?.bounds
+                }.getOrNull() ?: return
+                if (bounds == lastDisplayBounds) return
+                lastDisplayBounds = Rect(bounds)
+                button?.onHostConfigurationChanged(app.resources.configuration)
+            }
+        }
 
         fun install() {
             if (!activityCallbacksRegistered) {
@@ -383,10 +402,22 @@ object FloatingSearchOverlays {
                 app.registerComponentCallbacks(this)
                 componentCallbacksRegistered = true
             }
+            if (!displayListenerRegistered) {
+                runCatching {
+                    lastDisplayBounds = app.getSystemService(WindowManager::class.java)
+                        ?.currentWindowMetrics?.bounds?.let { Rect(it) }
+                    app.getSystemService(DisplayManager::class.java)?.registerDisplayListener(displayListener, mainHandler)
+                    displayListenerRegistered = true
+                }
+            }
         }
 
         fun uninstall() {
             stopListeningForUnlock()
+            if (displayListenerRegistered) {
+                runCatching { app.getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayListener) }
+                displayListenerRegistered = false
+            }
             if (componentCallbacksRegistered) {
                 runCatching { app.unregisterComponentCallbacks(this) }
                 componentCallbacksRegistered = false

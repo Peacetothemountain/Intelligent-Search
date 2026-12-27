@@ -642,105 +642,156 @@ internal fun BackupRestoreScreen(
                 )
             }
 
-            PassphraseCard(
-                passphraseField = passphraseField,
-                backupPasskey = backupPasskey,
-                passkeySetUp = passkeySetUp,
-                passkeySupported = passkeySupported,
-                onPasskeyChanged = {
-                    passkeySetUp = it
-                    cachedBackupPasskeySetUp = java.lang.ref.WeakReference(appContext) to it
-                    autoBackupRevision++
-                },
-                isPassphraseSavedOnChip = isPassphraseSavedOnChip,
-                hardwareInfo = hardwareInfo,
-                keyHolder = keyHolder,
-                viewModel = viewModel,
-                onStatusMessage = showStatus,
-                onPassphraseSavedOnChip = { isPassphraseSavedOnChip = true },
-                onAutoBackupRekeyed = { autoBackupRevision++ },
-                onPassphraseCleared = {
-                    coroutineScope.launch {
-                        val cleared = viewModel?.clearSavedPassphraseFromSecurityChipResult() == true
-                        refreshSavedOnChip()
-                        if (cleared) {
-                            showStatus("Passphrase removed from $keyHolder.", false)
-                        } else {
-                            showStatus("Couldn’t completely remove the saved passphrase from $keyHolder.", true)
-                        }
-                    }
-                },
-                onRefreshSavedOnChip = { refreshSavedOnChip() },
-                exporting = exporting,
-                inspecting = inspecting,
-                restoring = restoring,
-                modalObscured = showRestorePassphraseDialog || showNoPassphraseWarningDialog
-            )
-
-            SettingsCard(modifier = Modifier.testTag("backup_card_export")) {
-                BackupCardTitle("Export Configuration")
-                BackupCardDescription("Settings, Widgets, Hidden Apps, Shortcuts and History.")
-                Spacer(modifier = Modifier.height(4.dp))
-                Button(
-                    onClick = {
-                        if (exporting) return@Button
-                        withPassphrase(forBackup = true) { chosen ->
-                            if (chosen == null && passkeySetUp) {
-                                // The passkey alone opens it on any phone signed in to the password manager.
-                                exportPassphrase = null
-                                exportWantsPassphrase = false
-                                exportLauncher.launch("intelligent_search_backup_${System.currentTimeMillis()}.json")
-                            } else if (chosen == null) {
-                                showNoPassphraseWarningDialog = true
-                            } else if (chosen.length < AutoBackup.MIN_PASSPHRASE_LENGTH) {
-                                // A portable backup can be attacked offline, so its passphrase needs some length.
-                                showStatus("Use a passphrase of at least ${AutoBackup.MIN_PASSPHRASE_LENGTH} characters.", true)
+            val passphraseCardBlock: @Composable () -> Unit = {
+                PassphraseCard(
+                    passphraseField = passphraseField,
+                    backupPasskey = backupPasskey,
+                    passkeySetUp = passkeySetUp,
+                    passkeySupported = passkeySupported,
+                    onPasskeyChanged = {
+                        passkeySetUp = it
+                        cachedBackupPasskeySetUp = java.lang.ref.WeakReference(appContext) to it
+                        autoBackupRevision++
+                    },
+                    isPassphraseSavedOnChip = isPassphraseSavedOnChip,
+                    hardwareInfo = hardwareInfo,
+                    keyHolder = keyHolder,
+                    viewModel = viewModel,
+                    onStatusMessage = showStatus,
+                    onPassphraseSavedOnChip = { isPassphraseSavedOnChip = true },
+                    onAutoBackupRekeyed = { autoBackupRevision++ },
+                    onPassphraseCleared = {
+                        coroutineScope.launch {
+                            val cleared = viewModel?.clearSavedPassphraseFromSecurityChipResult() == true
+                            refreshSavedOnChip()
+                            if (cleared) {
+                                showStatus("Passphrase removed from $keyHolder.", false)
                             } else {
-                                exportPassphrase = chosen
-                                exportWantsPassphrase = true
-                                exportLauncher.launch("intelligent_search_backup_${System.currentTimeMillis()}.json")
+                                showStatus("Couldn’t completely remove the saved passphrase from $keyHolder.", true)
                             }
                         }
                     },
-                    enabled = !exporting,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    shape = RoundedCornerShape(percent = 50)
-                ) {
-                    Icon(Symbols.Filled.FileDownload, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (exporting) "Exporting…" else "Export Encrypted Backup", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
-                }
+                    onRefreshSavedOnChip = { refreshSavedOnChip() },
+                    exporting = exporting,
+                    inspecting = inspecting,
+                    restoring = restoring,
+                    modalObscured = showRestorePassphraseDialog || showNoPassphraseWarningDialog
+                )
             }
 
-            SettingsCard(modifier = Modifier.testTag("backup_card_restore")) {
-                BackupCardTitle("Restore from Backup")
-                BackupCardDescription("Checked Before Anything Is Restored.")
-                Spacer(modifier = Modifier.height(4.dp))
-                OutlinedButton(
-                    onClick = {
-                        if (restoring || inspecting) return@OutlinedButton
-                        importLauncher.launch(arrayOf("application/json", "*/*"))
-                    },
-                    enabled = !restoring && !inspecting,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    shape = RoundedCornerShape(percent = 50)
-                ) {
-                    Icon(Symbols.Filled.FileUpload, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (restoring) "Restoring…" else "Select Backup to Restore", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
+            val backupActionsBlock: @Composable () -> Unit = {
+                SettingsCard(modifier = Modifier.testTag("backup_card_export")) {
+                    BackupCardTitle("Export Configuration")
+                    BackupCardDescription("Settings, Widgets, Hidden Apps, Shortcuts and History.")
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Button(
+                        onClick = {
+                            if (exporting) return@Button
+                            withPassphrase(forBackup = true) { chosen ->
+                                if (chosen == null && passkeySetUp) {
+                                    // The passkey alone opens it on any phone signed in to the password manager.
+                                    exportPassphrase = null
+                                    exportWantsPassphrase = false
+                                    exportLauncher.launch("intelligent_search_backup_${System.currentTimeMillis()}.json")
+                                } else if (chosen == null) {
+                                    showNoPassphraseWarningDialog = true
+                                } else if (chosen.length < AutoBackup.MIN_PASSPHRASE_LENGTH) {
+                                    // A portable backup can be attacked offline, so its passphrase needs some length.
+                                    showStatus("Use a passphrase of at least ${AutoBackup.MIN_PASSPHRASE_LENGTH} characters.", true)
+                                } else {
+                                    exportPassphrase = chosen
+                                    exportWantsPassphrase = true
+                                    exportLauncher.launch("intelligent_search_backup_${System.currentTimeMillis()}.json")
+                                }
+                            }
+                        },
+                        enabled = !exporting,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(percent = 50)
+                    ) {
+                        Icon(Symbols.Filled.FileDownload, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (exporting) "Exporting…" else "Export Encrypted Backup", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
+                    }
                 }
+
+                SettingsCard(modifier = Modifier.testTag("backup_card_restore")) {
+                    BackupCardTitle("Restore from Backup")
+                    BackupCardDescription("Checked Before Anything Is Restored.")
+                    Spacer(modifier = Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = {
+                            if (restoring || inspecting) return@OutlinedButton
+                            importLauncher.launch(arrayOf("application/json", "*/*"))
+                        },
+                        enabled = !restoring && !inspecting,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(percent = 50)
+                    ) {
+                        Icon(Symbols.Filled.FileUpload, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (restoring) "Restoring…" else "Select Backup to Restore", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
+                    }
+                }
+
+                AutoBackupCard(
+                    passkeySetUp = passkeySetUp,
+                    externalRevision = autoBackupRevision,
+                    obtainPassphrase = { onReady -> withPassphrase(forBackup = true, onReady = onReady) },
+                    onStatusMessage = showStatus
+                )
             }
 
-            AutoBackupCard(
-                passkeySetUp = passkeySetUp,
-                externalRevision = autoBackupRevision,
-                obtainPassphrase = { onReady -> withPassphrase(forBackup = true, onReady = onReady) },
-                onStatusMessage = showStatus
-            )
+            val posture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()
+            val startInsetDp = padding.calculateLeftPadding(androidx.compose.ui.platform.LocalLayoutDirection.current) + 16.dp
+            androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val twoPaneSplit = if (maxWidth >= 680.dp) {
+                    posture.verticalSplit(
+                        containerWidthDp = maxWidth,
+                        containerStartOffsetDp = startInsetDp,
+                        minGapDp = if (posture.isBookPosture) 28.dp else 20.dp,
+                        minLeftDp = 310.dp,
+                        minRightDp = 310.dp,
+                        fallbackLeftFraction = 0.50f,
+                        allowWithoutHinge = true
+                    )
+                } else {
+                    null
+                }
+                if (twoPaneSplit != null) {
+                    com.pixel.intelligentsearch.core.ui.FoldableTwoPaneRow(
+                        split = twoPaneSplit,
+                        left = {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                passphraseCardBlock()
+                            }
+                        },
+                        right = {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                backupActionsBlock()
+                            }
+                        }
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        passphraseCardBlock()
+                        backupActionsBlock()
+                    }
+                }
+            }
         }
     }
 }

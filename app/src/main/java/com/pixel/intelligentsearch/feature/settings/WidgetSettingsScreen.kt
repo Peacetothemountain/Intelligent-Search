@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -702,6 +703,8 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
 
         var actionIconPulse by remember { mutableIntStateOf(0) }
         val scrollState = rememberScrollState()
+        val posture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()
+        val startInsetDp = padding.calculateLeftPadding(androidx.compose.ui.platform.LocalLayoutDirection.current)
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
@@ -709,13 +712,29 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
         ) {
             // Only scroll the live preview with the body in ultra-short split-screen viewports where pinning would crush controls.
             val scrollsAsOne = maxHeight < 280.dp
-            val editorControls: @Composable () -> Unit = {
-                WidgetSubthemeBar(
-                    fields = fields,
-                    activeDraft = activeDraft,
-                    themeStyle = localThemeStyle,
-                    modifier = Modifier.padding(horizontal = 16.dp)
+            val twoPaneSplit = if (!scrollsAsOne && maxWidth >= 700.dp && maxHeight >= 300.dp) {
+                posture.verticalSplit(
+                    containerWidthDp = maxWidth,
+                    containerStartOffsetDp = startInsetDp,
+                    minGapDp = if (posture.isBookPosture) 24.dp else 8.dp,
+                    minLeftDp = 320.dp,
+                    minRightDp = 340.dp,
+                    fallbackLeftFraction = 0.46f,
+                    allowWithoutHinge = true
                 )
+            } else {
+                null
+            }
+            val dockSubthemeInLeftPane = twoPaneSplit != null && maxHeight >= 460.dp
+            val editorControls: @Composable (Boolean) -> Unit = { includeSubtheme ->
+                if (includeSubtheme) {
+                    WidgetSubthemeBar(
+                        fields = fields,
+                        activeDraft = activeDraft,
+                        themeStyle = localThemeStyle,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
 
                 ShellSelector(
                     options = WIDGET_EDITOR_TABS,
@@ -770,7 +789,59 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                 )
             }
 
-            if (scrollsAsOne) {
+            if (twoPaneSplit != null) {
+                // Hinge-aware two-pane studio on unfolded foldables & wide displays: live preview stays
+                // pinned and realistically proportioned on the left half while controls scroll freely on
+                // the right half, with zero UI straddling a physical vertical fold crease.
+                Row(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier
+                            .width(twoPaneSplit.leftWidth)
+                            .fillMaxHeight()
+                            .padding(top = 4.dp, bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (!titleFitsInBar) {
+                            SettingsPageTitleBelowBar(
+                                "Widget Customization",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Normal
+                            )
+                        }
+                        WidgetLivePreviewCard(
+                            activeDraft = activeDraft,
+                            isMaterialDesign = isMaterialDesign,
+                            isDynamicActive = isDynamicActive,
+                            activeProfile = activeProfile,
+                            dirtyProfiles = dirtyProfiles,
+                            onSelectProfile = ::switchProfile,
+                            themeStyle = localThemeStyle,
+                            onSelectThemeStyle = { localThemeStyle = it },
+                            actionIconPulse = actionIconPulse
+                        )
+                        if (dockSubthemeInLeftPane) {
+                            WidgetSubthemeBar(
+                                fields = fields,
+                                activeDraft = activeDraft,
+                                themeStyle = localThemeStyle,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(twoPaneSplit.gapWidth))
+                    Column(
+                        modifier = Modifier
+                            .width(twoPaneSplit.rightWidth)
+                            .fillMaxHeight()
+                            .verticalScroll(scrollState, enabled = ui.draggingSlotKey == null)
+                            .padding(top = 8.dp, bottom = 16.dp)
+                            .testTag("widget_editor_scroll"),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        editorControls(!dockSubthemeInLeftPane)
+                    }
+                }
+            } else if (scrollsAsOne) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -797,7 +868,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         onSelectThemeStyle = { localThemeStyle = it },
                         actionIconPulse = actionIconPulse
                     )
-                    editorControls()
+                    editorControls(true)
                 }
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -828,7 +899,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                             .testTag("widget_editor_scroll"),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        editorControls()
+                        editorControls(true)
                     }
                 }
             }
@@ -961,8 +1032,9 @@ private fun WidgetLivePreviewCard(
             val barShape = com.pixel.intelligentsearch.feature.widget.WidgetBarShape.of(previewDraft, isMaterialDesign)
             val showsCircle = previewDraft.actionIcon != "None" && isMaterialDesign
             // As the widget: the backgrounds are one backdrop behind the icons, faded at once, and the icons
-            // over it are laid out on the same lines without backgrounds of their own.
-            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+            // over it are laid out on the same lines without backgrounds of their own. Cap the bar width at
+            // 400dp so medium single-column previews stay true to home-screen search bar proportions.
+            Box(modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth().padding(horizontal = 4.dp)) {
             WidgetPreviewBackdrop(
                 colors = previewColors,
                 shape = barShape,

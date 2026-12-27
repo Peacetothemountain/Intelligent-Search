@@ -1502,8 +1502,16 @@ private fun GeminiAnswerContent(
         answerState.text.length >= ANSWER_EXPAND_CHAR_THRESHOLD ||
             answerState.text.count { it == '\n' } >= ANSWER_EXPAND_NEWLINE_THRESHOLD
         )
+    val posture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()
+    val tabletopBodyCap = if (posture.isTabletopPosture && posture.hingeBoundsDp != null) {
+        // Keep the expanded answer plate strictly below the horizontal fold crease in Tabletop mode.
+        val lowerDeckDp = (posture.windowHeightDp - posture.hingeBoundsDp.bottom - 148.dp).coerceIn(140.dp, ANSWER_EXPANDED_MAX_HEIGHT_DP.dp)
+        lowerDeckDp
+    } else {
+        ANSWER_EXPANDED_MAX_HEIGHT_DP.dp
+    }
     val maxBodyHeight by animateDpAsState(
-        targetValue = if (isExpanded) ANSWER_EXPANDED_MAX_HEIGHT_DP.dp else ANSWER_COLLAPSED_MAX_HEIGHT_DP.dp,
+        targetValue = if (isExpanded) tabletopBodyCap else minOf(ANSWER_COLLAPSED_MAX_HEIGHT_DP.dp, tabletopBodyCap),
         animationSpec = tween(
             durationMillis = if (animationsEnabled) 220 else 0,
             easing = EmphasizedDecelerate

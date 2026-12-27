@@ -476,6 +476,7 @@ class GeminiOverlayActivity : ComponentActivity() {
             }
 
             IntelligentSearchTheme(darkTheme = darkTheme, themeMode = activeThemeMode) {
+                com.pixel.intelligentsearch.core.ui.ProvideFoldablePosture {
                 GeminiOverlayScreen(
                     modeProvider = { mode },
                     baseModeProvider = { if (mode == GeminiOverlayMode.AttachSheet) previousMode else mode },
@@ -571,6 +572,7 @@ class GeminiOverlayActivity : ComponentActivity() {
                     onOpeningSqueeze = { haptics.performGeminiSqueeze() },
                     floatingLiveAvailableProvider = { floatingLiveAvailable }
                 )
+                }
             }
         }
         if (savedInstanceState == null) {

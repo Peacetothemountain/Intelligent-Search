@@ -190,6 +190,7 @@ fun MainSettingsScreen(
 
         // Gate the bottom blur band when the last content item sits cleanly above the pill blur region (at the bottom
         // of the scroll or on tall screens), avoiding continuous full-page blurBands re-recording while the mascot plays.
+        var contentBottomPx by remember { mutableFloatStateOf(0f) }
         val rawPillBlur = com.pixel.intelligentsearch.feature.tabs.ui.LocalPillBlur.current
         val bottomBandPx = rawPillBlur?.let { ceil(with(density) { it.height.toPx() }) } ?: 0f
         val gatedPillBlur = remember(rawPillBlur, scrollState, contentTopPadPx, bottomBandPx) {
@@ -197,7 +198,7 @@ fun MainSettingsScreen(
                 com.pixel.intelligentsearch.feature.tabs.ui.PillBlur(pill.height) {
                     val base = pill.strength()
                     val vp = scrollState.viewportSize
-                    val bottom = footerBottomPx
+                    val bottom = maxOf(footerBottomPx, contentBottomPx)
                     if (base <= 0f || (vp > 0 && bottom > 0f && contentTopPadPx + bottom - scrollState.value <= vp.toFloat() - bottomBandPx)) {
                         0f
                     } else {
@@ -236,7 +237,8 @@ fun MainSettingsScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                if (isSearching && hasSearchQuery) {
+            if (isSearching && hasSearchQuery) {
+                com.pixel.intelligentsearch.core.ui.FoldableCenteredPane {
                     SettingsSearchResultsBody(
                         searchField = searchField,
                         includeDebug = isDebugUnlocked,
@@ -246,9 +248,10 @@ fun MainSettingsScreen(
                             onNavigate(entry.route)
                         }
                     )
-                    Spacer(modifier = Modifier.height(24.dp))
-                    return@Column
                 }
+                Spacer(modifier = Modifier.height(24.dp))
+                return@Column
+            }
 
             // Offered until everything is set up or the user says they're done; resolved off the main thread while
             // keeping the last known value across resumes and sub-page returns so the card doesn't jump.
@@ -261,74 +264,7 @@ fun MainSettingsScreen(
                     SetupChecklist.progressIfOffered(appContext, prefs)
                 }
             }
-            setupSummary?.let { (setupDone, setupTotal) ->
-                SettingsCard {
-                    SettingsRow(
-                        title = "Finish Setting Up",
-                        subtitle = "$setupDone of $setupTotal Done. Let Search Find Your Contacts and Files.",
-                        icon = Symbols.Outlined.Checklist,
-                        onClick = { onNavigate(Route.Setup) },
-                        showDivider = false
-                    )
-                }
-            }
-            if (rememberHolidayThemePromptDue()) {
-                HolidayThemeSettingsCard(
-                    onOpenThemeSettings = {
-                        onHighlightSetting(HolidayThemePrompt.APP_THEME_TITLE)
-                        onAutoOpenSetting(HolidayThemePrompt.APP_THEME_TITLE)
-                        onNavigate(Route.Appearance)
-                    }
-                )
-            }
-            SegmentedSettingsCard {
-                item {
-                    SettingsRow(
-                        title = "Appearance",
-                        subtitle = "Theme, Temperature, Icons, Vibration and Wallpaper.",
-                        icon = Symbols.Outlined.Palette,
-                        onClick = { onNavigate(Route.Appearance) },
-                        showDivider = false,
-                    )
-                }
-                item {
-                    SettingsRow(
-                        title = "Search Sources",
-                        subtitle = "Apps, Web, Contacts, Files and Calculator.",
-                        icon = Symbols.Outlined.SavedSearch,
-                        onClick = { onNavigate(Route.SearchSources) },
-                        showDivider = false,
-                    )
-                }
-                item {
-                    SettingsRow(
-                        title = "Search Behavior",
-                        subtitle = "Layout, Overlay, Discover, Keyboard, Voice and At a Glance.",
-                        icon = Symbols.Outlined.Tune,
-                        onClick = { onNavigate(Route.SearchBehavior) },
-                        showDivider = false,
-                    )
-                }
-                item {
-                    SettingsRow(
-                        title = "Widget Customization",
-                        subtitle = "Colors, Icons, Shortcuts and Profiles for the Search Bar Widget.",
-                        icon = Symbols.Outlined.Widgets,
-                        onClick = { onNavigate(Route.WidgetCustomization) },
-                        showDivider = false,
-                    )
-                }
-                item {
-                    SettingsRow(
-                        title = "Launch Portal",
-                        subtitle = "Search Tile, Home Screen Shortcut, Notification Shortcut and Floating Search Button.",
-                        icon = Symbols.Outlined.RocketLaunch,
-                        onClick = { onNavigate(Route.LaunchPortal) },
-                        showDivider = false,
-                    )
-                }
-            }
-
+            val holidayPromptDue = rememberHolidayThemePromptDue()
             val searchEngine by rememberSetting(SettingsManager.SEARCH_ENGINE)
             var showTorBrowserSettingsDialog by remember { mutableStateOf(false) }
             val customEngineUrl by rememberSetting(SettingsManager.CUSTOM_SEARCH_ENGINE_URL)
@@ -348,181 +284,307 @@ fun MainSettingsScreen(
                 )
             }
 
-            SegmentedSettingsCard {
-                item {
-                    SettingsRow(
-                        title = "Encrypted Backup",
-                        subtitle = "Export Your Settings, Restore Them and Back Up Weekly.",
-                        icon = Symbols.Outlined.Security,
-                        onClick = { onNavigate(Route.BackupRestore) },
-                        showDivider = false
+            val primarySettingsCards: @Composable () -> Unit = {
+                setupSummary?.let { (setupDone, setupTotal) ->
+                    SettingsCard {
+                        SettingsRow(
+                            title = "Finish Setting Up",
+                            subtitle = "$setupDone of $setupTotal Done. Let Search Find Your Contacts and Files.",
+                            icon = Symbols.Outlined.Checklist,
+                            onClick = { onNavigate(Route.Setup) },
+                            showDivider = false
+                        )
+                    }
+                }
+                if (holidayPromptDue) {
+                    HolidayThemeSettingsCard(
+                        onOpenThemeSettings = {
+                            onHighlightSetting(HolidayThemePrompt.APP_THEME_TITLE)
+                            onAutoOpenSetting(HolidayThemePrompt.APP_THEME_TITLE)
+                            onNavigate(Route.Appearance)
+                        }
                     )
                 }
-                item {
-                    SettingsRow(
-                        title = "Device Health and Security",
-                        subtitle = "Battery Diagnostics, Memory Pressure and Hardware Security.",
-                        icon = Symbols.Outlined.VerifiedUser,
-                        onClick = { onNavigate(Route.DeviceHealth()) },
-                        showDivider = false
-                    )
-                }
-                if (searchEngine == "Google") {
+                SegmentedSettingsCard {
                     item {
                         SettingsRow(
-                            title = "Google Activity",
-                            subtitle = "View and Manage Your Google Activity.",
-                            icon = Symbols.Outlined.History,
+                            title = "Appearance",
+                            subtitle = "Theme, Temperature, Icons, Vibration and Wallpaper.",
+                            icon = Symbols.Outlined.Palette,
+                            onClick = { onNavigate(Route.Appearance) },
+                            showDivider = false,
+                        )
+                    }
+                    item {
+                        SettingsRow(
+                            title = "Search Sources",
+                            subtitle = "Apps, Web, Contacts, Files and Calculator.",
+                            icon = Symbols.Outlined.SavedSearch,
+                            onClick = { onNavigate(Route.SearchSources) },
+                            showDivider = false,
+                        )
+                    }
+                    item {
+                        SettingsRow(
+                            title = "Search Behavior",
+                            subtitle = "Layout, Overlay, Discover, Keyboard, Voice and At a Glance.",
+                            icon = Symbols.Outlined.Tune,
+                            onClick = { onNavigate(Route.SearchBehavior) },
+                            showDivider = false,
+                        )
+                    }
+                    item {
+                        SettingsRow(
+                            title = "Widget Customization",
+                            subtitle = "Colors, Icons, Shortcuts and Profiles for the Search Bar Widget.",
+                            icon = Symbols.Outlined.Widgets,
+                            onClick = { onNavigate(Route.WidgetCustomization) },
+                            showDivider = false,
+                        )
+                    }
+                    item {
+                        SettingsRow(
+                            title = "Launch Portal",
+                            subtitle = "Search Tile, Home Screen Shortcut, Notification Shortcut and Floating Search Button.",
+                            icon = Symbols.Outlined.RocketLaunch,
+                            onClick = { onNavigate(Route.LaunchPortal) },
+                            showDivider = false,
+                        )
+                    }
+                }
+            }
+
+            val secondarySettingsCards: @Composable () -> Unit = {
+                SegmentedSettingsCard {
+                    item {
+                        SettingsRow(
+                            title = "Encrypted Backup",
+                            subtitle = "Export Your Settings, Restore Them and Back Up Weekly.",
+                            icon = Symbols.Outlined.Security,
+                            onClick = { onNavigate(Route.BackupRestore) },
+                            showDivider = false
+                        )
+                    }
+                    item {
+                        SettingsRow(
+                            title = "Device Health and Security",
+                            subtitle = "Battery Diagnostics, Memory Pressure and Hardware Security.",
+                            icon = Symbols.Outlined.VerifiedUser,
+                            onClick = { onNavigate(Route.DeviceHealth()) },
+                            showDivider = false
+                        )
+                    }
+                    if (searchEngine == "Google") {
+                        item {
+                            SettingsRow(
+                                title = "Google Activity",
+                                subtitle = "View and Manage Your Google Activity.",
+                                icon = Symbols.Outlined.History,
+                                onClick = {
+                                    try {
+                                        val intent = Intent(Intent.ACTION_VIEW, "https://myactivity.google.com/myactivity".toUri())
+                                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        context.startActivity(intent)
+                                    } catch (e: Exception) {
+                                        android.util.Log.w("IntelligentSearch", "Could not open Google Activity", e)
+                                        android.widget.Toast.makeText(context, "Couldn't open Google Activity.", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                showDivider = false,
+                            )
+                        }
+                    }
+                    item {
+                        SettingsRow(
+                            title = "Browser History",
+                            subtitle = historyDestination?.subtitle ?: "View Your Search History.",
+                            icon = Symbols.Outlined.TravelExplore,
                             onClick = {
-                                try {
-                                    val intent = Intent(Intent.ACTION_VIEW, "https://myactivity.google.com/myactivity".toUri())
-                                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    context.startActivity(intent)
-                                } catch (e: Exception) {
-                                    android.util.Log.w("IntelligentSearch", "Could not open Google Activity", e)
-                                    android.widget.Toast.makeText(context, "Couldn't open Google Activity.", android.widget.Toast.LENGTH_SHORT).show()
+                                val resolver = com.pixel.intelligentsearch.core.search.BrowserHistoryResolver
+                                val destination = historyDestination ?: resolver.forContext(context, searchEngine, customEngineUrl)
+                                when (destination) {
+                                    com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination.InstallTor -> showTorBrowserSettingsDialog = true
+                                    is com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination.Unavailable ->
+                                        android.widget.Toast.makeText(context, destination.message, android.widget.Toast.LENGTH_LONG).show()
+                                    else -> {
+                                        (destination as? com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination.App)?.note?.let {
+                                            android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
+                                        }
+                                        try {
+                                            resolver.intentFor(context, destination)?.let(context::startActivity)
+                                        } catch (e: Exception) {
+                                            android.util.Log.w("IntelligentSearch", "Could not open browser history", e)
+                                            android.widget.Toast.makeText(context, "Couldn't open browser history.", android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
                                 }
                             },
                             showDivider = false,
                         )
                     }
+                    if (isDebugUnlocked) {
+                        item {
+                            SettingsRow(
+                                title = "Debug",
+                                subtitle = "Developer Tools and Experiments.",
+                                icon = Symbols.Outlined.BugReport,
+                                onClick = { onNavigate(Route.Debug) },
+                                showDivider = false
+                            )
+                        }
+                    }
                 }
-                item {
-                    SettingsRow(
-                        title = "Browser History",
-                        subtitle = historyDestination?.subtitle ?: "View Your Search History.",
-                        icon = Symbols.Outlined.TravelExplore,
-                        onClick = {
-                            val resolver = com.pixel.intelligentsearch.core.search.BrowserHistoryResolver
-                            val destination = historyDestination ?: resolver.forContext(context, searchEngine, customEngineUrl)
-                            when (destination) {
-                                com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination.InstallTor -> showTorBrowserSettingsDialog = true
-                                is com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination.Unavailable ->
-                                    android.widget.Toast.makeText(context, destination.message, android.widget.Toast.LENGTH_LONG).show()
-                                else -> {
-                                    (destination as? com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination.App)?.note?.let {
-                                        android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
-                                    }
-                                    try {
-                                        resolver.intentFor(context, destination)?.let(context::startActivity)
-                                    } catch (e: Exception) {
-                                        android.util.Log.w("IntelligentSearch", "Could not open browser history", e)
-                                        android.widget.Toast.makeText(context, "Couldn't open browser history.", android.widget.Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        },
-                        showDivider = false,
-                    )
-                }
-                if (isDebugUnlocked) {
+
+                // Always there, whatever the one-time rating line in At a Glance was answered with.
+                SegmentedSettingsCard {
                     item {
                         SettingsRow(
-                            title = "Debug",
-                            subtitle = "Developer Tools and Experiments.",
-                            icon = Symbols.Outlined.BugReport,
-                            onClick = { onNavigate(Route.Debug) },
+                            title = "Rate Intelligent Search",
+                            subtitle = "Rate on Google Play.",
+                            icon = Symbols.Outlined.Star,
+                            onClick = { com.pixel.intelligentsearch.feature.search.RatingAsk.rate(context) },
+                            showDivider = false
+                        )
+                    }
+                    item {
+                        SettingsRow(
+                            title = "Send Feedback",
+                            subtitle = "Email the Developer.",
+                            icon = Symbols.Filled.Email,
+                            onClick = { com.pixel.intelligentsearch.feature.search.RatingAsk.feedback(context) },
                             showDivider = false
                         )
                     }
                 }
             }
 
-            // Always there, whatever the one-time rating line in At a Glance was answered with.
-            SegmentedSettingsCard {
-                item {
-                    SettingsRow(
-                        title = "Rate Intelligent Search",
-                        subtitle = "Rate on Google Play.",
-                        icon = Symbols.Outlined.Star,
-                        onClick = { com.pixel.intelligentsearch.feature.search.RatingAsk.rate(context) },
-                        showDivider = false
-                    )
-                }
-                item {
-                    SettingsRow(
-                        title = "Send Feedback",
-                        subtitle = "Email the Developer.",
-                        icon = Symbols.Filled.Email,
-                        onClick = { com.pixel.intelligentsearch.feature.search.RatingAsk.feedback(context) },
-                        showDivider = false
-                    )
+            val bugdroidFooter: @Composable () -> Unit = {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .onPlaced { coords ->
+                            val top = coords.positionInParent().y
+                            footerTopPx = top
+                            footerBottomPx = top + coords.size.height
+                        }
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    val containerWidth = maxWidth
+                    val footerDensity = LocalDensity.current
+                    val fontScale = footerDensity.fontScale.coerceIn(0.85f, 1.5f)
+
+                    val textTargetWidth = (222.dp * (if (fontScale > 1f) (fontScale * 0.9f) else 1f)).coerceIn(205.dp, 255.dp)
+                    val remainingForPlayer = containerWidth - textTargetWidth - 12.dp
+                    val playerWidth = remainingForPlayer.coerceIn(80.dp, 160.dp)
+                    val playerHeight = playerWidth * (200f / 160f)
+
+                    // Sized for the width only: sp already follows the user's text size, so large text grows here like anywhere else
+                    // and wraps rather than being scaled back down.
+                    val baseScale = (containerWidth / 390.dp).coerceIn(0.82f, 1.0f)
+                    val titleFontSize = (18.8f * baseScale).coerceIn(15.0f, 18.8f).sp
+                    val titleLineHeight = (titleFontSize.value * 1.28f).sp
+
+                    // Without a player (below Android 13, or when the video can't be keyed) there is no bugdroid to stand
+                    // beside, so the thank-you centers on its own instead of leaving the bugdroid's room empty.
+                    val hasBugdroid = bugdroidPlayer != null
+                    val footerAlign = if (hasBugdroid) TextAlign.Start else TextAlign.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = if (hasBugdroid) Arrangement.Start else Arrangement.Center
+                    ) {
+                        if (hasBugdroid) {
+                            if (bugdroidNearView) {
+                                BugdroidPlayer(
+                                    player = bugdroidPlayer,
+                                    clip = BugdroidClip.SETTINGS,
+                                    modifier = Modifier
+                                        .width(playerWidth)
+                                        .height(playerHeight),
+                                    scaleFactor = 0.69f,
+                                    attachVideo = shouldPlayBugdroid
+                                )
+                            } else {
+                                Spacer(
+                                    modifier = Modifier
+                                        .width(playerWidth)
+                                        .height(playerHeight)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(12.dp))
+                        }
+
+                        Column(
+                            modifier = if (hasBugdroid) Modifier.weight(1f) else Modifier.widthIn(max = textTargetWidth + 40.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = if (hasBugdroid) Alignment.Start else Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                // A plain space in the name: where the two words don't fit a line (the largest text beside
+                                // the mascot) they part there, not inside "Search".
+                                text = "Thank you for using\nIntelligent Search.",
+                                fontSize = titleFontSize,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                lineHeight = titleLineHeight,
+                                textAlign = footerAlign
+                            )
+                        }
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
-            
-            BoxWithConstraints(
-                modifier = Modifier
-                    .onPlaced { coords ->
-                        val top = coords.positionInParent().y
-                        footerTopPx = top
-                        footerBottomPx = top + coords.size.height
-                    }
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                val containerWidth = maxWidth
-                val density = LocalDensity.current
-                val fontScale = density.fontScale.coerceIn(0.85f, 1.5f)
-
-                val textTargetWidth = (222.dp * (if (fontScale > 1f) (fontScale * 0.9f) else 1f)).coerceIn(205.dp, 255.dp)
-                val remainingForPlayer = containerWidth - textTargetWidth - 12.dp
-                val playerWidth = remainingForPlayer.coerceIn(80.dp, 160.dp)
-                val playerHeight = playerWidth * (200f / 160f)
-
-                // Sized for the width only: sp already follows the user's text size, so large text grows here like anywhere else
-                // and wraps rather than being scaled back down.
-                val baseScale = (containerWidth / 390.dp).coerceIn(0.82f, 1.0f)
-                val titleFontSize = (18.8f * baseScale).coerceIn(15.0f, 18.8f).sp
-                val titleLineHeight = (titleFontSize.value * 1.28f).sp
-
-                // Without a player (below Android 13, or when the video can't be keyed) there is no bugdroid to stand
-                // beside, so the thank-you centers on its own instead of leaving the bugdroid's room empty.
-                val hasBugdroid = bugdroidPlayer != null
-                val footerAlign = if (hasBugdroid) TextAlign.Start else TextAlign.Center
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = if (hasBugdroid) Arrangement.Start else Arrangement.Center
-                ) {
-                    if (hasBugdroid) {
-                        if (bugdroidNearView) {
-                            BugdroidPlayer(
-                                player = bugdroidPlayer,
-                                clip = BugdroidClip.SETTINGS,
-                                modifier = Modifier
-                                    .width(playerWidth)
-                                    .height(playerHeight),
-                                scaleFactor = 0.69f,
-                                attachVideo = shouldPlayBugdroid
-                            )
-                        } else {
-                            Spacer(
-                                modifier = Modifier
-                                    .width(playerWidth)
-                                    .height(playerHeight)
-                            )
+            val posture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()
+            val containerStartInsetDp = padding.calculateLeftPadding(layoutDirection) + 16.dp
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val twoPaneSplit = if (maxWidth >= 680.dp) {
+                    posture.verticalSplit(
+                        containerWidthDp = maxWidth,
+                        containerStartOffsetDp = containerStartInsetDp,
+                        minGapDp = if (posture.isBookPosture) 28.dp else 20.dp,
+                        minLeftDp = 300.dp,
+                        minRightDp = 300.dp,
+                        fallbackLeftFraction = 0.50f,
+                        allowWithoutHinge = true
+                    )
+                } else {
+                    null
+                }
+                if (twoPaneSplit != null) {
+                    com.pixel.intelligentsearch.core.ui.FoldableTwoPaneRow(
+                        split = twoPaneSplit,
+                        modifier = Modifier.onPlaced { coords ->
+                            contentBottomPx = coords.positionInParent().y + coords.size.height
+                        },
+                        left = {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                primarySettingsCards()
+                            }
+                        },
+                        right = {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                secondarySettingsCards()
+                                Spacer(modifier = Modifier.height(8.dp))
+                                bugdroidFooter()
+                            }
                         }
-
-                        Spacer(modifier = Modifier.width(12.dp))
-                    }
-
+                    )
+                } else {
                     Column(
-                        modifier = if (hasBugdroid) Modifier.weight(1f) else Modifier.widthIn(max = textTargetWidth + 40.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = if (hasBugdroid) Alignment.Start else Alignment.CenterHorizontally
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Text(
-                            // A plain space in the name: where the two words don't fit a line (the largest text beside
-                            // the mascot) they part there, not inside "Search".
-                            text = "Thank you for using\nIntelligent Search.",
-                            fontSize = titleFontSize,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            lineHeight = titleLineHeight,
-                            textAlign = footerAlign
-                        )
+                        primarySettingsCards()
+                        secondarySettingsCards()
+                        Spacer(modifier = Modifier.height(32.dp))
+                        bugdroidFooter()
                     }
                 }
             }

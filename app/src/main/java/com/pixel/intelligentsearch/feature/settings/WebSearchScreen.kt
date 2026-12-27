@@ -61,7 +61,7 @@ fun WebSearchScreen(
         val bottomBlurEnabled = remember(scroll, imeInsets, density, blurOn) {
             { blurOn && scroll.canScrollForward && imeInsets.getBottom(density) == 0 }
         }
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
@@ -77,6 +77,12 @@ fun WebSearchScreen(
                 )
                 .verticalScroll(scroll)
                 .padding(16.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = com.pixel.intelligentsearch.core.ui.FoldablePosture.READING_MAX_WIDTH_DP)
+                .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             PausedSourceBanner(
@@ -242,6 +248,7 @@ fun WebSearchScreen(
 
             SettingsSectionHeader("Quick Web Shortcuts")
             WebQuickShortcutsCard()
+        }
         }
     }
 }

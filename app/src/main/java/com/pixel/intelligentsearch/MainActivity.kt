@@ -885,6 +885,7 @@ open class MainActivity :
             val darkTheme = activeThemeMode.isDark(isSystemInDarkTheme())
 
             IntelligentSearchTheme(darkTheme = darkTheme, themeMode = activeThemeMode) {
+                com.pixel.intelligentsearch.core.ui.ProvideFoldablePosture {
                 if (startInDiscover) {
                     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
                     var pageActive by remember { mutableStateOf(true) }
@@ -1037,6 +1038,7 @@ open class MainActivity :
                             }
                         }
                     }
+                }
                 }
             }
         }

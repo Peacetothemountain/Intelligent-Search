@@ -66,10 +66,13 @@ fun DeviceHealthScreen(
 ) {
     val context = LocalContext.current
     val ioDispatcher = remember { if (isRobolectricTest) Dispatchers.Unconfined else Dispatchers.IO }
+    val foldablePosture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()
+    val wideTwoPane = foldablePosture.windowWidthDp >= 700.dp
     var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
-    // Defer StrongBox/Titan M keypair attestation and RoleManager IPC until the Hardware Security tab is visited.
-    var securityVisited by rememberSaveable(initialTab) { mutableStateOf(selectedTab == DEVICE_HEALTH_TAB_SECURITY) }
-    if (selectedTab == DEVICE_HEALTH_TAB_SECURITY && !securityVisited) {
+    // Defer StrongBox/Titan M keypair attestation and RoleManager IPC until the Hardware Security tab is visited
+    // (or immediately when both panes are visible side-by-side on an unfolded foldable).
+    var securityVisited by rememberSaveable(initialTab) { mutableStateOf(selectedTab == DEVICE_HEALTH_TAB_SECURITY || wideTwoPane) }
+    if ((selectedTab == DEVICE_HEALTH_TAB_SECURITY || wideTwoPane) && !securityVisited) {
         securityVisited = true
     }
 
@@ -131,66 +134,119 @@ fun DeviceHealthScreen(
             )
         }
     ) { padding ->
-        Column(
+        val startInsetDp = padding.calculateLeftPadding(androidx.compose.ui.platform.LocalLayoutDirection.current) + 16.dp
+        androidx.compose.foundation.layout.BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 16.dp)
         ) {
-            ShellSelector(
-                options = listOf(DEVICE_HEALTH_TAB_DIAGNOSTICS, DEVICE_HEALTH_TAB_SECURITY),
-                selected = selectedTab,
-                onSelect = { selectedTab = it },
-                role = Role.Tab,
-                containerColor = MaterialTheme.colorScheme.pageTrack(0.55f),
-                shape = RoundedCornerShape(24.dp),
-                indicatorShape = RoundedCornerShape(20.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("device_health_tabs")
-            ) { tab, isSelected ->
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                ) {
-                    Icon(
-                        imageVector = if (tab == DEVICE_HEALTH_TAB_DIAGNOSTICS) Symbols.Outlined.Memory else Symbols.Outlined.VerifiedUser,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = if (tab == DEVICE_HEALTH_TAB_DIAGNOSTICS) "Diagnostics" else "Hardware Security",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            val twoPaneSplit = if (maxWidth >= 668.dp) {
+                foldablePosture.verticalSplit(
+                    containerWidthDp = maxWidth,
+                    containerStartOffsetDp = startInsetDp,
+                    minGapDp = if (foldablePosture.isBookPosture) 28.dp else 20.dp,
+                    minLeftDp = 310.dp,
+                    minRightDp = 310.dp,
+                    fallbackLeftFraction = 0.50f,
+                    allowWithoutHinge = true
+                )
+            } else {
+                null
             }
+            if (twoPaneSplit != null) {
+                com.pixel.intelligentsearch.core.ui.FoldableTwoPaneRow(
+                    split = twoPaneSplit,
+                    modifier = Modifier.fillMaxSize(),
+                    left = {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SettingsSectionHeader("Diagnostics")
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                BatteryAndMemoryDiagnosticsPage(context = context)
+                            }
+                        }
+                    },
+                    right = {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SettingsSectionHeader("Hardware Security")
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                HardwareSecurityPage(
+                                    hardwareInfo = hardwareInfo,
+                                    attestationResult = attestationResult,
+                                    posture = posture,
+                                    verifying = attestationResult == null && !attestationFailed,
+                                    advancedProtectionEnabled = setupState?.advancedProtectionEnabled
+                                )
+                            }
+                        }
+                    }
+                )
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ShellSelector(
+                        options = listOf(DEVICE_HEALTH_TAB_DIAGNOSTICS, DEVICE_HEALTH_TAB_SECURITY),
+                        selected = selectedTab,
+                        onSelect = { selectedTab = it },
+                        role = Role.Tab,
+                        containerColor = MaterialTheme.colorScheme.pageTrack(0.55f),
+                        shape = RoundedCornerShape(24.dp),
+                        indicatorShape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("device_health_tabs")
+                    ) { tab, isSelected ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (tab == DEVICE_HEALTH_TAB_DIAGNOSTICS) Symbols.Outlined.Memory else Symbols.Outlined.VerifiedUser,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (tab == DEVICE_HEALTH_TAB_DIAGNOSTICS) "Diagnostics" else "Hardware Security",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
 
-            val animationsEnabled by rememberAnimationsEnabled()
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                Crossfade(
-                    targetState = selectedTab,
-                    animationSpec = if (animationsEnabled) tween(200) else snap(),
-                    label = "device_health_tab"
-                ) { tab ->
-                    if (tab == DEVICE_HEALTH_TAB_DIAGNOSTICS) {
-                        BatteryAndMemoryDiagnosticsPage(context = context)
-                    } else {
-                        HardwareSecurityPage(
-                            hardwareInfo = hardwareInfo,
-                            attestationResult = attestationResult,
-                            posture = posture,
-                            verifying = attestationResult == null && !attestationFailed,
-                            advancedProtectionEnabled = setupState?.advancedProtectionEnabled
-                        )
+                    val animationsEnabled by rememberAnimationsEnabled()
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        Crossfade(
+                            targetState = selectedTab,
+                            animationSpec = if (animationsEnabled) tween(200) else snap(),
+                            label = "device_health_tab"
+                        ) { tab ->
+                            if (tab == DEVICE_HEALTH_TAB_DIAGNOSTICS) {
+                                BatteryAndMemoryDiagnosticsPage(context = context)
+                            } else {
+                                HardwareSecurityPage(
+                                    hardwareInfo = hardwareInfo,
+                                    attestationResult = attestationResult,
+                                    posture = posture,
+                                    verifying = attestationResult == null && !attestationFailed,
+                                    advancedProtectionEnabled = setupState?.advancedProtectionEnabled
+                                )
+                            }
+                        }
                     }
                 }
             }

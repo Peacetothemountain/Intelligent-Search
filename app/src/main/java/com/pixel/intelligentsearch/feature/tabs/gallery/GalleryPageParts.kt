@@ -155,23 +155,26 @@ internal fun SectionTitle(
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 28.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            title,
-            color = scheme.primary,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.1).sp),
-            modifier = Modifier.weight(1f, fill = false).semantics { heading() }
-        )
-        if (count != null) Box(
-            Modifier.padding(start = 8.dp).heightIn(min = 26.dp).widthIn(min = maxOf(32.dp, 18.dp + 8.dp * count.toString().length)).background(scheme.primaryContainer, RoundedCornerShape(13.dp)).padding(horizontal = 6.dp),
-            contentAlignment = Alignment.Center
-        ) { Text("$count", color = scheme.onPrimaryContainer, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold)) }
-        badge?.invoke()
-        Spacer(Modifier.width(8.dp))
-        Spacer(Modifier.weight(1f))
-        trailing?.invoke()
+        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                title,
+                color = scheme.primary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.1).sp),
+                modifier = Modifier.weight(1f, fill = false).semantics { heading() }
+            )
+            if (count != null) Box(
+                Modifier.padding(start = 8.dp).heightIn(min = 26.dp).widthIn(min = maxOf(32.dp, 18.dp + 8.dp * count.toString().length)).background(scheme.primaryContainer, RoundedCornerShape(13.dp)).padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center
+            ) { Text("$count", color = scheme.onPrimaryContainer, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold)) }
+            badge?.invoke()
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            trailing()
+        }
     }
 }
 
@@ -212,7 +215,8 @@ internal fun HeroB(
     val fg = scheme.onPrimaryContainer
     val tones = remember(scheme.primary) { pageGlowTones(scheme.primary) }
     val strength = if (dark) 0.8f else 0.35f
-    Column(
+    val posture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()
+    BoxWithConstraints(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(32.dp))
@@ -235,39 +239,87 @@ internal fun HeroB(
             .grain(dark)
             .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 14.dp)
     ) {
-        Row(Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 10.dp).semantics(mergeDescendants = true) { }, verticalAlignment = Alignment.CenterVertically) {
-            ShapeBadge(PolarShape.Cookie12, 40.dp, scheme.tertiary) { Icon(Symbols.AwardStarFilled, null, tint = scheme.onTertiary, modifier = Modifier.size(22.dp)) }
-            Column(Modifier.padding(start = 10.dp)) {
-                Text("Look of the Week", color = fg, style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold))
-                Text(weekLabel(today), color = fg.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp))
+        val innerWidth = maxWidth
+        val split = if (innerWidth >= 600.dp) {
+            posture.verticalSplit(
+                containerWidthDp = innerWidth,
+                containerStartOffsetDp = GalleryGutter + 8.dp,
+                minGapDp = if (posture.isBookPosture) 24.dp else 16.dp,
+                minLeftDp = 280.dp,
+                minRightDp = 260.dp,
+                fallbackLeftFraction = 0.50f,
+                allowWithoutHinge = true
+            )
+        } else {
+            null
+        }
+        val badgeRow = @Composable {
+            Row(Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 10.dp).semantics(mergeDescendants = true) { }, verticalAlignment = Alignment.CenterVertically) {
+                ShapeBadge(PolarShape.Cookie12, 40.dp, scheme.tertiary) { Icon(Symbols.AwardStarFilled, null, tint = scheme.onTertiary, modifier = Modifier.size(22.dp)) }
+                Column(Modifier.padding(start = 10.dp)) {
+                    Text("Look of the Week", color = fg, style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold))
+                    Text(weekLabel(today), color = fg.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp))
+                }
             }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            LookWindowBox(
-                look, phoneDark, maxWidth, maxWidth * (132f / 312f), RoundedCornerShape(22.dp),
-                register = registerScene, registerBar = registerBar, badge = on, onClick = onOpen
+        val detailsBlock = @Composable {
+            Column(Modifier.semantics(mergeDescendants = true) { contentDescription = "Look of the week: " + look.spoken(on, phoneDark, today) }) {
+                Text(
+                    look.name, color = fg, maxLines = 2,
+                    style = MaterialTheme.typography.headlineLarge.copy(fontSize = 30.sp, lineHeight = 33.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.3).sp),
+                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = if (split != null) 2.dp else 12.dp, bottom = 2.dp)
+                )
+                if (on) Text("On your phone now", color = fg, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 8.dp))
+                Text(
+                    look.desc, color = fg.copy(alpha = 0.8f), maxLines = if (split != null) 2 else 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 10.dp)
+                )
+            }
+            LookChips(look, phoneDark, today, fg.copy(alpha = 0.12f).compositeOn(scheme.primaryContainer), fg, fg, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 12.dp))
+            ConnectedButtons(
+                Modifier.padding(horizontal = 6.dp), height = 52.dp, outer = 26.dp, fontSize = 15.5f,
+                left = GroupButton("Try It", Symbols.Fullscreen, fg.copy(alpha = 0.14f).compositeOn(scheme.primaryContainer), fg, "Try ${look.name}", onOpen),
+                right = if (on) GroupButton("Customize", Symbols.Tune, scheme.primary, scheme.onPrimary, "Customize ${look.name}", onCustomize)
+                else GroupButton("Apply", Symbols.Check, scheme.primary, scheme.onPrimary, "Apply ${look.name}", onApply)
             )
         }
-        Column(Modifier.semantics(mergeDescendants = true) { contentDescription = "Look of the week: " + look.spoken(on, phoneDark, today) }) {
-            Text(
-                look.name, color = fg, maxLines = 2,
-                style = MaterialTheme.typography.headlineLarge.copy(fontSize = 30.sp, lineHeight = 33.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.3).sp),
-                modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 2.dp)
-            )
-            if (on) Text("On your phone now", color = fg, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 8.dp))
-            Text(
-                look.desc, color = fg.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
-                modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 10.dp)
-            )
+        if (split != null) {
+            // Side-by-side editorial hero on unfolded foldables & wide screens: realistic home-screen preview on
+            // the left half and typography/actions on the right half, separated cleanly across any vertical hinge.
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier.width(split.leftWidth).padding(start = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val previewW = (split.leftWidth - 4.dp).coerceAtLeast(220.dp)
+                    val previewH = (previewW * (152f / 312f)).coerceIn(156.dp, 212.dp)
+                    LookWindowBox(
+                        look, phoneDark, previewW, previewH, RoundedCornerShape(22.dp),
+                        register = registerScene, registerBar = registerBar, badge = on, onClick = onOpen
+                    )
+                }
+                Spacer(Modifier.width(split.gapWidth))
+                Column(modifier = Modifier.width(split.rightWidth)) {
+                    badgeRow()
+                    detailsBlock()
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxWidth()) {
+                badgeRow()
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    LookWindowBox(
+                        look, phoneDark, maxWidth, maxWidth * (132f / 312f), RoundedCornerShape(22.dp),
+                        register = registerScene, registerBar = registerBar, badge = on, onClick = onOpen
+                    )
+                }
+                detailsBlock()
+            }
         }
-        LookChips(look, phoneDark, today, fg.copy(alpha = 0.12f).compositeOn(scheme.primaryContainer), fg, fg, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 12.dp))
-        ConnectedButtons(
-            Modifier.padding(horizontal = 6.dp), height = 52.dp, outer = 26.dp, fontSize = 15.5f,
-            left = GroupButton("Try It", Symbols.Fullscreen, fg.copy(alpha = 0.14f).compositeOn(scheme.primaryContainer), fg, "Try ${look.name}", onOpen),
-            right = if (on) GroupButton("Customize", Symbols.Tune, scheme.primary, scheme.onPrimary, "Customize ${look.name}", onCustomize)
-            else GroupButton("Apply", Symbols.Check, scheme.primary, scheme.onPrimary, "Apply ${look.name}", onApply)
-        )
     }
 }
 
@@ -404,16 +456,18 @@ internal fun SeasonSection(
                 Text(if (season == Season.FALL) "Made for sweater weather" else "In season now", color = fgSub, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold))
             }
         }
-        for (look in looks) {
+        val posture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()
+        val seasonCard = @Composable { look: Look, cardModifier: Modifier ->
             val key = "season:${look.id}"
             val on = look.id == state.current.id
-            Column(Modifier.fillMaxWidth().background(if (scheme.dark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest, RoundedCornerShape(26.dp)).padding(6.dp)) {
+            Column(cardModifier.background(if (scheme.dark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest, RoundedCornerShape(26.dp)).padding(6.dp)) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val boxH = (maxWidth * (96f / 304f)).coerceAtMost(150.dp)
                     LookWindowBox(
-                        look, phoneDark, maxWidth, maxWidth * (96f / 304f), RoundedCornerShape(20.dp),
+                        look, phoneDark, maxWidth, boxH, RoundedCornerShape(20.dp),
                         register = { register(key, it) }, registerBar = { registerBar(key, it) }, badge = on, onClick = { onOpen(look) }
                     ) {
-                        Box(Modifier.fillMaxWidth().height(maxWidth * (96f / 304f))) {
+                        Box(Modifier.fillMaxWidth().height(boxH)) {
                             // Decorative visual badge inside LookWindowBox; the window itself owns the tap & semantics.
                             Row(
                                 Modifier
@@ -460,6 +514,42 @@ internal fun SeasonSection(
                             Spacer(Modifier.width(10.dp))
                             button()
                         }
+                    }
+                }
+            }
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val split = if (maxWidth >= 600.dp) {
+                posture.verticalSplit(
+                    containerWidthDp = maxWidth,
+                    containerStartOffsetDp = GalleryGutter + 8.dp,
+                    minGapDp = if (posture.isBookPosture) 24.dp else 10.dp,
+                    minLeftDp = 280.dp,
+                    minRightDp = 280.dp,
+                    fallbackLeftFraction = 0.50f,
+                    allowWithoutHinge = true
+                )
+            } else {
+                null
+            }
+            if (split != null) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (pair in looks.chunked(2)) {
+                        Row(Modifier.fillMaxWidth()) {
+                            seasonCard(pair[0], Modifier.width(split.leftWidth))
+                            Spacer(Modifier.width(split.gapWidth))
+                            if (pair.size > 1) {
+                                seasonCard(pair[1], Modifier.width(split.rightWidth))
+                            } else {
+                                Spacer(Modifier.width(split.rightWidth))
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (look in looks) {
+                        seasonCard(look, Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -847,7 +937,7 @@ private fun FacetTogglePill(
     }
 }
 
-/** One row of crisp matte look cards in Grid view. */
+/** One row of crisp matte look cards in Grid view, splitting cleanly around a vertical hinge when 4-up. */
 @Composable
 internal fun GalleryGridRow(
     rowLooks: List<Look>,
@@ -857,13 +947,13 @@ internal fun GalleryGridRow(
     register: (String, LayoutCoordinates) -> Unit,
     registerBar: (String, LayoutCoordinates) -> Unit,
     onOpen: (Look) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    split: com.pixel.intelligentsearch.core.ui.VerticalPaneSplit? = null
 ) {
-    Row(
-        modifier.fillMaxWidth().padding(bottom = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        for (look in rowLooks) {
+    @Composable
+    fun androidx.compose.foundation.layout.RowScope.GridCell(idx: Int) {
+        val look = rowLooks.getOrNull(idx)
+        if (look != null) {
             GridLookCard(
                 look = look,
                 on = look.id == state.current.id,
@@ -873,9 +963,42 @@ internal fun GalleryGridRow(
                 onOpen = { onOpen(look) },
                 modifier = Modifier.weight(1f)
             )
-        }
-        repeat((columns - rowLooks.size).coerceAtLeast(0)) {
+        } else {
             Spacer(Modifier.weight(1f))
+        }
+    }
+
+    if (columns == 4 && split != null) {
+        com.pixel.intelligentsearch.core.ui.FoldableTwoPaneRow(
+            split = split,
+            modifier = modifier.padding(bottom = 10.dp),
+            left = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    GridCell(0)
+                    GridCell(1)
+                }
+            },
+            right = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    GridCell(2)
+                    GridCell(3)
+                }
+            }
+        )
+    } else {
+        Row(
+            modifier.fillMaxWidth().padding(bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            for (idx in 0 until columns) {
+                GridCell(idx)
+            }
         }
     }
 }

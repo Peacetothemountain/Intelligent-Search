@@ -173,6 +173,7 @@ internal fun OverlayQuickLookSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetMaxWidth = 640.dp,
         containerColor = scheme.surfaceContainerHigh,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
@@ -448,8 +449,10 @@ private fun PdfQuickLookBody(file: FileItem) {
     val density = LocalDensity.current
     val windowSize = LocalWindowInfo.current.containerSize
     val windowHeightDp = with(density) { windowSize.height.toDp().value }.let { if (it > 0f) it else 800f }
-    val maxStageHeight = remember(windowHeightDp) {
-        (windowHeightDp * 0.44f).coerceIn(190f, 400f).dp
+    val windowWidthDp = with(density) { windowSize.width.toDp().value }
+    val maxStageHeight = remember(windowHeightDp, windowWidthDp) {
+        val cap = if (windowWidthDp >= 600f) 480f else 400f
+        (windowHeightDp * 0.48f).coerceIn(190f, cap).dp
     }
 
     var session by remember(file.uri) { mutableStateOf<PdfSessionHolder?>(null) }
@@ -646,9 +649,12 @@ private fun ImageQuickLookBody(file: FileItem) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val windowHeightDp = with(density) { LocalWindowInfo.current.containerSize.height.toDp().value }.let { if (it > 0f) it else 800f }
-    val maxStageHeight = remember(windowHeightDp) {
-        (windowHeightDp * 0.46f).coerceIn(190f, 400f).dp
+    val windowSize = LocalWindowInfo.current.containerSize
+    val windowHeightDp = with(density) { windowSize.height.toDp().value }.let { if (it > 0f) it else 800f }
+    val windowWidthDp = with(density) { windowSize.width.toDp().value }
+    val maxStageHeight = remember(windowHeightDp, windowWidthDp) {
+        val cap = if (windowWidthDp >= 600f) 480f else 400f
+        (windowHeightDp * 0.48f).coerceIn(190f, cap).dp
     }
 
     var bitmap by remember(file.uri) { mutableStateOf<Bitmap?>(null) }

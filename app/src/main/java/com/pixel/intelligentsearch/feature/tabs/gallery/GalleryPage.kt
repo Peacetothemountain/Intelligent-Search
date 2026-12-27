@@ -501,7 +501,25 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     val catalogLooks = remember(liveNow) { FAN_ORDER.map { fanLook(it) } }
     val filteredLooks = remember(catalogLooks, filterState) { filterState.filterLooks(catalogLooks) }
     val showGrid = browseMode == GalleryBrowseMode.Grid || filterState.isActive
-    val gridColumns = if (with(density) { windowSize.width.toDp() } >= 600.dp) 3 else 2
+    val posture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()
+    val windowWidthDp = with(density) { windowSize.width.toDp() }
+    val gridColumns = when {
+        windowWidthDp >= 840.dp || (posture.hasVerticalHinge && windowWidthDp >= 640.dp) -> 4
+        windowWidthDp >= 600.dp -> 3
+        else -> 2
+    }
+    val gridTwoPaneSplit = if (gridColumns == 4 && posture.hasVerticalHinge) {
+        posture.verticalSplit(
+            containerWidthDp = (windowWidthDp - GalleryGutter * 2).coerceAtLeast(0.dp),
+            containerStartOffsetDp = GalleryGutter,
+            minGapDp = if (posture.isBookPosture) 24.dp else 18.dp,
+            minLeftDp = 240.dp,
+            minRightDp = 240.dp,
+            allowWithoutHinge = false
+        )
+    } else {
+        null
+    }
     val gridRows = remember(filteredLooks, gridColumns) { filteredLooks.chunked(gridColumns) }
 
     // Android's wallpaper behind the window (and the offscreen compositing layer for BlendMode.Clear holes)
@@ -892,7 +910,8 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                                             phoneDark = phoneDark,
                                             register = { k, c -> scenes[k] = c },
                                             registerBar = { k, c -> bars[k] = c },
-                                            onOpen = { look -> openPreview(look, "grid", "grid:${look.id}", customList = filteredLooks) }
+                                            onOpen = { look -> openPreview(look, "grid", "grid:${look.id}", customList = filteredLooks) },
+                                            split = gridTwoPaneSplit
                                         )
                                     }
                                 }

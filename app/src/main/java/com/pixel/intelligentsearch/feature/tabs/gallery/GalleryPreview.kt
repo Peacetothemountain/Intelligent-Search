@@ -555,8 +555,22 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
     val sampleBarNeed = with(density) { (20.sp.toDp() * 1.35f + 44.dp).coerceAtLeast(88.dp).toPx() }
     val sampleTop = topEnd + with(density) { 4.dp.toPx() }
     val sampleNoLabel = pv.search && tbTop - with(density) { 16.dp.toPx() } - noteMax - sampleTop < sampleBarNeed
+    val posture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()
     val c0 = topEnd + with(density) { 16.dp.toPx() } + barH / 2
-    val room = tbTop - with(density) { 8.dp.toPx() } - noteMax - with(density) { 14.dp.toPx() } - barH / 2 - c0
+    val defaultBottomEdge = tbTop - with(density) { 8.dp.toPx() } - noteMax - with(density) { 14.dp.toPx() } - barH / 2
+    // In Tabletop posture (half-open horizontal hinge), keep the previewed widget bar cleanly inside the
+    // angled upper screen half above the hinge so the fold never slices through the widget bar.
+    val tabletopUpperEdge = if (posture.isTabletopPosture && posture.hingeBoundsDp != null) {
+        with(density) { posture.hingeBoundsDp.top.toPx() - 14.dp.toPx() } - barH / 2
+    } else {
+        Float.POSITIVE_INFINITY
+    }
+    val effectiveBottomEdge = if (tabletopUpperEdge > c0 + with(density) { 24.dp.toPx() }) {
+        minOf(defaultBottomEdge, tabletopUpperEdge)
+    } else {
+        defaultBottomEdge
+    }
+    val room = effectiveBottomEdge - c0
     if (room < with(density) { 40.dp.toPx() } && !pv.noHint && state.opens <= 3) pv.noHint = true
     val c5 = c0 + room.coerceAtLeast(0f)
     val rows = (0..5).map { c0 + (c5 - c0) * it / 5f }
@@ -578,7 +592,7 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
     LaunchedEffect(rows[state.row], barH) { if (!dragging) barY.animateTo(rows[state.row] - barH / 2, Springs.spatial()) }
     // Tapping the wallpaper hides the buttons: the top ones slide up and the bottom ones down, on the spatial spring,
     // and the lowest row's bar moves down with them on the same spring, so the buttons never pass over it.
-    LaunchedEffect(pv.bare, state.row, bareCenter) {
+    LaunchedEffect(pv.bare, state.row, bareCenter, rows[5]) {
         val shift = if (pv.bare && state.row == 5) bareCenter - rows[5] else 0f
         launch { pv.bareHide.animateTo(if (pv.bare) 1f else 0f, Springs.spatial()) }
         if (!dragging) pv.bareShift.animateTo(shift, Springs.spatial())
@@ -1240,22 +1254,31 @@ private fun TopRow(
             Segment("Search", pv.search, first = false, lg, Modifier.weight(1f)) { onSearch(true) }
         }
     }
-    if (lg) {
-        Column(modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        if (lg) {
+            Column(
+                Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    close()
+                    Spacer(Modifier.weight(1f))
+                    share()
+                    save()
+                }
+                segments(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 close()
-                Spacer(Modifier.weight(1f))
+                segments(Modifier.weight(1f).padding(horizontal = 2.dp))
                 share()
                 save()
             }
-            segments(Modifier.fillMaxWidth())
-        }
-    } else {
-        Row(modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            close()
-            segments(Modifier.weight(1f).padding(horizontal = 2.dp))
-            share()
-            save()
         }
     }
 }
@@ -1336,43 +1359,45 @@ private fun Toolbar(
         }
     }
     val apply = @Composable { m: Modifier, group: Boolean -> ApplyButton(pv.applied, on, asBefore, m, group, onApply) }
-    if (lg) Box(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .matteCard(shape, container = scheme.surfaceContainerHigh, lit = true, border = false)
-                .heightIn(min = 64.dp)
-                .padding(8.dp),
-            verticalArrangement = Arrangement.Center
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        if (lg) Box(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .matteCard(shape, container = scheme.surfaceContainerHigh, lit = true, border = false)
+                    .heightIn(min = 64.dp)
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (n > 1) PreviewIconButton(Symbols.ChevronLeft, "Previous look", tint = scheme.onSurface, enabled = pv.index > 0, onClick = onPrev)
+                    else Spacer(Modifier.width(8.dp))
+                    title(Modifier.weight(1f))
+                    if (n > 1) PreviewIconButton(Symbols.ChevronRight, "Next look", tint = scheme.onSurface, enabled = pv.index < n - 1, onClick = onNext)
+                }
+                apply(Modifier.fillMaxWidth().padding(top = 4.dp), false)
+            }
+        } else Row(
+            // The tools and Apply as one connected group, as the page's button pairs are: full corners outside, small ones
+            // where they meet.
+            Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 16.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .matteCard(RoundedCornerShape(30.dp, 12.dp, 12.dp, 30.dp), container = scheme.surfaceContainerHigh, lit = true, border = false)
+                    .heightIn(min = 60.dp)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (n > 1) PreviewIconButton(Symbols.ChevronLeft, "Previous look", tint = scheme.onSurface, enabled = pv.index > 0, onClick = onPrev)
                 else Spacer(Modifier.width(8.dp))
                 title(Modifier.weight(1f))
                 if (n > 1) PreviewIconButton(Symbols.ChevronRight, "Next look", tint = scheme.onSurface, enabled = pv.index < n - 1, onClick = onNext)
             }
-            apply(Modifier.fillMaxWidth().padding(top = 4.dp), false)
+            apply(Modifier.fillMaxHeight(), true)
         }
-    } else Row(
-        // The tools and Apply as one connected group, as the page's button pairs are: full corners outside, small ones
-        // where they meet.
-        modifier.fillMaxWidth().padding(horizontal = 16.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Min),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(
-            Modifier
-                .weight(1f)
-                .matteCard(RoundedCornerShape(30.dp, 12.dp, 12.dp, 30.dp), container = scheme.surfaceContainerHigh, lit = true, border = false)
-                .heightIn(min = 60.dp)
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (n > 1) PreviewIconButton(Symbols.ChevronLeft, "Previous look", tint = scheme.onSurface, enabled = pv.index > 0, onClick = onPrev)
-            else Spacer(Modifier.width(8.dp))
-            title(Modifier.weight(1f))
-            if (n > 1) PreviewIconButton(Symbols.ChevronRight, "Next look", tint = scheme.onSurface, enabled = pv.index < n - 1, onClick = onNext)
-        }
-        apply(Modifier.fillMaxHeight(), true)
     }
 }
 

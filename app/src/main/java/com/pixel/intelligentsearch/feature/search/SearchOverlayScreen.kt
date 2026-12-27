@@ -252,7 +252,8 @@ fun SearchOverlayScreen(
     val windowSize = LocalWindowInfo.current.containerSize
     val windowWidthDp = with(density) { windowSize.width.toDp() }
     val windowHeightDp = with(density) { windowSize.height.toDp() }
-    val listDetail = useListDetailLayout(windowWidthDp.value, windowHeightDp.value)
+    val posture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()
+    val listDetail = useListDetailLayout(posture, windowWidthDp.value, windowHeightDp.value)
 
     val sections = rememberOverlayScope(
         context = context,
@@ -325,6 +326,7 @@ fun SearchOverlayScreen(
                     settingsState = settingsState,
                     isKeyboardDisabled = isKeyboardDisabled,
                     windowWidthDp = windowWidthDp,
+                    posture = posture,
                     listDetail = listDetail,
                     density = density,
                     focusManager = focusManager,
@@ -1333,6 +1335,7 @@ private fun SearchOverlayPanelContainer(
     settingsState: IntelligentSearchSettings,
     isKeyboardDisabled: Boolean,
     windowWidthDp: Dp,
+    posture: com.pixel.intelligentsearch.core.ui.FoldablePosture,
     listDetail: Boolean,
     density: Density,
     focusManager: FocusManager,
@@ -1344,9 +1347,14 @@ private fun SearchOverlayPanelContainer(
     sections: OverlayScope,
     overlayPaused: Boolean
 ) {
-    val searchBarContent = remember(sections) { @Composable { OverlaySearchBar(sections) } }
-    val quickAppPanelContent = remember(sections) { @Composable { OverlayQuickAppPanel(sections) } }
-    val searchResultsContent = remember(sections) { @Composable { OverlaySearchResults(sections) } }
+    val currentSearchBarContent by rememberUpdatedState<@Composable () -> Unit>({ OverlaySearchBar(sections) })
+    val currentQuickAppPanelContent by rememberUpdatedState<@Composable () -> Unit>({ OverlayQuickAppPanel(sections) })
+    val currentSearchResultsContent by rememberUpdatedState<@Composable () -> Unit>({ OverlaySearchResults(sections) })
+    val currentDetailPaneContent by rememberUpdatedState<@Composable () -> Unit>({ OverlayDetailPane(sections) })
+    val searchBarContent = remember { movableContentOf { currentSearchBarContent() } }
+    val quickAppPanelContent = remember { movableContentOf { currentQuickAppPanelContent() } }
+    val searchResultsContent = remember { movableContentOf { currentSearchResultsContent() } }
+    val detailPaneContent = remember { movableContentOf { currentDetailPaneContent() } }
     val windowInfo = LocalWindowInfo.current
     val inlineComposerRegistry = remember(ui) {
         object : InlineComposerRegistry {
@@ -1373,16 +1381,61 @@ private fun SearchOverlayPanelContainer(
         val themeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
         val isShowWallpaper = settingsState.showWallpaper
         val surfaceAlpha = if (isShowWallpaper) ((100 - settingsState.backgroundTransparency) / 100f).coerceIn(0f, 1f) else 1f
+        val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+        val horizontalSafeInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+        val startInsetDp = with(density) { horizontalSafeInsets.getLeft(density, layoutDirection).toDp() }
+        val endInsetDp = with(density) { horizontalSafeInsets.getRight(density, layoutDirection).toDp() }
+        val availableWidthDp = (windowWidthDp - startInsetDp - endInsetDp).coerceAtLeast(0.dp)
         // Wide enough that the search bar keeps room for the words beside its buttons (a folded-open phone in
-        // landscape gave it 360 dp, which showed only the end of a query).
-        val listPaneWidth = (windowWidthDp * 0.42f).coerceIn(440.dp, 520.dp)
+        // landscape gave it 360 dp, which showed only the end of a query). When a physical vertical fold crease is
+        // present (unfolded Pixel Fold / Book posture), align the left & right panes cleanly around the hinge so
+        // neither the search bar nor the detail pane ever crosses the crease.
+        val maxPanelWidth = if (listDetail) 1200.dp else 720.dp
+        val effectivePanelOuterWidth = minOf(availableWidthDp, maxPanelWidth)
+        val panelInnerWidth = (effectivePanelOuterWidth - 8.dp).coerceAtLeast(0.dp)
+        val panelStartOffsetDp = startInsetDp + ((availableWidthDp - effectivePanelOuterWidth) / 2f).coerceAtLeast(0.dp) + 4.dp
+        val verticalHingeSplit = if (listDetail && posture.hasVerticalHinge) {
+            posture.verticalSplit(
+                containerWidthDp = panelInnerWidth,
+                containerStartOffsetDp = panelStartOffsetDp,
+                minGapDp = if (posture.isBookPosture) 24.dp else 16.dp,
+                minLeftDp = 300.dp,
+                minRightDp = 280.dp,
+                allowWithoutHinge = false
+            )
+        } else {
+            null
+        }
+        // On 640-839 dp foldable Book widths enabled solely by a vertical hinge, fall back to single-pane rather than
+        // crossing the hinge with a 440 dp list pane if the hinge geometry leaves either half too narrow.
+        val effectiveListDetail = if (listDetail && posture.hasVerticalHinge && windowWidthDp < 840.dp) {
+            verticalHingeSplit != null
+        } else {
+            listDetail
+        }
+        val listPaneWidth = verticalHingeSplit?.leftWidth ?: (windowWidthDp * 0.42f).coerceIn(440.dp, 520.dp)
+        val topInsetDp = with(density) { WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(density).toDp() }
+        val imeBottomDp = if (!isKeyboardDisabled) with(density) { WindowInsets.ime.getBottom(density).toDp() } else 0.dp
+        val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
+        val bottomInsetDp = maxOf(imeBottomDp, navBottomDp)
+        val tabletopSplit = if (posture.isTabletopPosture) {
+            posture.tabletopSplit(
+                containerHeightDp = (posture.windowHeightDp - topInsetDp - bottomInsetDp - 16.dp).coerceAtLeast(0.dp),
+                containerTopOffsetDp = topInsetDp,
+                minGapDp = 20.dp,
+                minTopDp = 160.dp,
+                minBottomDp = 156.dp
+            )
+        } else {
+            null
+        }
         val defaultShellShape = remember { RoundedCornerShape(24.dp) }
         val backShellShapeCache = remember { PredictiveBackShellShapeCache() }
 
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .widthIn(max = if (listDetail) 1200.dp else 720.dp)
+                .widthIn(max = if (effectiveListDetail) 1200.dp else 720.dp)
                 .fillMaxWidth()
                 // Nearly edge to edge: just enough margin to keep the panel's rounded outline on screen.
                 .padding(horizontal = 4.dp)
@@ -1476,7 +1529,8 @@ private fun SearchOverlayPanelContainer(
                 searchResultsContent,
                 voice,
                 session.overlayProgressAnim,
-                session.searchResultsListState
+                session.searchResultsListState,
+                tabletopSplit
             ) {
                 @Composable { columnModifier: Modifier ->
                     SearchOverlayColumnBody(
@@ -1492,6 +1546,7 @@ private fun SearchOverlayPanelContainer(
                         searchBarContent = searchBarContent,
                         quickAppPanelContent = quickAppPanelContent,
                         searchResultsContent = searchResultsContent,
+                        tabletopSplit = tabletopSplit,
                         modifier = columnModifier
                     )
                 }
@@ -1503,7 +1558,7 @@ private fun SearchOverlayPanelContainer(
             val currentSearchColumn by rememberUpdatedState(searchColumnContent)
             val searchColumn = remember { movableContentOf { columnModifier: Modifier -> currentSearchColumn(columnModifier) } }
             // The field had the keyboard before the move, so it keeps it after, as the overlay's own rules say.
-            LaunchedEffect(listDetail) {
+            LaunchedEffect(effectiveListDetail, tabletopSplit != null) {
                 if (windowInfo.isWindowFocused && session.isOpening && !isKeyboardDisabled && !session.showTutorial &&
                     !ui.isKeyboardDismissedByUser && !ui.inlineComposerActive && !voice.active &&
                     ui.quickLookFile == null && !viewModel.calculatorKeyboard.value
@@ -1516,9 +1571,138 @@ private fun SearchOverlayPanelContainer(
             if (themeMode.isFullChristmas) {
                 com.pixel.intelligentsearch.core.ui.FestiveSnowfallOverlay(isPaused = overlayPaused)
             }
-            if (listDetail) {
+            if (tabletopSplit != null && effectiveListDetail) {
+                // Wide Tabletop posture (e.g. Pixel 9 Pro Fold rotated 90° half-open on a desk):
+                // Upper angled deck shows Results (left) + Detail Pane / At a Glance (right) facing the user;
+                // lower flat deck houses Quick Apps + Search Bar comfortably below the horizontal fold crease.
+                val contentOffsetPx = with(density) { 20.dp.toPx() }
+                val edgeBlurReady = session.hasEntered || isRobolectricTest
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(tabletopSplit.topHeight)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .semantics {
+                                    isTraversalGroup = true
+                                    traversalIndex = 2f
+                                }
+                                .graphicsLayer {
+                                    val p = if (session.exitingByBack) 1f else session.overlayProgressAnim.value.coerceIn(0f, 1f)
+                                    val a = (p - 0.2f).coerceIn(0f, 0.8f) / 0.8f
+                                    alpha = a
+                                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                                    translationY = -(1f - a) * contentOffsetPx
+                                }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .progressiveEdgeBlur(
+                                        topEnabled = { edgeBlurReady && session.searchResultsListState.canScrollBackward },
+                                        bottomEnabled = { edgeBlurReady && session.searchResultsListState.canScrollForward },
+                                        edgeHeight = 16.dp,
+                                        maxBlur = 10.dp
+                                    )
+                            ) {
+                                searchResultsContent()
+                            }
+                            OverlayVoiceOrbStage(voice = voice, modifier = Modifier.fillMaxSize())
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .graphicsLayer {
+                                    val p = if (session.exitingByBack) 1f else session.overlayProgressAnim.value.coerceIn(0f, 1f)
+                                    val a = (p - 0.2f).coerceIn(0f, 0.8f) / 0.8f
+                                    alpha = a
+                                    translationY = (1f - a) * contentOffsetPx
+                                }
+                        ) {
+                            detailPaneContent()
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(tabletopSplit.gapHeight)
+                            .padding(horizontal = 24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f))
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .then(if (!isKeyboardDisabled && !settingsState.bottomSearch) Modifier.windowInsetsPadding(WindowInsets.ime) else Modifier),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.Bottom
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .widthIn(max = 640.dp)
+                                .fillMaxWidth()
+                                .semantics {
+                                    isTraversalGroup = true
+                                    traversalIndex = 1f
+                                }
+                                .graphicsLayer {
+                                    val p = if (session.exitingByBack) 1f else session.overlayProgressAnim.value.coerceIn(0f, 1f)
+                                    val a = (p - 0.1f).coerceIn(0f, 0.9f) / 0.9f
+                                    alpha = a
+                                    translationY = -(1f - a) * contentOffsetPx
+                                }
+                        ) { quickAppPanelContent() }
+                        Box(
+                            modifier = Modifier
+                                .widthIn(max = 640.dp)
+                                .fillMaxWidth()
+                                .semantics {
+                                    isTraversalGroup = true
+                                    traversalIndex = 0f
+                                }
+                                .graphicsLayer {
+                                    val p = if (session.exitingByBack) 1f else session.overlayProgressAnim.value.coerceIn(0f, 1f)
+                                    alpha = p
+                                    translationY = -(1f - p) * contentOffsetPx
+                                }
+                        ) { searchBarContent() }
+                    }
+                }
+            } else if (effectiveListDetail) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     searchColumn(Modifier.width(listPaneWidth).fillMaxHeight())
+                    if (verticalHingeSplit != null) {
+                        Box(
+                            modifier = Modifier
+                                .width(verticalHingeSplit.gapWidth)
+                                .fillMaxHeight()
+                                .padding(vertical = 20.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .fillMaxHeight()
+                                    .background(
+                                        MaterialTheme.colorScheme.outlineVariant.copy(
+                                            alpha = if (posture.isBookPosture) 0.42f else 0.18f
+                                        )
+                                    )
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -1537,7 +1721,7 @@ private fun SearchOverlayPanelContainer(
                                 translationY = (1f - a) * with(density) { 20.dp.toPx() }
                             }
                     ) {
-                        OverlayDetailPane(sections)
+                        detailPaneContent()
                     }
                 }
             } else {
@@ -1569,14 +1753,97 @@ private fun SearchOverlayColumnBody(
     searchBarContent: @Composable () -> Unit,
     quickAppPanelContent: @Composable () -> Unit,
     searchResultsContent: @Composable () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    tabletopSplit: com.pixel.intelligentsearch.core.ui.HorizontalPaneSplit? = null
 ) {
     Column(
         modifier = modifier.semantics { isTraversalGroup = true },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         val contentOffsetPx = with(density) { 20.dp.toPx() }
-        if (!bottomSearch) {
+        if (tabletopSplit != null) {
+            // Tabletop posture (half-open horizontal hinge): results & voice orb sit comfortably on the upright
+            // upper screen half, while Quick Apps and the Search Bar rest flat on the lower deck below the fold.
+            val edgeBlurReady = hasEntered || isRobolectricTest
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(tabletopSplit.topHeight)
+                    .semantics {
+                        isTraversalGroup = true
+                        traversalIndex = 2f
+                    }
+                    .graphicsLayer {
+                        val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
+                        val a = (p - 0.2f).coerceIn(0f, 0.8f) / 0.8f
+                        alpha = a
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                        translationY = -(1f - a) * contentOffsetPx
+                    }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .progressiveEdgeBlur(
+                            topEnabled = { edgeBlurReady && searchResultsListState.canScrollBackward },
+                            bottomEnabled = { edgeBlurReady && searchResultsListState.canScrollForward },
+                            edgeHeight = 16.dp,
+                            maxBlur = 10.dp
+                        )
+                ) {
+                    searchResultsContent()
+                }
+                OverlayVoiceOrbStage(voice = voice, modifier = Modifier.fillMaxSize())
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(tabletopSplit.gapHeight)
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .then(if (!isKeyboardDisabled && !bottomSearch) Modifier.windowInsetsPadding(WindowInsets.ime) else Modifier),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Bottom
+            ) {
+                Box(
+                    modifier = Modifier
+                        .semantics {
+                            isTraversalGroup = true
+                            traversalIndex = 1f
+                        }
+                        .graphicsLayer {
+                            val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
+                            val a = (p - 0.1f).coerceIn(0f, 0.9f) / 0.9f
+                            alpha = a
+                            translationY = -(1f - a) * contentOffsetPx
+                        }
+                ) { quickAppPanelContent() }
+                Box(
+                    modifier = Modifier
+                        .semantics {
+                            isTraversalGroup = true
+                            traversalIndex = 0f
+                        }
+                        .graphicsLayer {
+                            val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
+                            alpha = p
+                            translationY = -(1f - p) * contentOffsetPx
+                        }
+                ) { searchBarContent() }
+            }
+        } else if (!bottomSearch) {
             Spacer(modifier = Modifier.height(if (themeMode.isFullChristmas) 30.dp else if (themeMode.isFestive) 24.dp else 8.dp))
             Box(modifier = Modifier.graphicsLayer {
                 val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)

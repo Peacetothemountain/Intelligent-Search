@@ -391,6 +391,11 @@ internal fun DiscoverGrid(
             val width = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
             val gap = GAP.roundToPx()
             val page = width + gap
+            if (page > 0 && state.lastMeasuredPageWidth != 0 && state.lastMeasuredPageWidth != page) {
+                // Live fold/unfold or rotation changed the grid width: drop cached natural heights so cards re-measure cleanly.
+                state.naturalHeights.clear()
+            }
+            if (page > 0) state.lastMeasuredPageWidth = page
             state.page = page
             state.gap = gap
             val cardMeasurables = layoutCache.cardMeasurables

@@ -13,7 +13,12 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.runtime.SideEffect
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -1174,6 +1179,22 @@ internal fun TodayPage(
                     ) {
                         // Snap top padding on Frame 1 so the scroll anchor compensates it in one pass without drifting active drags/pinches.
                         val contentTopPad = if (editState.editing) 64.dp else 8.dp
+                        val posture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()
+                        val innerWidthDp = (posture.windowWidthDp - 28.dp).coerceAtLeast(0.dp)
+                        val browseTwoPaneSplit = if (!editState.editing && innerWidthDp >= 680.dp) {
+                            posture.verticalSplit(
+                                containerWidthDp = innerWidthDp,
+                                containerStartOffsetDp = 14.dp,
+                                minGapDp = if (posture.isBookPosture) 24.dp else 16.dp,
+                                minLeftDp = 300.dp,
+                                minRightDp = 300.dp,
+                                fallbackLeftFraction = 0.50f,
+                                allowWithoutHinge = true
+                            )
+                        } else {
+                            null
+                        }
+                        val wideEditCanvas = editState.editing && innerWidthDp >= 600.dp
                         Column(
                             Modifier
                                 .fillMaxSize()
@@ -1189,45 +1210,68 @@ internal fun TodayPage(
                                 .padding(start = 14.dp, end = 14.dp, top = contentTopPad),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(
-                                Modifier
-                                    .graphicsLayer {
-                                        alpha = (1f - scroll.value / with(density) { 260.dp.toPx() }).coerceIn(0f, 1f)
+                            val greetingBlock = @Composable {
+                                Box(
+                                    Modifier
+                                        .graphicsLayer {
+                                            alpha = (1f - scroll.value / with(density) { 260.dp.toPx() }).coerceIn(0f, 1f)
+                                        }
+                                        .then(
+                                            if (editState.editing) {
+                                                Modifier
+                                                    .clearAndSetSemantics {}
+                                                    .focusProperties { onEnter = { cancelFocusChange() } }
+                                                    .focusGroup()
+                                            } else Modifier
+                                        )
+                                ) {
+                                    Enter(0, parts, immediate = immediateEntrance) {
+                                        GreetingHost(pageState, warm)
                                     }
-                                    .then(
-                                        if (editState.editing) {
+                                    if (editState.editing) {
+                                        // Shield greeting chips while editing so taps deselect instead of launching apps.
+                                        Box(
                                             Modifier
-                                                .clearAndSetSemantics {}
-                                                .focusProperties { onEnter = { cancelFocusChange() } }
-                                                .focusGroup()
-                                        } else Modifier
-                                    )
-                            ) {
-                                Enter(0, parts, immediate = immediateEntrance) {
-                                    GreetingHost(pageState, warm)
-                                }
-                                if (editState.editing) {
-                                    // Shield greeting chips while editing so taps deselect instead of launching apps.
-                                    Box(
-                                        Modifier
-                                            .matchParentSize()
-                                            .pointerInput(editState) {
-                                                detectTapGestures {
-                                                    if (editState.active == null && editState.selectedId != null) {
-                                                        editState.select(null)
+                                                .matchParentSize()
+                                                .pointerInput(editState) {
+                                                    detectTapGestures {
+                                                        if (editState.active == null && editState.selectedId != null) {
+                                                            editState.select(null)
+                                                        }
                                                     }
                                                 }
-                                            }
-                                    )
+                                        )
+                                    }
                                 }
                             }
-                            AccessCardHost(
-                                layout = cardLayout,
-                                state = pageState,
-                                editing = editState.editing,
-                                parts = parts,
-                                immediateEntrance = immediateEntrance
-                            )
+                            if (browseTwoPaneSplit != null) {
+                                com.pixel.intelligentsearch.core.ui.FoldableTwoPaneRow(
+                                    split = browseTwoPaneSplit,
+                                    left = { greetingBlock() },
+                                    right = {
+                                        AccessCardHost(
+                                            layout = cardLayout,
+                                            state = pageState,
+                                            editing = false,
+                                            parts = parts,
+                                            immediateEntrance = immediateEntrance
+                                        )
+                                    }
+                                )
+                            } else if (wideEditCanvas) {
+                                com.pixel.intelligentsearch.core.ui.FoldableCenteredPane(maxWidth = 520.dp) {
+                                    greetingBlock()
+                                }
+                            } else {
+                                greetingBlock()
+                                AccessCardHost(
+                                    layout = cardLayout,
+                                    state = pageState,
+                                    editing = editState.editing,
+                                    parts = parts,
+                                    immediateEntrance = immediateEntrance
+                                )
+                            }
                             val shownInBrowsing = remember(pageState) {
                                 { spec: CardSpec ->
                                     pageState.baseShown(spec) &&
@@ -1267,112 +1311,193 @@ internal fun TodayPage(
                                     cardStore.syncAutoDayMode(pageState.readNow())
                                 }
                             }
-                            if (editState.editing || dayModesState.enabled) {
-                                DiscoverDayModesBar(
-                                    state = dayModesState,
-                                    editing = editState.editing,
-                                    onToggleEnabled = cardStore::setDayModesEnabled,
-                                    onToggleAuto = { auto ->
-                                        val cur = cardStore.dayModes.value
-                                        val nowMs = System.currentTimeMillis()
-                                        val willSwitch = cardStore.isLoaded.value &&
-                                            auto &&
-                                            cur.enabled &&
-                                            DiscoverDayMode.forLocalTime(nowMs) != cur.activeMode
-                                        if (editState.editing && willSwitch) {
-                                            editState.prepareForDayModeSwitch()
-                                        }
-                                        cardStore.setDayModesAutoSwitch(auto, nowMs)
-                                        if (editState.editing && cardStore.dayModes.value.activeMode != cur.activeMode) {
-                                            editState.rebaseForDayMode(cardStore.layout.value)
-                                        }
-                                    },
-                                    onSelectMode = { mode ->
-                                        if (!cardStore.isLoaded.value || cardStore.dayModes.value.activeMode == mode) {
-                                            return@DiscoverDayModesBar
-                                        }
-                                        if (editState.editing) editState.prepareForDayModeSwitch()
-                                        cardStore.selectDayMode(mode)
-                                        if (editState.editing) {
-                                            editState.rebaseForDayMode(cardStore.layout.value)
-                                        }
-                                    }
-                                )
-                            }
                             val glanceClock = LocalGlanceClock.current
+                            val discoverMinShape = remember(pageState, context, glanceClock, density.fontScale) {
+                                { spec: CardSpec ->
+                                    leastShapeDp(
+                                        pageState.shapedContent(context, spec, elapsedMs = glanceClock.elapsed()),
+                                        density.fontScale,
+                                        emptyKind = spec.kind
+                                    )
+                                }
+                            }
+                            val discoverLabel = remember(pageState) {
+                                { spec: CardSpec -> cardLabel(spec, pageState.appsState.value, pageState.sitesState.value) }
+                            }
+                            // Keep editState synchronized at the TodayPage level even when DiscoverGrid is unmounted in
+                            // unfolded two-pane browsing, so Day Mode switches / external edits never leave editState.layout
+                            // or pendingScrollAnchor stale before entering Edit Mode.
+                            SideEffect {
+                                editState.onLayoutChange = cardStore::update
+                                editState.shown = shownInGrid
+                                editState.minShape = discoverMinShape
+                                editState.label = discoverLabel
+                                editState.scroll = scroll
+                                if (!editState.editing && editState.layout != cardLayout) {
+                                    editState.layout = cardLayout
+                                }
+                                if (browseTwoPaneSplit != null && editState.pendingScrollAnchor != null) {
+                                    editState.pendingScrollAnchor = null
+                                }
+                            }
+                            LaunchedEffect(widgetIds, density.density) {
+                                if (widgetIds.isEmpty()) return@LaunchedEffect
+                                editState.preloadWidgetLeast(widgetIds.toList())
+                            }
+                            if (editState.editing || dayModesState.enabled) {
+                                val dayModesContent = @Composable {
+                                    DiscoverDayModesBar(
+                                        state = dayModesState,
+                                        editing = editState.editing,
+                                        onToggleEnabled = cardStore::setDayModesEnabled,
+                                        onToggleAuto = { auto ->
+                                            val cur = cardStore.dayModes.value
+                                            val nowMs = System.currentTimeMillis()
+                                            val willSwitch = cardStore.isLoaded.value &&
+                                                auto &&
+                                                cur.enabled &&
+                                                DiscoverDayMode.forLocalTime(nowMs) != cur.activeMode
+                                            if (editState.editing && willSwitch) {
+                                                editState.prepareForDayModeSwitch()
+                                            }
+                                            cardStore.setDayModesAutoSwitch(auto, nowMs)
+                                            if (editState.editing && cardStore.dayModes.value.activeMode != cur.activeMode) {
+                                                editState.rebaseForDayMode(cardStore.layout.value)
+                                            }
+                                        },
+                                        onSelectMode = { mode ->
+                                            if (!cardStore.isLoaded.value || cardStore.dayModes.value.activeMode == mode) {
+                                                return@DiscoverDayModesBar
+                                            }
+                                            if (editState.editing) editState.prepareForDayModeSwitch()
+                                            cardStore.selectDayMode(mode)
+                                            if (editState.editing) {
+                                                editState.rebaseForDayMode(cardStore.layout.value)
+                                            }
+                                        }
+                                    )
+                                }
+                                if (wideEditCanvas || browseTwoPaneSplit != null) {
+                                    com.pixel.intelligentsearch.core.ui.FoldableCenteredPane(
+                                        maxWidth = if (wideEditCanvas) 520.dp else 680.dp
+                                    ) {
+                                        dayModesContent()
+                                    }
+                                } else {
+                                    dayModesContent()
+                                }
+                            }
                             IdleClockScope(layout = cardLayout, state = pageState, editing = editState.editing, active = active) { idleTime ->
-                                DiscoverGrid(
-                                    state = editState,
-                                    layout = cardLayout,
-                                    onLayoutChange = cardStore::update,
-                                    shown = shownInGrid,
-                                    minShape = { spec ->
-                                        leastShapeDp(pageState.shapedContent(context, spec, elapsedMs = glanceClock.elapsed()), density.fontScale, emptyKind = spec.kind)
-                                    },
-                                    label = { spec -> cardLabel(spec, pageState.appsState.value, pageState.sitesState.value) },
-                                    scroll = scroll,
-                                    compactCard = { spec, cardModifier ->
-                                        Enter(turns[spec.id] ?: 1, parts, immediate = immediateEntrance || editState.editing) {
-                                            TodayShapedSlot(
-                                                spec = spec,
-                                                state = pageState,
-                                                editState = editState,
-                                                idleTime = idleTime,
-                                                onSearch = onSearch,
-                                                onReveal = revealCard,
-                                                onRemove = removeCard,
-                                                onSetupWidget = setUpWidget,
-                                                forceCompact = true,
-                                                modifier = cardModifier
-                                            )
+                                if (browseTwoPaneSplit != null) {
+                                    // Hinge-aware two-half browsing masonry on unfolded foldables & wide displays:
+                                    // keeps shaped tiles at crisp ~185-195dp pairs inside one half, dials & Quick Controls
+                                    // at authentic ~380-400dp proportions, and ensures zero cards ever cross the fold crease.
+                                    val visibleCards by remember(cardLayout.cards, shownInGrid) {
+                                        derivedStateOf { cardLayout.cards.filter(shownInGrid).distinctBy { it.id } }
+                                    }
+                                    DiscoverFoldableTwoPaneBody(
+                                        split = browseTwoPaneSplit,
+                                        cards = visibleCards,
+                                        turns = turns,
+                                        parts = parts,
+                                        immediateEntrance = immediateEntrance,
+                                        state = pageState,
+                                        editState = editState,
+                                        idleTime = idleTime,
+                                        onSearch = onSearch,
+                                        onReveal = revealCard,
+                                        onRemove = removeCard,
+                                        onSetupWidget = setUpWidget,
+                                        onRetryWeather = retryWeather,
+                                        onAskLocation = askLocationCallback
+                                    )
+                                } else {
+                                    val gridComposable = @Composable {
+                                        DiscoverGrid(
+                                            state = editState,
+                                            layout = cardLayout,
+                                            onLayoutChange = cardStore::update,
+                                            shown = shownInGrid,
+                                            minShape = discoverMinShape,
+                                            label = discoverLabel,
+                                            scroll = scroll,
+                                            compactCard = { spec, cardModifier ->
+                                                Enter(turns[spec.id] ?: 1, parts, immediate = immediateEntrance || editState.editing) {
+                                                    TodayShapedSlot(
+                                                        spec = spec,
+                                                        state = pageState,
+                                                        editState = editState,
+                                                        idleTime = idleTime,
+                                                        onSearch = onSearch,
+                                                        onReveal = revealCard,
+                                                        onRemove = removeCard,
+                                                        onSetupWidget = setUpWidget,
+                                                        forceCompact = true,
+                                                        modifier = cardModifier
+                                                    )
+                                                }
+                                            }
+                                        ) { spec, cardModifier ->
+                                            Enter(turns[spec.id] ?: 1, parts, immediate = immediateEntrance || editState.editing) {
+                                                TodayCardSlot(
+                                                    spec = spec,
+                                                    state = pageState,
+                                                    editState = editState,
+                                                    idleTime = idleTime,
+                                                    onSearch = onSearch,
+                                                    onReveal = revealCard,
+                                                    onRemove = removeCard,
+                                                    onSetupWidget = setUpWidget,
+                                                    onRetryWeather = retryWeather,
+                                                    onAskLocation = askLocationCallback,
+                                                    modifier = cardModifier
+                                                )
+                                            }
                                         }
                                     }
-                                ) { spec, cardModifier ->
-                                    Enter(turns[spec.id] ?: 1, parts, immediate = immediateEntrance || editState.editing) {
-                                        TodayCardSlot(
-                                            spec = spec,
-                                            state = pageState,
-                                            editState = editState,
-                                            idleTime = idleTime,
-                                            onSearch = onSearch,
-                                            onReveal = revealCard,
-                                            onRemove = removeCard,
-                                            onSetupWidget = setUpWidget,
-                                            onRetryWeather = retryWeather,
-                                            onAskLocation = askLocationCallback,
-                                            modifier = cardModifier
-                                        )
+                                    if (wideEditCanvas) {
+                                        com.pixel.intelligentsearch.core.ui.FoldableCenteredPane(maxWidth = 520.dp) {
+                                            gridComposable()
+                                        }
+                                    } else {
+                                        gridComposable()
                                     }
                                 }
                             }
                             if (!anyGridVisible && !anyQuietCards) {
-                                EmptyDiscoverCard(
-                                    onAddCards = {
-                                        if (!editState.editing) editState.enter(null)
-                                        editState.open(EditSheet.ADD)
-                                    },
-                                    onChooseLayout = {
-                                        if (!editState.editing) editState.enter(null)
-                                        editState.open(EditSheet.LAYOUTS)
-                                    }
+                                com.pixel.intelligentsearch.core.ui.FoldableCenteredPane(maxWidth = 600.dp) {
+                                    EmptyDiscoverCard(
+                                        onAddCards = {
+                                            if (!editState.editing) editState.enter(null)
+                                            editState.open(EditSheet.ADD)
+                                        },
+                                        onChooseLayout = {
+                                            if (!editState.editing) editState.enter(null)
+                                            editState.open(EditSheet.LAYOUTS)
+                                        }
+                                    )
+                                }
+                            }
+                            com.pixel.intelligentsearch.core.ui.FoldableCenteredPane(maxWidth = 680.dp) {
+                                QuietCardsHost(
+                                    layout = cardLayout,
+                                    state = pageState,
+                                    editing = editState.editing,
+                                    onEditCard = { editState.enter(it.id, revealCard = true) }
                                 )
                             }
-                            QuietCardsHost(
-                                layout = cardLayout,
-                                state = pageState,
-                                editing = editState.editing,
-                                onEditCard = { editState.enter(it.id, revealCard = true) }
-                            )
                             if (themeMode.isFestive) {
                                 val confettiFooter = LocalConfetti.current
-                                FestiveNordicCabinDiorama(
-                                    height = if (themeMode.isFullChristmas) 184.dp else 152.dp,
-                                    isPaused = !active,
-                                    onTreeTap = { pos -> confettiFooter.burst(pos) },
-                                    modifier = Modifier
-                                        .padding(top = 8.dp)
-                                        .clip(RoundedCornerShape(24.dp))
-                                )
+                                com.pixel.intelligentsearch.core.ui.FoldableCenteredPane(maxWidth = 680.dp) {
+                                    FestiveNordicCabinDiorama(
+                                        height = if (themeMode.isFullChristmas) 184.dp else 152.dp,
+                                        isPaused = !active,
+                                        onTreeTap = { pos -> confettiFooter.burst(pos) },
+                                        modifier = Modifier
+                                            .padding(top = 8.dp)
+                                            .clip(RoundedCornerShape(24.dp))
+                                    )
+                                }
                             }
                             EditBottomClearanceSpacer(editState, animate)
                         }
@@ -1471,6 +1596,265 @@ internal fun TodayPage(
                 )
             },
             modifier = Modifier.fillMaxSize().semantics { traversalIndex = -1f }
+        )
+    }
+}
+
+/** Visual block inside Discover's foldable two-half browsing layout: either one full-pane card or a crisp pair of compact/shaped tiles. */
+private sealed interface DiscoverBrowsingBlock {
+    val estimatedWeight: Int
+    data class Single(val spec: CardSpec, override val estimatedWeight: Int) : DiscoverBrowsingBlock
+    data class Pair(val first: CardSpec, val second: CardSpec?, override val estimatedWeight: Int) : DiscoverBrowsingBlock
+}
+
+private fun estimatedCardHeightWeight(spec: CardSpec): Int = when (spec.kind) {
+    CardKind.WEATHER_DIAL, CardKind.DAY_ARC_DIAL, CardKind.FOCUS_DIAL -> 340
+    CardKind.WEATHER, CardKind.REST_OF_DAY, CardKind.CATCH_UP -> 220
+    CardKind.CONTROLS -> 160
+    CardKind.UP_NEXT, CardKind.NOW_PLAYING, CardKind.PHONE, CardKind.WORD, CardKind.TOMORROW -> 170
+    else -> if (spec.mode == CardMode.SHAPED) 195 else 150
+}
+
+private fun buildFoldableBrowsingColumns(
+    cards: List<CardSpec>,
+    canPairAsHalfTile: (CardSpec) -> Boolean
+): Pair<List<DiscoverBrowsingBlock>, List<DiscoverBrowsingBlock>> {
+    val blocks = ArrayList<DiscoverBrowsingBlock>(cards.size)
+    var i = 0
+    while (i < cards.size) {
+        val cur = cards[i]
+        val isCompactTile = canPairAsHalfTile(cur)
+        if (isCompactTile) {
+            val next = cards.getOrNull(i + 1)
+            val nextCompact = next != null && canPairAsHalfTile(next)
+            if (nextCompact) {
+                blocks += DiscoverBrowsingBlock.Pair(cur, next, 195)
+                i += 2
+            } else {
+                blocks += DiscoverBrowsingBlock.Pair(cur, null, 195)
+                i += 1
+            }
+        } else {
+            blocks += DiscoverBrowsingBlock.Single(cur, estimatedCardHeightWeight(cur))
+            i += 1
+        }
+    }
+    val left = ArrayList<DiscoverBrowsingBlock>()
+    val right = ArrayList<DiscoverBrowsingBlock>()
+    var leftWeight = 0
+    var rightWeight = 0
+    for (block in blocks) {
+        if (leftWeight <= rightWeight) {
+            left += block
+            leftWeight += block.estimatedWeight
+        } else {
+            right += block
+            rightWeight += block.estimatedWeight
+        }
+    }
+    return left to right
+}
+
+/**
+ * Browsing long-press detector for unfolded Discover cards: mirrors [DiscoverGrid]'s long-press-to-edit trigger
+ * while letting taps, scrolling, dial rotation, and suppressed controls (e.g. Quick Controls) pass through untouched.
+ */
+private fun Modifier.foldableBrowsingLongPressEdit(
+    cardId: String,
+    editState: DiscoverEditState,
+    suppressor: com.pixel.intelligentsearch.feature.search.today.cards.grid.CardLongPressSuppressor
+): Modifier = pointerInput(editState, cardId, suppressor) {
+    val slop = viewConfiguration.touchSlop
+    val holdMs = viewConfiguration.longPressTimeoutMillis
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (editState.editing) return@awaitEachGesture
+        val start = down.position
+        val timedOut = withTimeoutOrNull(holdMs) {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull true
+                if (!change.pressed || event.changes.count { it.pressed } > 1) return@withTimeoutOrNull true
+                if ((change.position - start).getDistance() > slop) return@withTimeoutOrNull true
+            }
+        }
+        if (timedOut == null && !editState.editing && !suppressor.suppressed) {
+            currentEvent.changes.forEach { it.consume() }
+            editState.enter(cardId)
+        }
+    }
+}
+
+/**
+ * Hinge-aware two-half browsing layout for unfolded foldables & wide screens.
+ * Keeps every card, dial, Quick Controls row, and shaped tile pair on its own side of the fold crease
+ * at authentic flagship proportions while preserving every tap, dial gesture, long-press edit trigger,
+ * custom natural/widget dimensions, and private reveal.
+ */
+@Composable
+private fun DiscoverFoldableTwoPaneBody(
+    split: com.pixel.intelligentsearch.core.ui.VerticalPaneSplit,
+    cards: List<CardSpec>,
+    turns: Map<String, Int>,
+    parts: PartsInTurn,
+    immediateEntrance: Boolean,
+    state: TodayPageState,
+    editState: DiscoverEditState,
+    idleTime: LoopReader,
+    onSearch: (String) -> Unit,
+    onReveal: (CardSpec) -> Unit,
+    onRemove: (CardSpec) -> Unit,
+    onSetupWidget: (Int) -> Unit,
+    onRetryWeather: () -> Unit,
+    onAskLocation: () -> Unit
+) {
+    val widgetLeastVersion = editState.widgetLeastVersion
+    val minPaneWidthDp = minOf(split.leftWidth, split.rightWidth)
+    val maxHalfTileDp = ((minPaneWidthDp - 10.dp) / 2f).coerceIn(136.dp, 212.dp)
+    val (leftBlocks, rightBlocks) = remember(cards, widgetLeastVersion, maxHalfTileDp) {
+        buildFoldableBrowsingColumns(cards) { spec ->
+            if (spec.mode == CardMode.SHAPED) return@buildFoldableBrowsingColumns true
+            if (spec.frame.width > 0.52f) return@buildFoldableBrowsingColumns false
+            if (spec.mode == CardMode.BOX) {
+                val minFrac = editState.runtimeMinWidthFraction(spec)
+                if (minFrac > 0.52f) return@buildFoldableBrowsingColumns false
+                // Promote widgets whose Edit-canvas minimum width exceeds our half-tile width.
+                if (minFrac * 520f > maxHalfTileDp.value) return@buildFoldableBrowsingColumns false
+            }
+            true
+        }
+    }
+    val cardLongPressSuppressor = remember(editState) {
+        com.pixel.intelligentsearch.feature.search.today.cards.grid.CardLongPressSuppressor()
+    }
+
+    @Composable
+    fun RenderBlock(block: DiscoverBrowsingBlock, paneWidth: androidx.compose.ui.unit.Dp) {
+        when (block) {
+            is DiscoverBrowsingBlock.Single -> {
+                val spec = block.spec
+                androidx.compose.runtime.key(spec.id) {
+                    val baseMod = when (spec.mode) {
+                        CardMode.BOX -> {
+                            val minH = editState.runtimeMinHeightDp(spec)
+                            val savedH = spec.frame.height.takeIf { it > 0f } ?: 170f
+                            Modifier.fillMaxWidth().height(maxOf(savedH, minH).dp)
+                        }
+                        CardMode.NATURAL -> {
+                            if (spec.frame.height > 0f) Modifier.fillMaxWidth().height(spec.frame.height.dp)
+                            else Modifier.fillMaxWidth()
+                        }
+                        CardMode.SHAPED -> Modifier.fillMaxWidth()
+                    }
+                    val slotMod = baseMod.foldableBrowsingLongPressEdit(spec.id, editState, cardLongPressSuppressor)
+                    Enter(turns[spec.id] ?: 1, parts, immediate = immediateEntrance) {
+                        TodayCardSlot(
+                            spec = spec,
+                            state = state,
+                            editState = editState,
+                            idleTime = idleTime,
+                            onSearch = onSearch,
+                            onReveal = onReveal,
+                            onRemove = onRemove,
+                            onSetupWidget = onSetupWidget,
+                            onRetryWeather = onRetryWeather,
+                            onAskLocation = onAskLocation,
+                            modifier = slotMod
+                        )
+                    }
+                }
+            }
+            is DiscoverBrowsingBlock.Pair -> {
+                val tileWidth = ((paneWidth - 10.dp) / 2f).coerceIn(136.dp, 212.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = if (paneWidth > 440.dp) {
+                        Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+                    } else {
+                        Arrangement.spacedBy(10.dp)
+                    }
+                ) {
+                    @Composable
+                    fun RenderHalfTile(spec: CardSpec) {
+                        androidx.compose.runtime.key(spec.id) {
+                            val useCompact = spec.mode == CardMode.SHAPED ||
+                                com.pixel.intelligentsearch.feature.search.today.cards.grid.shouldUseCompactForm(spec, tileWidth.value)
+                            val baseMod = when {
+                                useCompact -> Modifier.size(tileWidth)
+                                spec.mode == CardMode.BOX -> {
+                                    val minH = editState.runtimeMinHeightDp(spec)
+                                    val savedH = spec.frame.height.takeIf { it > 0f } ?: 170f
+                                    Modifier.width(tileWidth).height(maxOf(savedH, minH).dp)
+                                }
+                                spec.mode == CardMode.NATURAL && spec.frame.height > 0f ->
+                                    Modifier.width(tileWidth).height(spec.frame.height.dp)
+                                else -> Modifier.width(tileWidth)
+                            }
+                            val mod = baseMod.foldableBrowsingLongPressEdit(spec.id, editState, cardLongPressSuppressor)
+                            Enter(turns[spec.id] ?: 1, parts, immediate = immediateEntrance) {
+                                if (useCompact && spec.mode != CardMode.SHAPED) {
+                                    TodayShapedSlot(
+                                        spec = spec,
+                                        state = state,
+                                        editState = editState,
+                                        idleTime = idleTime,
+                                        onSearch = onSearch,
+                                        onReveal = onReveal,
+                                        onRemove = onRemove,
+                                        onSetupWidget = onSetupWidget,
+                                        forceCompact = true,
+                                        modifier = mod
+                                    )
+                                } else {
+                                    TodayCardSlot(
+                                        spec = spec,
+                                        state = state,
+                                        editState = editState,
+                                        idleTime = idleTime,
+                                        onSearch = onSearch,
+                                        onReveal = onReveal,
+                                        onRemove = onRemove,
+                                        onSetupWidget = onSetupWidget,
+                                        onRetryWeather = onRetryWeather,
+                                        onAskLocation = onAskLocation,
+                                        modifier = mod
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    RenderHalfTile(block.first)
+                    if (block.second != null) {
+                        RenderHalfTile(block.second)
+                    } else {
+                        Spacer(Modifier.width(tileWidth))
+                    }
+                }
+            }
+        }
+    }
+
+    CompositionLocalProvider(
+        com.pixel.intelligentsearch.feature.search.today.cards.grid.LocalCardLongPressSuppressor provides cardLongPressSuppressor
+    ) {
+        com.pixel.intelligentsearch.core.ui.FoldableTwoPaneRow(
+            split = split,
+            left = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    for (block in leftBlocks) RenderBlock(block, split.leftWidth)
+                }
+            },
+            right = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    for (block in rightBlocks) RenderBlock(block, split.rightWidth)
+                }
+            }
         )
     }
 }

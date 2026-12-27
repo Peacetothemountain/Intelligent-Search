@@ -63,16 +63,16 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Ignore broad consumer keep rules from transitive libraries whose reflective XML views,
-            // unused Startup initializers, AppSearch/Window/AppCompat/Fragment/Biometric shims aren't
+            // unused Startup initializers, AppSearch/AppCompat/Fragment/Biometric shims aren't
             // used by this Compose-only minSdk=31 app (ProfileInstallerInitializer is kept explicitly
-            // in proguard-rules.pro; androidx.appfunctions:appfunctions rules remain intact).
+            // in proguard-rules.pro; androidx.appfunctions and androidx.window rules remain intact so
+            // FoldingFeature / WindowLayoutComponent extensions survive R8 in release builds).
             optimization.keepRules {
                 ignoreFrom(
                     "androidx.startup:startup-runtime",
                     "androidx.lifecycle:lifecycle-process",
                     "androidx.appsearch:appsearch",
                     "androidx.versionedparcelable:versionedparcelable",
-                    "androidx.window:window",
                     "androidx.fragment:fragment",
                     "androidx.biometric:biometric",
                     "androidx.appcompat:appcompat",
@@ -218,6 +218,7 @@ dependencies {
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.activity.compose)
+  implementation(libs.androidx.window)
   // Fix Android 17 predictive-back crash in transitive navigationevent 1.1.0 (late BackProgressAnimator frame after detach).
   implementation(libs.androidx.navigationevent)
   implementation(libs.androidx.navigationevent.compose)

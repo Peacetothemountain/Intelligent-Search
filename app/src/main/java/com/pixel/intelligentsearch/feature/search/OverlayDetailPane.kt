@@ -96,7 +96,28 @@ internal const val DETAIL_PANE_TAG = "overlay_detail_pane"
 internal fun useListDetailLayout(windowWidthDp: Float, windowHeightDp: Float, imeHeightDp: Float = 0f): Boolean =
     windowWidthDp >= EXPANDED_WIDTH_DP && (windowHeightDp - imeHeightDp.coerceAtLeast(0f)) >= MEDIUM_HEIGHT_DP
 
+/**
+ * Foldable-aware list-detail selector: preserves [useListDetailLayout] verbatim on non-hinged screens
+ * (phones, tablets, and Robolectric goldens), and additionally enables hinge-aligned two-pane search on
+ * real vertical-hinge foldables (including half-open Book mode from 640 dp wide and unfolded inner displays
+ * from 800 dp wide) without collapsing panes when the soft keyboard animates.
+ */
+internal fun useListDetailLayout(
+    posture: com.pixel.intelligentsearch.core.ui.FoldablePosture,
+    windowWidthDp: Float,
+    windowHeightDp: Float,
+    imeHeightDp: Float = 0f
+): Boolean {
+    if (posture.hasVerticalHinge && windowHeightDp >= MEDIUM_HEIGHT_DP) {
+        if (posture.isBookPosture && windowWidthDp >= BOOK_LIST_DETAIL_MIN_WIDTH_DP) return true
+        if (windowWidthDp >= FOLDABLE_FLAT_LIST_DETAIL_MIN_WIDTH_DP) return true
+    }
+    return useListDetailLayout(windowWidthDp, windowHeightDp, imeHeightDp)
+}
+
 private const val EXPANDED_WIDTH_DP = 840f
+private const val FOLDABLE_FLAT_LIST_DETAIL_MIN_WIDTH_DP = 800f
+private const val BOOK_LIST_DETAIL_MIN_WIDTH_DP = 640f
 private const val MEDIUM_HEIGHT_DP = 480f
 
 /**

@@ -6,6 +6,7 @@ import com.pixel.intelligentsearch.core.data.SettingsManager
 import android.content.SharedPreferences
 import android.widget.Toast
 import com.pixel.intelligentsearch.core.data.UserGrantedFiles
+import com.pixel.intelligentsearch.core.files.ImageTextReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -380,6 +381,36 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                             showChevron = false
                         )
                     }
+                }
+                item {
+                    var imageText by rememberSetting(SettingsManager.FILES_IMAGE_TEXT)
+                    SettingsRowToggle(
+                        title = "Search Text in Images",
+                        subtitle = "Find Screenshots and Photos by the Words in Them. Read on Your Phone by Google Play Services, Which Sends Google Usage Statistics but Never Your Images.",
+                        icon = Symbols.Filled.ImageSearch,
+                        isChecked = imageText,
+                        onCheckedChange = { enabled ->
+                            imageText = enabled
+                            val app = context.applicationContext
+                            val ep = dagger.hilt.android.EntryPointAccessors.fromApplication(
+                                app,
+                                com.pixel.intelligentsearch.di.AppEntryPoint::class.java
+                            )
+                            ep.applicationScope().launch {
+                                if (!enabled) {
+                                    ep.fileContentIndex().syncWithSettings(app, pruneRevoked = true)
+                                } else if (ImageTextReader.prepareAndWait(app) == ImageTextReader.Readiness.UNAVAILABLE) {
+                                    withContext(Dispatchers.Main) {
+                                        imageText = false
+                                        Toast.makeText(app, "This phone can't read text in images. It needs Google Play services.", Toast.LENGTH_LONG).show()
+                                    }
+                                } else {
+                                    ep.fileContentIndex().runScheduledIndex(app)
+                                }
+                            }
+                        },
+                        showDivider = false
+                    )
                 }
                 item {
                     var hiddenFiles by rememberSetting(SettingsManager.FILES_HIDDEN_FILES)

@@ -594,6 +594,12 @@
             android:permission="android.permission.GLOBAL_SEARCH"
             android:exported="true" />
 
+        <!-- ML Kit would start with the app; ImageTextReader starts it only when "Search Text in Images" is on. -->
+        <provider
+            android:name="com.google.mlkit.common.internal.MlKitInitProvider"
+            android:authorities="${applicationId}.mlkitinitprovider"
+            tools:node="remove" />
+
         <!-- Remove unused ProcessLifecycleInitializer and Android <12 EmojiCompatInitializer from cold-start
              InitializationProvider (minSdk=31 uses system emoji natively), keeping ProfileInstallerInitializer. -->
         <provider

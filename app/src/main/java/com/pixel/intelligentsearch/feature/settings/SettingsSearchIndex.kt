@@ -299,6 +299,15 @@ internal object SettingsSearchIndex {
             synonyms = listOf("documents", "pdf", "downloads", "photos", "videos", "storage", "folders", "exclude", "open files with", "thumbnails", "share with assistants")
         ),
         SettingsSearchEntry(
+            id = "file_image_text",
+            title = "Search Text in Images",
+            subtitle = "Find Screenshots and Photos by the Words in Them.",
+            section = "Search Sources › Files",
+            route = Route.FileSearch,
+            icon = Symbols.Filled.ImageSearch,
+            synonyms = listOf("ocr", "screenshot text", "read text", "photo text", "text recognition", "words in pictures")
+        ),
+        SettingsSearchEntry(
             id = "file_share_with_assistants",
             title = "Share Files with Assistants",
             subtitle = "Let Digital Assistants Search Your Chosen Folders Through App Functions.",

@@ -136,6 +136,8 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         val CUSTOM_SEARCH_ENGINE_URL = StringSetting("custom_search_engine_url", "")
         val CUSTOM_SEARCH_ENGINE_NAME = StringSetting("custom_search_engine_name", "Custom")
         val FILES_HIDDEN_FILES = BooleanSetting("search.files.hidden.files", false, "search_files_hidden_files")
+        /** Reads the text inside chosen images with Google Play services; off until the user turns it on. */
+        val FILES_IMAGE_TEXT = BooleanSetting("search.files.image_text", false)
         val FILES_THUMBNAILS = BooleanSetting("search.files.thumbnails", true, "search_files_thumbnails")
         /**
          * Subfolders of the chosen folders that file search skips, as tree URIs. Like the chosen folders themselves
@@ -346,7 +348,7 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
             THEME, SEARCH_APPS, SEARCH_CONTACTS, SEARCH_FILES, SEARCH_WEB, SEARCH_WEB_SUGGESTIONS,
             SEARCH_PREVIOUS_SEARCHES, SEARCH_CALCULATOR, LIVE_CURRENCY_RATES, SEARCH_SHORTCUTS, BACKGROUND_BLUR,
             SHOW_WALLPAPER, BACKGROUND_TRANSPARENCY, PILL_OPACITY, SEARCH_ENGINE, CUSTOM_SEARCH_ENGINE_URL,
-            CUSTOM_SEARCH_ENGINE_NAME, FILES_HIDDEN_FILES, FILES_THUMBNAILS, MORPH_ANIMATION_ENABLED,
+            CUSTOM_SEARCH_ENGINE_NAME, FILES_IMAGE_TEXT, FILES_HIDDEN_FILES, FILES_THUMBNAILS, MORPH_ANIMATION_ENABLED,
             BOTTOM_SEARCH, BOTTOM_SEARCH_RESULT, TUTORIAL_COMPLETED, FORCE_TUTORIAL, TUTORIAL_STEP, G_ICON_ENABLED,
             WIDGET_SHOW_VOICE, WIDGET_SHOW_GEMINI, QUICK_SEARCH_YOUTUBE, QUICK_SEARCH_WIKIPEDIA,
             QUICK_SEARCH_PLAY_STORE, QUICK_SEARCH_MAPS, SEARCH_PILLS, WIDGET_THEME_STYLE, HIDDEN_APPS,

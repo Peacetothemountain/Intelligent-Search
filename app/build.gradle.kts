@@ -268,6 +268,9 @@ dependencies {
   ksp(libs.hilt.android.compiler)
   implementation(libs.hilt.lifecycle.viewmodel.compose)
 
+  // Reads text inside chosen images; Google Play services holds the model, so it adds no native library or model here.
+  implementation(libs.mlkit.text.recognition)
+
   // Graphics Shapes for Material Morph Animations
   implementation(libs.androidx.graphics.shapes)
 

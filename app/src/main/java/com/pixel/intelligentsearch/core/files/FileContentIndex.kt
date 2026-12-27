@@ -115,7 +115,7 @@ class FileContentIndex @Inject constructor(
             val existingMeta = dbLock.read {
                 val h = getOrCreateHelperLocked() ?: return@read null
                 val db = runCatching { h.writableDatabase }.getOrNull() ?: return@read null
-                val activeUris = files.mapTo(HashSet(files.size * 2)) { it.uri }
+                val activeUris = keptUris(files)
                 pruneRemovedUris(db, activeUris)
                 readExistingMeta(db)
             } ?: return@withLock 0
@@ -124,55 +124,78 @@ class FileContentIndex @Inject constructor(
             var extractedCount = 0
 
             // Index newest indexable documents first so recent PDFs/notes become searchable immediately.
-            val candidates = files.asSequence()
-                .filter { FileTextExtractor.isIndexable(it) }
-                .sortedByDescending { it.lastModifiedMs }
+            // Images come after them: reading one takes far longer than reading a note.
+            val documents = files.filter { FileTextExtractor.isIndexable(it) }.sortedByDescending { it.lastModifiedMs }
+            val images = if (ImageTextReader.isEnabled(context)) {
+                files.filter { ImageTextReader.isImage(it) }.sortedByDescending { it.lastModifiedMs }
+            } else {
+                emptyList()
+            }
+            var imageReader: ImageTextReader.Session? = null
+            var imageReaderAsked = false
 
-            for (file in candidates) {
-                currentCoroutineContext().ensureActive()
-                if (mutationGeneration.get() != expectedGeneration) break
-                if (!UserGrantedFiles.isFileSearchEnabled(SettingsManager.storedPrefs(context))) {
-                    deleteDatabaseLocked()
-                    break
-                }
-                if (extractedCount >= maxFilesToExtract) break
-                if (android.os.SystemClock.elapsedRealtime() - startedAt > timeBudgetMs) break
-
-                val (sizeBytes, liveModifiedMs) = queryFileMetadata(file.uri)
-                if (sizeBytes < 0L) continue
-                if (sizeBytes == 0L || sizeBytes > FileTextExtractor.MAX_INDEXABLE_BYTES) {
-                    if (file.uri in existingMeta) {
-                        dbLock.read {
-                            val h = getOrCreateHelperLocked() ?: return@read
-                            val db = runCatching { h.writableDatabase }.getOrNull() ?: return@read
-                            deleteDocument(db, file.uri)
-                        }
+            try {
+                for (file in documents + images) {
+                    currentCoroutineContext().ensureActive()
+                    if (mutationGeneration.get() != expectedGeneration) break
+                    if (!UserGrantedFiles.isFileSearchEnabled(SettingsManager.storedPrefs(context))) {
+                        deleteDatabaseLocked()
+                        break
                     }
-                    continue
-                }
+                    if (extractedCount >= maxFilesToExtract) break
+                    if (android.os.SystemClock.elapsedRealtime() - startedAt > timeBudgetMs) break
 
-                val effectiveModifiedMs = if (liveModifiedMs > 0L) liveModifiedMs else file.lastModifiedMs
-                val prev = existingMeta[file.uri]
-                if (prev != null && prev.first == effectiveModifiedMs && prev.second == sizeBytes) {
-                    continue
-                }
+                    val (sizeBytes, liveModifiedMs) = queryFileMetadata(file.uri)
+                    if (sizeBytes < 0L) continue
+                    val isImage = ImageTextReader.isImage(file)
+                    val maxBytes = if (isImage) ImageTextReader.MAX_IMAGE_BYTES else FileTextExtractor.MAX_INDEXABLE_BYTES
+                    if (sizeBytes == 0L || sizeBytes > maxBytes) {
+                        if (file.uri in existingMeta) {
+                            dbLock.read {
+                                val h = getOrCreateHelperLocked() ?: return@read
+                                val db = runCatching { h.writableDatabase }.getOrNull() ?: return@read
+                                deleteDocument(db, file.uri)
+                            }
+                        }
+                        continue
+                    }
 
-                // Perform interruptible file extraction outside dbLock so cancellation stops promptly and search/clearAll never stall.
-                val doc = runInterruptible(Dispatchers.IO) { FileTextExtractor.extract(context, file) }
-                currentCoroutineContext().ensureActive()
-                if (mutationGeneration.get() != expectedGeneration) break
-                if (!UserGrantedFiles.isFileSearchEnabled(SettingsManager.storedPrefs(context))) {
-                    deleteDatabaseLocked()
-                    break
+                    val effectiveModifiedMs = if (liveModifiedMs > 0L) liveModifiedMs else file.lastModifiedMs
+                    val prev = existingMeta[file.uri]
+                    if (prev != null && prev.first == effectiveModifiedMs && prev.second == sizeBytes) {
+                        continue
+                    }
+
+                    // Perform interruptible file extraction outside dbLock so cancellation stops promptly and search/clearAll never stall.
+                    val pages = if (isImage) {
+                        if (!imageReaderAsked) {
+                            imageReaderAsked = true
+                            imageReader = ImageTextReader.open(context)
+                        }
+                        // Not ready, or it failed: left unsaved, so the next run tries these images again.
+                        val text = (imageReader ?: break).read(file) ?: continue
+                        if (text.isEmpty()) emptyList() else listOf(ExtractedPage(IMAGE_PAGE, text))
+                    } else {
+                        runInterruptible(Dispatchers.IO) { FileTextExtractor.extract(context, file) }?.pages.orEmpty()
+                    }
+                    currentCoroutineContext().ensureActive()
+                    if (mutationGeneration.get() != expectedGeneration) break
+                    if (!UserGrantedFiles.isFileSearchEnabled(SettingsManager.storedPrefs(context))) {
+                        deleteDatabaseLocked()
+                        break
+                    }
+                    if (isImage && !ImageTextReader.isEnabled(context)) break // turned off while this one was read
+                    val nowMs = System.currentTimeMillis()
+                    val persisted = dbLock.read {
+                        val h = getOrCreateHelperLocked() ?: return@read false
+                        val db = runCatching { h.writableDatabase }.getOrNull() ?: return@read false
+                        val updatedFile = if (effectiveModifiedMs != file.lastModifiedMs) file.copy(lastModifiedMs = effectiveModifiedMs) else file
+                        runCatching { upsertDocument(db, updatedFile, sizeBytes, pages, nowMs) }.isSuccess
+                    }
+                    if (persisted) extractedCount++
                 }
-                val nowMs = System.currentTimeMillis()
-                val persisted = dbLock.read {
-                    val h = getOrCreateHelperLocked() ?: return@read false
-                    val db = runCatching { h.writableDatabase }.getOrNull() ?: return@read false
-                    val updatedFile = if (effectiveModifiedMs != file.lastModifiedMs) file.copy(lastModifiedMs = effectiveModifiedMs) else file
-                    runCatching { upsertDocument(db, updatedFile, sizeBytes, doc?.pages.orEmpty(), nowMs) }.isSuccess
-                }
-                if (persisted) extractedCount++
+            } finally {
+                imageReader?.close()
             }
             extractedCount
         }
@@ -258,7 +281,7 @@ class FileContentIndex @Inject constructor(
                     dbLock.read {
                         val h = getOrCreateHelperLocked() ?: return@read
                         val db = runCatching { h.writableDatabase }.getOrNull() ?: return@read
-                        val activeUris = activeFiles.mapTo(HashSet(activeFiles.size * 2)) { it.uri }
+                        val activeUris = keptUris(activeFiles)
                         pruneRemovedUris(db, activeUris)
                     }
                 }
@@ -371,7 +394,7 @@ class FileContentIndex @Inject constructor(
                     val path = c.getString(2).orEmpty()
                     val mime = c.getString(3).orEmpty()
                     val mod = c.getLong(4)
-                    val page = c.getInt(5).coerceAtLeast(1)
+                    val page = c.getInt(5).coerceAtLeast(IMAGE_PAGE)
                     val snippet = readSnippet(db, isFts5, ftsQuery, rawTerms, c.getLong(6), uri, cancellation)
                     if (snippet.isNotEmpty()) {
                         hits.add(
@@ -415,6 +438,12 @@ class FileContentIndex @Inject constructor(
         }
         val text = cursor.use { if (it.moveToFirst()) it.getString(0).orEmpty() else "" }
         return if (isFts5) cleanSnippet(text) else buildFallbackSnippet(text, rawTerms)
+    }
+
+    /** The files whose saved text stays: every one, except images once "Search Text in Images" is off. */
+    private fun keptUris(files: List<FileItem>): Set<String> {
+        val keepImages = ImageTextReader.isEnabled(context)
+        return files.filter { keepImages || !ImageTextReader.isImage(it) }.mapTo(HashSet(files.size * 2)) { it.uri }
     }
 
     private fun readExistingMeta(db: SQLiteDatabase): Map<String, Pair<Long, Long>> {
@@ -605,6 +634,9 @@ class FileContentIndex @Inject constructor(
 
         /** Minimum trimmed query length before running on-device FTS5 document content queries. */
         const val MIN_QUERY_LENGTH = 3
+
+        /** The page saved for an image, which has none: results show "Page n" only above it. */
+        private const val IMAGE_PAGE = 0
 
         private fun isWordChar(ch: Char): Boolean {
             if (ch.isLetterOrDigit()) return true

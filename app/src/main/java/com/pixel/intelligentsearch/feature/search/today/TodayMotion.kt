@@ -202,14 +202,19 @@ internal class LoopClock {
         }
     }
 
+    /** How many whole steps of [stepNanos] the latest frame's time holds: the same count for every loop on this clock. */
+    fun stepAt(stepNanos: Long): Long = frameNanos / stepNanos
+
     /** Where [loop] is now, from 0 to 1 after its easing. Read it in drawing or layout. */
-    fun fraction(loop: Loop): Float {
+    fun fraction(loop: Loop): Float = fraction(loop, frameNanos)
+
+    /** Where [loop] is at [now], a frame's time. Doesn't read the frame clock, so it doesn't redraw its reader. */
+    fun fraction(loop: Loop, now: Long): Float {
         val s = scale
         if (s == 0f) return 1f
-        val now = frameNanos
         val start = loop.start
         if (start == UNSET) return loop.easing.transform(0f)
-        val played = ((now - start) / s).toLong()
+        val played = ((now - start).coerceAtLeast(0L) / s).toLong()
         val turns = played / loop.duration
         var f = (played - turns * loop.duration).toFloat() / loop.duration
         if (loop.reverse && turns % 2 == 1L) f = 1f - f
@@ -246,11 +251,17 @@ internal fun SharedLoops(active: Boolean = true, content: @Composable () -> Unit
 /**
  * An endless loop from 0 to 1 over [durationMs], eased by [easing], back and forth when [reverse], as
  * `infiniteRepeatable(tween(durationMs, easing = easing))` would run it. Returns a reader: read it in drawing or layout,
- * so the loop redraws and never recomposes. Detaches cleanly when animations are disabled, Battery Saver is active,
- * thermal throttling is SEVERE, or the lifecycle leaves RESUMED.
+ * so the loop redraws and never recomposes. With [stepNanos], it moves only that often, on the same frames as every other
+ * loop with that step, so what reads several of them is drawn once per step. Detaches cleanly when animations are
+ * disabled, Battery Saver is active, thermal throttling is SEVERE, or the lifecycle leaves RESUMED.
  */
 @Composable
-internal fun rememberLoop(durationMs: Int, easing: Easing = FastOutSlowInEasing, reverse: Boolean = false): LoopReader {
+internal fun rememberLoop(
+    durationMs: Int,
+    easing: Easing = FastOutSlowInEasing,
+    reverse: Boolean = false,
+    stepNanos: Long = 0L
+): LoopReader {
     val animate by rememberAnimationsEnabled()
     val powerSave by rememberPowerSaveMode()
     val shared = LocalLoopClock.current
@@ -277,10 +288,20 @@ internal fun rememberLoop(durationMs: Int, easing: Easing = FastOutSlowInEasing,
         if (enabled) clock.add(loop)
         onDispose { clock.remove(loop) }
     }
-    return remember(clock, loop, enabled) {
-        if (enabled) LoopReader { clock.fraction(loop) } else LoopReader { loop.easing.transform(0f) }
+    return remember(clock, loop, enabled, stepNanos) {
+        when {
+            !enabled -> LoopReader { loop.easing.transform(0f) }
+            stepNanos <= 0L -> LoopReader { clock.fraction(loop) }
+            else -> {
+                val step = derivedStateOf { clock.stepAt(stepNanos) }
+                LoopReader { clock.fraction(loop, step.value * stepNanos) }
+            }
+        }
     }
 }
+
+/** One step of the living light: 24 a second. */
+private const val LIGHT_STEP_NANOS = 41_666_667L
 
 /**
  * The light behind the page: three soft glows (the accent, the tertiary and a warm one) drifting very slowly on
@@ -298,8 +319,9 @@ internal fun LivingLight(warm: Color, modifier: Modifier = Modifier, moving: Boo
     val a = androidx.compose.ui.graphics.lerp(scheme.primaryContainer, scheme.primary, 0.3f).copy(alpha = if (dark) 0.65f else 0.6f)
     val b = androidx.compose.ui.graphics.lerp(scheme.tertiaryContainer, scheme.tertiary, 0.3f).copy(alpha = if (dark) 0.4f else 0.5f)
     val c = warm.copy(alpha = if (dark) 0.18f else 0.3f)
-    // Quantize the 40–60s sweeps at 24 Hz (< 0.4 px step on 500–1000 px soft gradients) so full-screen redraws run
-    // 5x less often on 120 Hz displays, and hold still when off-page, in Battery Saver, or thermally throttled.
+    // The three 40–60s sweeps move together, 24 times a second (under 1.5 px a step on 500–1000 px soft gradients), so
+    // the full screen is redrawn 24 times a second and not on every frame that moves one of them. They hold still when
+    // off-page, in Battery Saver, or thermally throttled.
     val last = remember { floatArrayOf(0.3f, 0.3f, 0.3f) }
     val t = when {
         !animate || powerSave -> remember { LoopReader { 0.3f }.let { Triple(it, it, it) } }
@@ -307,17 +329,14 @@ internal fun LivingLight(warm: Color, modifier: Modifier = Modifier, moving: Boo
             Triple(LoopReader { last[0] }, LoopReader { last[1] }, LoopReader { last[2] })
         }
         else -> {
-            val l0 = rememberLoop(48_000, reverse = true)
-            val l1 = rememberLoop(60_000, reverse = true)
-            val l2 = rememberLoop(40_000, reverse = true)
-            val q0 = remember(l0) { derivedStateOf { (l0() * 1152f).toInt() / 1152f } }
-            val q1 = remember(l1) { derivedStateOf { (l1() * 1440f).toInt() / 1440f } }
-            val q2 = remember(l2) { derivedStateOf { (l2() * 960f).toInt() / 960f } }
-            remember(q0, q1, q2, last) {
+            val l0 = rememberLoop(48_000, reverse = true, stepNanos = LIGHT_STEP_NANOS)
+            val l1 = rememberLoop(60_000, reverse = true, stepNanos = LIGHT_STEP_NANOS)
+            val l2 = rememberLoop(40_000, reverse = true, stepNanos = LIGHT_STEP_NANOS)
+            remember(l0, l1, l2, last) {
                 Triple(
-                    LoopReader { q0.value.also { last[0] = it } },
-                    LoopReader { q1.value.also { last[1] = it } },
-                    LoopReader { q2.value.also { last[2] = it } }
+                    LoopReader { l0().also { last[0] = it } },
+                    LoopReader { l1().also { last[1] = it } },
+                    LoopReader { l2().also { last[2] = it } }
                 )
             }
         }

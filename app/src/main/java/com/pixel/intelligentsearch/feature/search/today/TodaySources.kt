@@ -26,11 +26,14 @@ import com.pixel.intelligentsearch.core.occasion.OccasionCalendar
 import com.pixel.intelligentsearch.core.system.DoNotDisturb
 import com.pixel.intelligentsearch.core.system.battery.BatteryReadings
 import com.pixel.intelligentsearch.di.appEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -192,8 +195,16 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
 
     override val requiresSystemNotificationGrant: Boolean get() = true
 
-    override suspend fun weather(): Pair<WeatherReport, WeatherReport?>? =
-        runCatching { app.appEntryPoint.liveAnswerEngine().weatherHere() }.getOrNull()
+    override suspend fun weather(): Pair<WeatherReport, WeatherReport?>? = try {
+        app.appEntryPoint.liveAnswerEngine().weatherHere()
+    } catch (_: CancellationException) {
+        // A caller that was cancelled stops here, so it never records a failed load. A caller still waiting got this
+        // because the shared request was cancelled, and has no forecast.
+        currentCoroutineContext().ensureActive()
+        null
+    } catch (_: Throwable) {
+        null
+    }
 
     override fun battery(): Flow<TodayBattery?> =
         broadcastState(Intent.ACTION_BATTERY_CHANGED, PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) { readBattery() }

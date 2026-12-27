@@ -175,7 +175,9 @@ fun <T : Any> PredictiveBackSwap(swap: PageSwap<T>, to: () -> T, enabled: Boolea
         try {
             val activeToken = swap.begin(target, direction = -1)
             token = activeToken
-            events.collect { event: BackEventCompat -> swap.seek(PEEK * event.progress, activeToken) }
+            // A slide turned round partway goes on from where it is, not from the gesture's start.
+            val start = swap.progress.value
+            events.collect { event: BackEventCompat -> swap.seek(maxOf(start, PEEK * event.progress), activeToken) }
             committed()
             scope.launch { swap.settle(activeToken) }
         } catch (e: CancellationException) {

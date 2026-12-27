@@ -120,8 +120,10 @@ class WellbeingRepository(context: Context) {
         val saved = stored ?: store.read().also { stored = it }
         // Only days before today can be whole. After a time zone or date change the summary can hold a "whole" day
         // that is today or later here: today is worked out again from the records instead of kept frozen, while entries
-        // strictly after today are preserved so a backward clock jump (e.g. before NTP sync) never wipes history.
+        // strictly after today are preserved so a backward clock jump (e.g. before NTP sync) never wipes history. The
+        // entry for today itself is kept too, marked so the day is worked out again once it has really ended.
         val future = saved.days.filterKeys { it.isAfter(today) }
+        val revisit = saved.days[today]
         val days = HashMap(saved.days.filterKeys { it.isBefore(today) })
         val keptBefore = days.keys.toSet()
         val labels = HashMap(saved.labels)
@@ -309,11 +311,13 @@ class WellbeingRepository(context: Context) {
         // repaired file): the page reads the records every minute while it is open.
         var wroteOk = true
         val whole = days.filterValues { it.complete && it.date.isBefore(today) }
-        if (saved.changed || saved.version < HistoryStore.VERSION || redone || whole.keys != keptBefore || labels != saved.labels) {
+        val markRevisit = revisit != null && revisit.rules >= DayCalculator.RULES
+        if (saved.changed || saved.version < HistoryStore.VERSION || redone || markRevisit || whole.keys != keptBefore || labels != saved.labels) {
             val toSave = if (future.isEmpty()) whole else whole + future
+            val again = revisit?.stale()
             // A save that fails (no space left) costs nothing shown now; keep `stored` unchanged so the next load retries.
-            if (runCatching { store.write(toSave.values, labels, today) }.isSuccess) {
-                stored = HistoryStore.Contents(toSave, labels)
+            if (runCatching { store.write(toSave.values, labels, today, again) }.isSuccess) {
+                stored = HistoryStore.Contents(if (again == null) toSave else toSave + (today to again), labels)
                 labelsSynced = true
             } else {
                 labelsSynced = false

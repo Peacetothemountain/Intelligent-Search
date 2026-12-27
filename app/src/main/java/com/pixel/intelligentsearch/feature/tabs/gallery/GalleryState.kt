@@ -426,11 +426,14 @@ internal class GalleryState(
         val resolvedLook = if (restore) before ?: look else look
         var kept = false
         var prevKept = prev
-        if (!restore && currentUnsaved) {
+        if (currentUnsaved) {
             if (!savedFull) {
                 prevKept = store(prev, defaultName(prev))
                 kept = true
-            } else if (!force) return Commit.AskKeep
+            } else {
+                if (!force) return Commit.AskKeep
+                prevKept = withOwnId(prev)
+            }
         }
         // A built-in look leaves the theme, the G and the clock as they are, so the way back is the settings as they are
         // now, every field set, not the look that was on.
@@ -450,15 +453,19 @@ internal class GalleryState(
             autoSavedOriginal = null
         }
         enqueueApply(target, opEpoch)
-        if (restore) return Commit.Done(Snack("Your look from before is back on your search bar and search page."))
+        if (restore) return Commit.Done(Snack("Your look from before is back on your search bar and search page.", "Undo", onUndo))
         val msg = if (kept) "${resolvedLook.name} is on your search bar and search page. Your old look is saved in Yours."
         else "${resolvedLook.name} is on your search bar and search page."
         return Commit.Done(Snack(msg, "Undo", onUndo))
     }
 
+    /** An unsaved [look] as [before] keeps it, under an id of its own: every hand-made look that is on has the same id. */
+    private fun withOwnId(look: Look): Look = look.copy(id = "s${++seq}")
+
     fun undo(): Boolean {
         val b = before ?: return false
         val prev = current
+        val prevKept = if (currentUnsaved) withOwnId(prev) else prev
         val prevUndoTo = undoTo
         val optimisticBefore = optimisticLiveSnapshot(prev)
         val autoId = autoSavedId
@@ -475,7 +482,7 @@ internal class GalleryState(
         mutationEpoch++
         val opEpoch = mutationEpoch
         undoTo = optimisticBefore
-        before = prev
+        before = prevKept
         current = restoredLook
         enqueueApply(target, opEpoch)
         return true

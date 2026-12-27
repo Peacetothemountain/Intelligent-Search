@@ -264,6 +264,12 @@ fun MainSettingsScreen(
                     SetupChecklist.progressIfOffered(appContext, prefs)
                 }
             }
+            // A weekly backup that stopped working says so here too: nothing else brings the user back to its page.
+            val autoBackupFailing by produceState(initialValue = false, appContext, resumeTick) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.pixel.intelligentsearch.core.backup.AutoBackup(appContext).let { it.isEnabled && it.lastFailure != null }
+                }
+            }
             val holidayPromptDue = rememberHolidayThemePromptDue()
             val searchEngine by rememberSetting(SettingsManager.SEARCH_ENGINE)
             var showTorBrowserSettingsDialog by remember { mutableStateOf(false) }
@@ -359,7 +365,7 @@ fun MainSettingsScreen(
                     item {
                         SettingsRow(
                             title = "Encrypted Backup",
-                            subtitle = "Export Your Settings, Restore Them and Back Up Weekly.",
+                            subtitle = if (autoBackupFailing) "Automatic Backup Needs Attention." else "Export Your Settings, Restore Them and Back Up Weekly.",
                             icon = Symbols.Outlined.Security,
                             onClick = { onNavigate(Route.BackupRestore) },
                             showDivider = false

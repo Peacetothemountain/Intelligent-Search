@@ -101,6 +101,7 @@ internal data class DayArcBlock(
     val travelBufferHours: Float,
     val isWetWeather: Boolean,
     val weatherTemp: Int?,
+    val weatherLabel: String?,
     val hasPhysicalLocation: Boolean
 )
 
@@ -111,6 +112,8 @@ internal data class DayArcSnapshot(
     val sunsetHour: Float,
     val nowHour: Float
 )
+
+private class DayArcHourWeather(val wet: Boolean, val temp: Int, val label: String)
 
 private sealed interface DayArcSlot {
     data class EventSlot(val block: DayArcBlock, val inBuffer: Boolean) : DayArcSlot
@@ -135,14 +138,19 @@ internal fun buildDayArcSnapshot(
         ?: sunsetMs?.let { Instant.ofEpochMilli(it).atZone(zone).let { z -> z.hour + z.minute / 60f } }
         ?: 18.4f
 
-    val weatherByHour = HashMap<Int, Pair<Boolean, Int>>(24)
+    val weatherByHour = HashMap<Int, DayArcHourWeather>(24)
     weather?.let { report ->
         val src = if (report.dayHours.size >= 4) report.dayHours else report.hours
         for (h in src) {
             val zt = h.time.withZoneSameInstant(zone)
             if (zt.toLocalDate() == today) {
-                val wet = (h.precipitation ?: 0) >= 40 || WeatherCodes.kind(h.code) in WET_WEATHER_KINDS
-                weatherByHour[zt.hour] = wet to h.temperature.roundToInt()
+                val fallsNow = WeatherCodes.kind(h.code) in WET_WEATHER_KINDS
+                val likelyRain = !fallsNow && (h.precipitation ?: 0) >= 40
+                weatherByHour[zt.hour] = DayArcHourWeather(
+                    wet = fallsNow || likelyRain,
+                    temp = h.temperature.roundToInt(),
+                    label = if (likelyRain) "Rain" else WeatherCodes.describe(h.code)
+                )
             }
         }
     }
@@ -174,13 +182,14 @@ internal fun buildDayArcSnapshot(
                 startHour = sH,
                 endHour = eH,
                 travelBufferHours = if (physicalLoc) 0.42f else 0f,
-                isWetWeather = wInfo?.first == true,
-                weatherTemp = wInfo?.second,
+                isWetWeather = wInfo?.wet == true,
+                weatherTemp = wInfo?.temp,
+                weatherLabel = wInfo?.label,
                 hasPhysicalLocation = physicalLoc
             )
         }
         .sortedBy { it.startHour }
-        .take(16)
+        .take(32)
         .toList()
 
     return DayArcSnapshot(blocks = blocks, sunriseHour = sunriseHour, sunsetHour = sunsetHour, nowHour = nowHour)
@@ -193,13 +202,18 @@ private val WET_WEATHER_KINDS = setOf(
 
 /**
  * Zero-allocation primitive slot lookup: returns `idx * 2` when inside block `idx`,
- * `idx * 2 + 1` when inside block `idx`'s travel buffer, or `-1` when inside an open window.
+ * `idx * 2 + 1` when inside block `idx`'s travel buffer, or `-1` when inside an open window. A block's end belongs to
+ * what follows it, and of blocks that overlap the one that started last wins, so a meeting inside a longer one shows.
  */
 private fun resolveDayArcBlockEncoded(snapshot: DayArcSnapshot, hour: Float): Int {
     val blocks = snapshot.blocks
+    // Sorted by start, so the last one that holds the hour started last.
+    for (i in blocks.indices.reversed()) {
+        val b = blocks[i]
+        if (hour >= b.startHour && (hour < b.endHour || hour >= 24f && b.endHour >= 24f)) return i * 2
+    }
     for (i in blocks.indices) {
         val b = blocks[i]
-        if (hour >= b.startHour && hour <= b.endHour) return i * 2
         if (b.travelBufferHours > 0f && hour >= (b.startHour - b.travelBufferHours).coerceAtLeast(0f) && hour < b.startHour) {
             return i * 2 + 1
         }
@@ -276,6 +290,8 @@ private class DayArcController(initialHour: Float) {
         displayHour = (displayHour + velHour * dt).coerceIn(0f, 24f)
         turnEnergy *= kotlin.math.exp(-dt * 5.2f)
         val running = needsLoop
+        // Rest exactly on the target: a hair short of a meeting's start would still read as the one before it.
+        if (!running) displayHour = targetHour
         syncReadoutSlot(snapshot, forceSettle = !running)
         return running
     }
@@ -754,7 +770,7 @@ internal fun DayArcDialCard(
                     if (slot.inBuffer) add("Leave-by window")
                     if (slot.block.hasPhysicalLocation) add(slot.block.event.location.trim())
                     slot.block.weatherTemp?.let { t ->
-                        add(if (slot.block.isWetWeather) "Rain · $t°" else "Clear · $t°")
+                        add("${slot.block.weatherLabel} · $t°")
                     }
                 }.joinToString(" · ").ifEmpty { "Scheduled today" }
                 is DayArcSlot.FreeSlot -> slot.nextBlock?.let {

@@ -246,7 +246,7 @@ internal data class DiscoverLayout(val cards: List<CardSpec>, val hidden: Set<Ca
 
 /** Where an app card stands. */
 internal enum class AppCardState {
-    /** Fresh from the widget. */
+    /** Fresh from the widget; without a model, a widget of only pictures. */
     READY,
 
     /** Bound, first read on its way. */

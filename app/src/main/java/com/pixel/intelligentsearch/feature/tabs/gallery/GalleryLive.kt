@@ -83,11 +83,14 @@ internal object GalleryLive {
         actionIcon = actionIcon
     )
 
-    /** How the person's search page is laid out, which no look changes: where its bar is, and whether it shows the clock. */
-    class PageLayout(val barAtBottom: Boolean, val showsClock: Boolean)
+    /**
+     * How the person's search page is laid out, which no look changes: where its bar is, and whether it shows the clock.
+     * [clockStyle] is the clock they chose, which a look that sets none keeps.
+     */
+    class PageLayout(val barAtBottom: Boolean, val showsClock: Boolean, val clockStyle: String)
 
     fun pageLayout(context: Context): PageLayout = prefs(context).let {
-        PageLayout(it[SettingsManager.BOTTOM_SEARCH], it[SettingsManager.GLANCE_CLOCK])
+        PageLayout(it[SettingsManager.BOTTOM_SEARCH], it[SettingsManager.GLANCE_CLOCK], it[SettingsManager.GLANCE_CLOCK_STYLE])
     }
 
     fun prefs(context: Context): SharedPreferences =

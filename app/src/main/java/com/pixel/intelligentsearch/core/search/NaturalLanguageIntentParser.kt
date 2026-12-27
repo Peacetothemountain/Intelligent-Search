@@ -883,7 +883,9 @@ object NaturalLanguageIntentParser {
                 5 -> return null
                 else -> { smallHours = true; certain = false; typed % 12 }
             })
-            day.period != null -> listOf(if (day.period != "morning" && typed != 12) typed + 12 else typed)
+            // "12:30 in the morning" is half past midnight.
+            day.period == "morning" -> listOf(typed % 12)
+            day.period != null -> listOf(if (typed != 12) typed + 12 else typed)
             else -> {
                 certain = false
                 val half = halfOfDay(phrase, typed)
@@ -1525,7 +1527,8 @@ object NaturalLanguageIntentParser {
                         in 6..11 -> { timeSaid = true; hour + 12 }
                         else -> hour
                     }
-                    hour == 12 -> {}
+                    // "12:30 in the morning" is half past midnight; any other bare 12 is noon.
+                    hour == 12 -> if (period == "morning") hour = 0
                     period != null -> {
                         timeSaid = true
                         if (period != "morning") hour += 12

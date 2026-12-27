@@ -605,6 +605,9 @@ object GeoPlaceMatcher {
 
     data class ParsedQuery(val city: String, val qualifiers: List<String>)
 
+    /** "Prince Edward Island", "United Arab Emirates". */
+    private const val MAX_QUALIFIER_WORDS = 3
+
     private val DIACRITICS = Regex("\\p{M}+")
     private val PUNCTUATION = Regex("[.'’\\-]+")
     private val WHITESPACE = Regex("\\s+")
@@ -697,6 +700,35 @@ object GeoPlaceMatcher {
             return ParsedQuery(city = alias.city, qualifiers = combinedQualifiers)
         }
         return ParsedQuery(city = rawCity, qualifiers = rawQualifiers)
+    }
+
+    /** The regions and countries a place may end with, as [normalize]d names and abbreviations. */
+    private val QUALIFIER_NAMES: Set<String> by lazy {
+        buildSet {
+            for (table in listOf(REGION_ABBREVIATIONS, COUNTRY_ALIASES)) {
+                addAll(table.keys)
+                table.values.forEach { addAll(it) }
+            }
+            Locale.getISOCountries().mapTo(this) { code ->
+                normalize(Locale.Builder().setRegion(code).build().getDisplayCountry(Locale.ENGLISH))
+            }
+        }
+    }
+
+    /**
+     * [rawPlace] typed without a comma, read as a place and the region or country it ends with ("austin tx", "paris
+     * france"); null when it ends with neither. For a place not found as typed, so "new york" stays a city.
+     */
+    fun splitTrailingQualifier(rawPlace: String): ParsedQuery? {
+        if (',' in rawPlace) return null
+        val words = rawPlace.trim().split(WHITESPACE)
+        for (count in minOf(MAX_QUALIFIER_WORDS, words.size - 1) downTo 1) {
+            val qualifier = words.takeLast(count).joinToString(" ")
+            if (normalize(qualifier) in QUALIFIER_NAMES) {
+                return parseQuery(words.dropLast(count).joinToString(" ") + ", " + qualifier)
+            }
+        }
+        return null
     }
 
     fun selectBest(candidates: List<GeoPlace>, rawPlace: String): GeoPlace? =

@@ -42,6 +42,8 @@ internal fun SnapModel.kind(): String = when (layout) {
  * - A read that can't be trusted (loading, an error, a placeholder, the widget's initial layout, only pictures, a
  *   failed apply) never replaces the last good model: the card keeps it and is marked stale. With nothing good yet,
  *   it is still updating.
+ * - A widget read as only pictures, with nothing good before, is settled: the card is ready with no model and shows the
+ *   app's icon and the widget's name. A later good read still fills it.
  * - A number that turns into something that isn't one is how a loading or error state looks in a language the reader
  *   doesn't know ("Cargando…"). The old number is held until the new reading is seen again at least [HOLD_MS] later,
  *   kept in [CardRecord.pendingKey] so it holds across opens.
@@ -56,6 +58,7 @@ internal fun applyRead(record: CardRecord, read: SnapCandidate, now: Long): Card
     fun untrusted(): CardRecord? = when {
         record.needsSetup -> shown(AppCardState.SETUP)
         last != null -> shown(AppCardState.STALE)
+        state == AppCardState.READY -> null
         else -> shown(AppCardState.UPDATING)
     }
     return when (read.verdict) {
@@ -64,7 +67,8 @@ internal fun applyRead(record: CardRecord, read: SnapCandidate, now: Long): Card
         ReadVerdict.SETUP -> shown(AppCardState.SETUP)
         // Nothing new: keep what's shown.
         ReadVerdict.EMPTY -> if (last != null) null else untrusted()
-        ReadVerdict.WAITING, ReadVerdict.PLACEHOLDER, ReadVerdict.INITIAL, ReadVerdict.PICTURE -> untrusted()
+        ReadVerdict.WAITING, ReadVerdict.PLACEHOLDER, ReadVerdict.INITIAL -> untrusted()
+        ReadVerdict.PICTURE -> if (last == null && !record.needsSetup) shown(AppCardState.READY) else untrusted()
         ReadVerdict.GOOD -> good(record, read.model ?: return untrusted(), read.fingerprint, now)
     }
 }

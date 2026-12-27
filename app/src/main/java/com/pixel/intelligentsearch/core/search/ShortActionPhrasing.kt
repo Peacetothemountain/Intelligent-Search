@@ -391,7 +391,8 @@ object ShortActionPhrasing {
                 in 6..11 -> { timeSaid = true; time.hour + 12 }
                 else -> time.hour
             }
-            bare && day.period == "morning" -> { timeSaid = true; time.hour }
+            // "Tomorrow morning at 12:30" is half past midnight, but noon may be meant, so Enter doesn't set it.
+            bare && day.period == "morning" -> { timeSaid = time.hour != 12; time.hour % 12 }
             bare && day.period != null -> { timeSaid = true; if (time.hour == 12) 12 else time.hour + 12 }
             bare -> NaturalLanguageIntentParser.bareHour(
                 time.hour, time.minute, dayNamed = namedDay != NamedDay.NONE && namedDay != NamedDay.TODAY,

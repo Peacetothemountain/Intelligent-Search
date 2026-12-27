@@ -418,7 +418,7 @@ private fun recapSlides(m: WellbeingModel, weekStartDate: LocalDate, view: ViewS
             Eye("Your Week · ${r.name}")
             Text(bigNumber(r.avgSec, 0.45f), style = WbType.display57, maxLines = 1)
             Unit("a day")
-            Line(r.cmp.text)
+            if (r.cmp.text.isNotEmpty()) Line(r.cmp.text)
             if (underGoalLine != null) {
                 Gap(12.dp)
                 Row(

@@ -101,8 +101,8 @@ internal fun appAccent(context: Context, packageName: String): Int =
     iconBitmap(context, packageName)?.let { bitmap -> iconAccent(bitmap).also { bitmap.recycle() } } ?: NEUTRAL_ACCENT
 
 /**
- * Opens an app card's app through the safe launch path, as its launcher icon does. A widget's own buttons (its
- * PendingIntents) never run from Discover: they could open anything, with the widget's app's rights.
+ * Opens an app card's app through the safe launch path, as its launcher icon does. A shaped card never runs a widget's
+ * own buttons (its PendingIntents); a full card is the live widget (LiveWidget), so there they do run.
  */
 internal fun openAppCard(context: Context, data: AppCardData) {
     val launch = runCatching { context.packageManager.getLaunchIntentForPackage(data.packageName) }.getOrNull() ?: return

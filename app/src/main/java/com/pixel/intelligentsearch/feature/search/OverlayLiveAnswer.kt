@@ -192,10 +192,13 @@ private fun ScreenTimePrompt(s: OverlayScope, answer: LiveAnswer.ScreenTime) {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         // Usage Access is granted in Android's settings; coming back from there should show the answer.
+        // Adding the observer replays the events up to now; the answer on show is already fresh for those.
+        var replaying = true
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && needsAccess) s.viewModel.retryLiveAnswer()
+            if (!replaying && event == Lifecycle.Event.ON_RESUME && needsAccess) s.viewModel.retryLiveAnswer()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        replaying = false
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     ScreenTimeOneBox(

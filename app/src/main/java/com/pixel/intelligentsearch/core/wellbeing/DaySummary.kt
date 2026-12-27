@@ -76,6 +76,15 @@ class DaySummary(
         longestOnEndMin = longestOnEndMin, awayEndMin = awayEndMin
     )
 
+    /** The same day, still whole, but marked to be worked out again while the phone has its records. */
+    fun stale() = DaySummary(
+        date, totalSec, hours, unlocks, notifications, apps, unlocksAfterNotification, firstAfterOwnUnlock,
+        firstUseMin, firstApp, lastUseMin, phoneDownStartMin, awayStartMin, awayLenMin, notificationsWhileDown,
+        complete = complete, inUseAtMidnight = inUseAtMidnight, phoneDownLenMin = phoneDownLenMin, nightPickups = nightPickups,
+        nightUseSec = nightUseSec, longestOnStartMin = longestOnStartMin, longestOnLenMin = longestOnLenMin, rules = 0,
+        longestOnEndMin = longestOnEndMin, awayEndMin = awayEndMin
+    )
+
     companion object {
         /** A day with no records (today before the phone's records are read, or a day it didn't keep). */
         fun empty(date: LocalDate) = DaySummary(

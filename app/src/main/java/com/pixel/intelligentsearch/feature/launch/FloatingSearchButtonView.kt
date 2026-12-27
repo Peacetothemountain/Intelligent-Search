@@ -302,7 +302,7 @@ internal class FloatingSearchButtonView(context: Context, private val host: Host
         morphAnimator = null
         pressed = false
         dragging = false
-        longPressed = false
+        // longPressed stays: hiding on a long press comes here with the finger still down, and lifting it isn't a tap.
         if (morphProgress != 0f) {
             morphProgress = 0f
             applyCornerRadius()

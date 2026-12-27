@@ -270,6 +270,10 @@ abstract class IntelligentSearchAppFunctions : AppFunctionService() {
         ) { UserGrantedFiles.loadAll(applicationContext, SettingsManager.storedPrefs(applicationContext)) }
     }
 
+    private val cachedSettingsSearch: AndroidSettingsSearch by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        AndroidSettingsSearch(applicationContext)
+    }
+
     /**
      * Searches Android system settings screens available on this device.
      *
@@ -279,10 +283,6 @@ abstract class IntelligentSearchAppFunctions : AppFunctionService() {
      * @param limit The maximum number of settings screens to return, between 1 and 10.
      * @return The matching Android system settings screens, best matches first.
      */
-    private val cachedSettingsSearch: AndroidSettingsSearch by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        AndroidSettingsSearch(applicationContext)
-    }
-
     @AppFunctionDeclaration(isDescribedByKDoc = true)
     suspend fun searchAndroidSettings(query: String, limit: Int): List<AndroidSettingSearchResult> = withContext(Dispatchers.IO) {
         androidSettingsSearchResults(applicationContext, query, limit, cachedSettingsSearch)

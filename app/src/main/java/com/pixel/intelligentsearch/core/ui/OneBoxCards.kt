@@ -5,6 +5,7 @@ import com.pixel.intelligentsearch.core.theme.raisedContainer
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
+import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -775,6 +776,9 @@ private data class OneBoxCategoryConfig(
     val label: String
 )
 
+/** Marks a clip as copied from this app's own answers, in its description, which is readable without reading the clip. */
+internal const val OWN_COPY_CLIP_EXTRA = "com.pixel.intelligentsearch.OWN_COPY"
+
 /**
  * Copies an answer's [text]. From Android 13 the system shows what was copied itself; before that a toast names it
  * with [clipLabel] ("Address copied"). Returns true when the clipboard accepted the clip.
@@ -790,7 +794,9 @@ private fun tryCopyAnswerText(context: Context, text: String, clipLabel: String)
         } catch (_: Throwable) {}
         false
     } else {
-        clipboard.setPrimaryClip(ClipData.newPlainText(clipLabel, text))
+        val clip = ClipData.newPlainText(clipLabel, text)
+        clip.description.extras = PersistableBundle().apply { putBoolean(OWN_COPY_CLIP_EXTRA, true) }
+        clipboard.setPrimaryClip(clip)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             Toast.makeText(context.applicationContext, "$clipLabel copied", Toast.LENGTH_SHORT).show()
         }

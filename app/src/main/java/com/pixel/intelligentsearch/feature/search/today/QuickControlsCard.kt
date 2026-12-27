@@ -537,8 +537,8 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
     }
 
     // Which of the controls this app can switch directly right now: Do Not Disturb once granted policy access,
-    // Auto-Rotate once allowed Modify System Settings, plus Battery Saver / Dark Theme / Location when granted
-    // WRITE_SECURE_SETTINGS.
+    // Auto-Rotate once allowed Modify System Settings, plus Battery Saver / Location when granted
+    // WRITE_SECURE_SETTINGS. Dark Theme always opens Android's page: writing its setting doesn't change the theme.
     val switchable by produceState<Set<QuickControl>?>(null, resumes, flips, focused, active, lifecycle) {
         if (!active) return@produceState
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -549,7 +549,6 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
                     if (runCatching { Settings.System.canWrite(context) }.getOrDefault(false)) add(QuickControl.ROTATION)
                     if (hasWriteSecureSettings(context)) {
                         add(QuickControl.SAVER)
-                        add(QuickControl.DARK)
                         add(QuickControl.LOCATION)
                     }
                 }
@@ -561,7 +560,7 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
     fun opens(control: QuickControl): Boolean = when (control) {
         QuickControl.FLASHLIGHT, QuickControl.VOLUME -> false
         QuickControl.DND, QuickControl.ROTATION -> switchable?.let { control !in it } ?: false
-        QuickControl.SAVER, QuickControl.DARK, QuickControl.LOCATION -> switchable?.let { control !in it } ?: true
+        QuickControl.SAVER, QuickControl.LOCATION -> switchable?.let { control !in it } ?: true
         else -> true
     }
 
@@ -622,12 +621,6 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
             QuickControl.SAVER -> {
                 val toggled = hasWriteSecureSettings(context) && runCatching {
                     Settings.Global.putInt(context.contentResolver, "low_power", if (saver) 0 else 1)
-                }.getOrDefault(false)
-                if (toggled) flips++ else openFirst(context, settingsIntents(control))
-            }
-            QuickControl.DARK -> {
-                val toggled = hasWriteSecureSettings(context) && runCatching {
-                    Settings.Secure.putInt(context.contentResolver, "ui_night_mode", if (state(control) == true) 1 else 2)
                 }.getOrDefault(false)
                 if (toggled) flips++ else openFirst(context, settingsIntents(control))
             }

@@ -42,6 +42,9 @@ class SystemActionRouter @Inject constructor(
             val title: String,
             val currentLevel: Int,
             val maxLevel: Int,
+            val minLevel: Int,
+            /** Reads the stream's level now; [currentLevel] is the one when the query ran. */
+            val readLevel: () -> Int,
             val onVolumeChange: (Int) -> Unit
         ) : ActionResult()
     }
@@ -60,7 +63,16 @@ class SystemActionRouter @Inject constructor(
     private fun volumeSlider(stream: Int, title: String, fallbackMax: Int): ActionResult.VolumeSlider {
         val current = try { audioManager?.getStreamVolume(stream) ?: 0 } catch (_: Throwable) { 0 }
         val max = try { audioManager?.getStreamMaxVolume(stream) ?: fallbackMax } catch (_: Throwable) { fallbackMax }
-        return ActionResult.VolumeSlider(stream, title, current, max) { setStreamVolume(stream, it) }
+        val min = try { audioManager?.getStreamMinVolume(stream) ?: 0 } catch (_: Throwable) { 0 }
+        return ActionResult.VolumeSlider(
+            streamType = stream,
+            title = title,
+            currentLevel = current,
+            maxLevel = max,
+            minLevel = min,
+            readLevel = { try { audioManager?.getStreamVolume(stream) ?: current } catch (_: Throwable) { current } },
+            onVolumeChange = { setStreamVolume(stream, it) }
+        )
     }
 
     private enum class ActionKind {

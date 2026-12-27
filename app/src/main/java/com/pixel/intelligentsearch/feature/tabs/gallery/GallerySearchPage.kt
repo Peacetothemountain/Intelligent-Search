@@ -437,7 +437,7 @@ internal fun SearchPageContent(
     look: Look, reveal: () -> Float, fieldShift: (Float) -> Float, layout: GalleryLive.PageLayout,
     modifier: Modifier = Modifier, darkOverride: Boolean? = null
 ) {
-    val clock = look.search.clock ?: "cookie"
+    val clock = look.search.clock ?: layout.clockStyle
     val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
     var barTop by remember { mutableFloatStateOf(0f) }
     val bar = @Composable {

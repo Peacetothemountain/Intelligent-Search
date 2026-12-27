@@ -93,7 +93,7 @@ class HeroModel(
 
 /**
  * An app in a list: [sec] is its time, or with [perDay] its average full day in the week or month (the same days the
- * hero's average day is from), [totalSec] its time in all.
+ * hero's average day is from; for an app hardly used on those, over every day so far), [totalSec] its time in all.
  */
 @Immutable
 class AppRow(
@@ -415,6 +415,14 @@ class WellbeingModel(val h: History) {
         return GoalStreak(underDays = underDays, totalFullDays = full.size, currentStreak = run, bestStreak = best)
     }
 
+    /** Whole days in a row under the goal up to yesterday, however many months they run back; 0 without a goal. */
+    fun currentGoalStreak(): Int {
+        val goal = dailyGoalSec ?: return 0
+        return generateSequence(today.minusDays(1)) { it.minusDays(1) }
+            .takeWhile { day -> h.days[day].let { it != null && it.complete && it.totalSec <= goal } }
+            .count()
+    }
+
     private fun computeHero(p: Period): HeroModel {
         val wavy = isCurrent(p)
         val goal = dailyGoalSec?.toDouble()
@@ -667,7 +675,7 @@ class WellbeingModel(val h: History) {
         if (ids.isEmpty()) return Comparison(Dir.None, 0, usualSoon(p))
         val fullAvgMin = avg(ids.map { secOf(it, false) / 60 })
         val allAvgMin = avg(allIds.map { secOf(it, false) / 60 })
-        val a = max(fullAvgMin, allAvgMin)
+        val a = if (fullAvgMin >= 1) fullAvgMin else allAvgMin
         val b = avg(u.days.map { secOf(it, false) / 60 })
         if (a < 1) {
             val total = appSec(allIds, k)
@@ -739,7 +747,8 @@ class WellbeingModel(val h: History) {
                 if (perDayMode) {
                     val fullAvg = ((fullSecByKey?.get(k) ?: 0).toDouble() / full.size).roundToInt()
                     val allAvg = (total.toDouble() / ids.size).roundToInt()
-                    val effectivePerDay = max(fullAvg, allAvg)
+                    // Today is still running, so it counts only for an app the full days hardly have.
+                    val effectivePerDay = if (fullAvg >= 60) fullAvg else allAvg
                     if (effectivePerDay >= 60) {
                         eligibleKeys.add(k)
                         secByKey[k] = effectivePerDay
@@ -834,7 +843,8 @@ class WellbeingModel(val h: History) {
                             val total = totalByKey.getValue(k)
                             val barSec = barSecByKey.getValue(k)
                             val isPerDay = k in perDayKeys
-                            val a = max((fullMinSum[k] ?: 0.0) / fCount, total / 60.0 / idCount)
+                            val fullAvgMin = (fullMinSum[k] ?: 0.0) / fCount
+                            val a = if (fullAvgMin >= 1) fullAvgMin else total / 60.0 / idCount
                             val b = (usualMinSum[k] ?: 0.0) / uCount
                             val delta = if (!isPerDay) {
                                 if (b < 1) Comparison(Dir.New, 0, newText) else Comparison(Dir.None, 0, "")
@@ -1082,6 +1092,10 @@ class WellbeingModel(val h: History) {
         return ws.isBefore(weekStart(today)) && weekDays(ws).all { h.days[it]?.complete == true }
     }
 
+    /** Whether a full week was recorded before the week starting [weekStartDate]. */
+    fun hasFullWeekBefore(weekStartDate: LocalDate): Boolean =
+        h.days.keys.any { it.isBefore(weekStartDate) && isWeekRecapReady(it) }
+
     /** When the next full-week recap comes, when one isn't ready yet. Never returns a date in the past. */
     fun recapReadyOn(): LocalDate {
         val ws = weekStart(h.first)
@@ -1123,7 +1137,7 @@ class WellbeingModel(val h: History) {
         val w = weekDays(weekStartDate)
         val avgW = dayAvg(w) ?: 0.0
         val avgP = dayAvg(weekDays(w[0].minusDays(7))).takeIf { complete(weekDays(w[0].minusDays(7))).size >= 3 }
-        val cmp = if (avgP == null) Comparison(Dir.None, 0, "Your first full week.")
+        val cmp = if (avgP == null) Comparison(Dir.None, 0, if (hasFullWeekBefore(w[0])) "" else "Your first full week.")
         else compare(avgW, avgP, { "$it a day less than the week before." }, { "$it a day more than the week before." }, "About the same as the week before.")
         val lo = w.minBy { d(it).totalSec }
         val opens = HashMap<String, Int>()

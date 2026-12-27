@@ -529,8 +529,11 @@ internal fun UnifiedGeminiInputBar(
                     verticalArrangement = Arrangement.Top
                 ) {
                     // Expanded AskBar upper area (no outer animateContentSize -> smooth single-eased sync with rising IME!)
+                    // Weighted, down to the answer's own text: the prompt and controls are measured first, so a long
+                    // answer scrolls in what is left instead of pushing them out.
                     AnimatedVisibility(
                         visible = !isVoiceMode && !isCompactAskBar,
+                        modifier = Modifier.weight(1f, fill = false),
                         enter = if (!animationsEnabled) fadeIn(tween(0)) else fadeIn(tween(150, delayMillis = 50, easing = EmphasizedDecelerate)) +
                             expandVertically(tween(200, easing = EmphasizedDecelerate), expandFrom = Alignment.Top),
                         exit = if (!animationsEnabled) fadeOut(tween(0)) else fadeOut(tween(120, easing = EmphasizedAccelerate)) +
@@ -1100,7 +1103,7 @@ private fun RightEndCapAction(
 }
 
 @Composable
-private fun AskBarUpperContent(
+private fun ColumnScope.AskBarUpperContent(
     promptTextProvider: () -> String,
     attachmentProvider: () -> GeminiAttachment?,
     answerStateProvider: () -> AiAnswerState?,
@@ -1161,7 +1164,8 @@ private fun AskBarUpperContent(
     AskBarAnswerSlot(
         answerStateProvider = answerStateProvider,
         onCopyAnswer = onCopyAnswer,
-        onContinueInGemini = onContinueInGemini
+        onContinueInGemini = onContinueInGemini,
+        modifier = Modifier.weight(1f, fill = false)
     )
 
     AskBarPromptField(
@@ -1309,10 +1313,11 @@ private fun readBoundedBytes(stream: InputStream, maxBytes: Int): ByteArray? {
 private fun AskBarAnswerSlot(
     answerStateProvider: () -> AiAnswerState?,
     onCopyAnswer: (String) -> Unit,
-    onContinueInGemini: (String) -> Unit
+    onContinueInGemini: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val answerState = answerStateProvider() ?: return
-    Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+    Box(modifier = modifier.padding(horizontal = 20.dp)) {
         GeminiAnswerContent(
             answerState = answerState,
             onCopyAnswer = onCopyAnswer,
@@ -1563,6 +1568,7 @@ private fun GeminiAnswerContent(
                 } else {
                     Column(
                         modifier = Modifier
+                            .weight(1f, fill = false)
                             .fillMaxWidth()
                             .heightIn(max = maxBodyHeight)
                             .verticalScroll(rememberScrollState())

@@ -712,6 +712,9 @@ internal class RamPeaksState(reading: RamReading) {
     /** Viewport visibility flags so the frame loop pauses completely when scrolled off-screen. */
     val graphVisible = mutableStateOf(true)
     val barVisible = mutableStateOf(false)
+
+    /** False with animations off, in Battery Saver or on a hot phone: no frames run, and both draw the still picture. */
+    val moving = mutableStateOf(true)
 }
 
 /**
@@ -729,9 +732,11 @@ internal fun rememberRamPeaks(parts: List<ProcessRamEntry>, availableMb: Float, 
     val powerSave by rememberPowerSaveMode()
     val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
     val visible = state.graphVisible.value || state.barVisible.value
-    val shouldTick = animate && visible && !powerSave && thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
-    LaunchedEffect(state, lifecycle, animate, shouldTick) {
-        if (!animate) {
+    val moving = animate && !powerSave && thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    state.moving.value = moving
+    val shouldTick = moving && visible
+    LaunchedEffect(state, lifecycle, moving, shouldTick) {
+        if (!moving) {
             state.picked.intValue = -1
             return@LaunchedEffect
         }
@@ -806,8 +811,8 @@ internal fun RamPeaksGraph(
                 )
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                // With animations off, the still picture of this reading; with them on, whatever frame the scene is at.
-                if (animate) state.frame.longValue else scene.settle(state.reading.value)
+                // While no frames run, the still picture of this reading; otherwise whatever frame the scene is at.
+                if (animate && state.moving.value) state.frame.longValue else scene.settle(state.reading.value)
                 scale(this.density, this.density, Offset.Zero) { with(painter) { paint(scene, tones) } }
             }
 
@@ -885,7 +890,7 @@ internal fun UsedMemoryBar(state: RamPeaksState, colors: List<Color>, restColor:
             .height(14.dp)
     ) {
         val scene = state.scene
-        if (animate) state.frame.longValue else scene.settle(state.reading.value)
+        if (animate && state.moving.value) state.frame.longValue else scene.settle(state.reading.value)
         val pieces = scene.count + 1
         val gap = 2.dp.toPx()
         val least = 3.dp.toPx()

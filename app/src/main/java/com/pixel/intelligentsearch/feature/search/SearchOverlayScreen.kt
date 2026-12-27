@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -1415,10 +1416,16 @@ private fun SearchOverlayPanelContainer(
         }
         val listPaneWidth = verticalHingeSplit?.leftWidth ?: (windowWidthDp * 0.42f).coerceIn(440.dp, 520.dp)
         val topInsetDp = with(density) { WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(density).toDp() }
-        val imeBottomDp = if (!isKeyboardDisabled) with(density) { WindowInsets.ime.getBottom(density).toDp() } else 0.dp
-        val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
-        val bottomInsetDp = maxOf(imeBottomDp, navBottomDp)
+        // Where the keyboard is going, not where it is on each frame of its way, so the layout switches once as it starts
+        // to move. Read only in tabletop posture: elsewhere the keyboard must not recompose the panel.
+        val imeTargetDp = if (posture.isTabletopPosture && !isKeyboardDisabled) {
+            with(density) { WindowInsets.imeAnimationTarget.getBottom(density).toDp() }
+        } else {
+            0.dp
+        }
         val tabletopSplit = if (posture.isTabletopPosture) {
+            val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
+            val bottomInsetDp = maxOf(imeTargetDp, navBottomDp)
             posture.tabletopSplit(
                 containerHeightDp = (posture.windowHeightDp - topInsetDp - bottomInsetDp - 16.dp).coerceAtLeast(0.dp),
                 containerTopOffsetDp = topInsetDp,
@@ -1557,9 +1564,11 @@ private fun SearchOverlayPanelContainer(
             // latest values.
             val currentSearchColumn by rememberUpdatedState(searchColumnContent)
             val searchColumn = remember { movableContentOf { columnModifier: Modifier -> currentSearchColumn(columnModifier) } }
-            // The field had the keyboard before the move, so it keeps it after, as the overlay's own rules say.
+            // The field had the keyboard before the move, so it keeps it after, as the overlay's own rules say. In tabletop
+            // posture hiding the keyboard is itself what moves the field, and must not bring the keyboard back.
             LaunchedEffect(effectiveListDetail, tabletopSplit != null) {
-                if (windowInfo.isWindowFocused && session.isOpening && !isKeyboardDisabled && !session.showTutorial &&
+                val keyboardJustHidden = posture.isTabletopPosture && imeTargetDp <= 0.dp
+                if (!keyboardJustHidden && windowInfo.isWindowFocused && session.isOpening && !isKeyboardDisabled && !session.showTutorial &&
                     !ui.isKeyboardDismissedByUser && !ui.inlineComposerActive && !voice.active &&
                     ui.quickLookFile == null && !viewModel.calculatorKeyboard.value
                 ) {

@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -45,6 +47,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -89,7 +92,7 @@ internal data class AutoOpenSettingRequest(val title: String, val consume: () ->
 
 internal val LocalAutoOpenSetting = compositionLocalOf<AutoOpenSettingRequest?> { null }
 
-/** Briefly pulses a row's background when it matches [LocalHighlightedSetting]. */
+/** Scrolls a row into view and briefly pulses its background when it matches [LocalHighlightedSetting]. */
 @Composable
 internal fun Modifier.settingHighlightPulse(title: String): Modifier {
     val highlighted = LocalHighlightedSetting.current
@@ -109,8 +112,15 @@ internal fun Modifier.settingHighlightPulse(title: String): Modifier {
             alpha.snapTo(0f)
         }
     }
+    val bringIntoView = remember { BringIntoViewRequester() }
+    LaunchedEffect(highlighted) {
+        // The page it is on has only just been composed: a frame later the row has its place.
+        withFrameNanos { }
+        bringIntoView.bringIntoView()
+    }
     val segmentShape = LocalSettingsSegmentShape.current ?: RoundedCornerShape(20.dp)
     return this
+        .bringIntoViewRequester(bringIntoView)
         .clip(segmentShape)
         .drawBehind {
             val a = alpha.value

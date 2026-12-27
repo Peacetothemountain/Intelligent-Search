@@ -54,10 +54,13 @@ class HistoryStore(private val file: File) {
         return Contents(days, labels, changed = damaged, version = root.optInt("v", 1))
     }
 
-    /** Saves whole days except [today] (still running); entries after [today] are preserved across backward clock jumps. */
-    fun write(days: Collection<DaySummary>, labels: Map<String, String>, today: LocalDate) {
+    /**
+     * Saves whole days except [today] (still running); entries after [today] are preserved across backward clock jumps.
+     * [revisit]: what was saved for [today] when it had already ended once (the date moved back), kept until it ends again.
+     */
+    fun write(days: Collection<DaySummary>, labels: Map<String, String>, today: LocalDate, revisit: DaySummary? = null) {
         if (blocked) return
-        val kept = days.filter { it.complete && it.date != today }.sortedBy { it.date }.takeLast(KEEP_DAYS)
+        val kept = (days.filter { it.complete && it.date != today } + listOfNotNull(revisit)).sortedBy { it.date }.takeLast(KEEP_DAYS)
         val used = kept.flatMap { it.apps.keys + listOfNotNull(it.firstApp) }.toSet()
         val root = JSONObject()
         root.put("v", VERSION)

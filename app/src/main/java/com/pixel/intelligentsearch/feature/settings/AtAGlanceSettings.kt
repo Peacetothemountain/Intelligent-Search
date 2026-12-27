@@ -323,14 +323,15 @@ internal fun ClockStylePicker(selected: GlanceClockStyle, onSelect: (GlanceClock
                             .weight(1f, fill = false)
                             .widthIn(max = 96.dp)
                             .testTag(CLOCK_STYLE_TAG_PREFIX + style.storedValue)
+                            .bouncyClickable(shape = tileShape, role = Role.RadioButton) {
+                                taps[style] = (taps[style] ?: 0) + 1
+                                if (!isSelected) onSelect(style)
+                            }
+                            // After the clickable, so its click action stays.
                             .clearAndSetSemantics {
                                 contentDescription = "${style.label} clock"
                                 role = Role.RadioButton
                                 this.selected = isSelected
-                            }
-                            .bouncyClickable(shape = tileShape, role = Role.RadioButton) {
-                                taps[style] = (taps[style] ?: 0) + 1
-                                if (!isSelected) onSelect(style)
                             },
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {

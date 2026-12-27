@@ -703,6 +703,12 @@ class GeminiOverlayActivity : ComponentActivity() {
             // Cancel in-flight background work immediately when the screen turns off or locks.
             cancelDictationIfInitialized()
             answerJob?.cancel()
+            // Nothing more arrives for a stopped answer: keep what came as cut short, or leave the prompt ready to send.
+            when (val stopped = answerState) {
+                is AiAnswerState.Asking -> answerState = null
+                is AiAnswerState.Answer -> if (!stopped.done) answerState = stopped.copy(done = true, truncated = true)
+                else -> Unit
+            }
             attachmentJob?.cancel()
             attachmentSubmitJob?.cancel()
             attachmentSubmitJob = null

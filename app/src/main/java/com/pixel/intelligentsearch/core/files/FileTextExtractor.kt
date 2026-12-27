@@ -500,12 +500,14 @@ object FileTextExtractor {
         // Step A: Find fontObjNum -> toUnicodeObjNum
         val fontObjToCMap = HashMap<Int, Map<Int, String>>()
         for (m in TO_UNICODE_REF_REGEX.findAll(latin)) {
+            if (Thread.currentThread().isInterrupted) break
             val cmapObj = m.groupValues[1].toIntOrNull() ?: continue
             val map = cmapByObj[cmapObj] ?: continue
             val searchStart = (m.range.first - 1024).coerceAtLeast(0)
-            val prevEndObj = latin.lastIndexOf("endobj", m.range.first)
-            val start = if (prevEndObj >= searchStart) prevEndObj + 6 else searchStart
-            val fontObj = parseObjectNumber(latin.substring(start, m.range.first))
+            // Only what lies just before counts, so only that is searched, not the whole file back to its start.
+            val before = latin.substring(searchStart, m.range.first)
+            val prevEndObj = before.lastIndexOf("endobj")
+            val fontObj = parseObjectNumber(if (prevEndObj >= 0) before.substring(prevEndObj + 6) else before)
             if (fontObj > 0) fontObjToCMap[fontObj] = map
         }
         if (fontObjToCMap.isEmpty()) return emptyMap()
@@ -514,7 +516,7 @@ object FileTextExtractor {
         val nameToCMap = HashMap<String, Map<Int, String>>()
         val indirectFontDictObjs = HashSet<Int>()
         var pos = 0
-        while (pos < latin.length) {
+        while (pos < latin.length && !Thread.currentThread().isInterrupted) {
             val idx = latin.indexOf("/Font", pos)
             if (idx < 0) break
             pos = idx + 5
@@ -523,10 +525,11 @@ object FileTextExtractor {
             var p = pos
             while (p < latin.length && latin[p].isWhitespace()) p++
             if (p + 1 < latin.length && latin[p] == '<' && latin[p + 1] == '<') {
-                val close = latin.indexOf(">>", p + 2)
-                if (close > p && close - p <= 2048) {
-                    parseFontDictBindings(latin.substring(p + 2, close), fontObjToCMap, nameToCMap)
-                    pos = close + 2
+                val dict = latin.substring(p + 2, (p + 2050).coerceAtMost(latin.length))
+                val length = dict.indexOf(">>")
+                if (length >= 0) {
+                    parseFontDictBindings(dict.substring(0, length), fontObjToCMap, nameToCMap)
+                    pos = p + 2 + length + 2
                 }
             } else if (p < latin.length && latin[p].isDigit()) {
                 val sliceEnd = (p + 24).coerceAtMost(latin.length)

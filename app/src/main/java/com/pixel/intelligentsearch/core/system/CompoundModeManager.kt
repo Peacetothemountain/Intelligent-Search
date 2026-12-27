@@ -4,7 +4,9 @@ import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
 import androidx.core.content.edit
@@ -170,7 +172,11 @@ class CompoundModeManager @Inject constructor(
         val priorMediaVolume: Int,
         val accentArgb: Int,
         /** Strictly in-memory baseline of notification keys at session start (NEVER persisted to disk). */
-        val notifKeysAtStart: Set<String>?
+        val notifKeysAtStart: Set<String>?,
+        /** The output [priorMediaVolume] was read from: Android keeps a media volume for each ([mediaOutputType]). */
+        val priorMediaOutput: Int = OUTPUT_UNKNOWN,
+        /** The user swiped this session's Live Update away: it isn't posted again unless they extend the session. */
+        val liveUpdateDismissed: Boolean = false
     )
 
     private var currentSnapshot: StoredSnapshot? = null
@@ -299,6 +305,20 @@ class CompoundModeManager @Inject constructor(
             LiveUpdateNotifier.ACTION_EXTEND_MODE -> extendActiveModeBlocking(5)
             LiveUpdateNotifier.ACTION_END_MODE -> endActiveModeBlocking(completed = false)
             LiveUpdateNotifier.ACTION_EXPIRE_MODE -> onExpiryAlarmFiredBlocking()
+            LiveUpdateNotifier.ACTION_DISMISS_MODE -> onLiveUpdateDismissedBlocking()
+        }
+    }
+
+    private fun onLiveUpdateDismissedBlocking() = synchronized(lock) {
+        ensureHydratedLocked()
+        val snap = currentSnapshot
+        // Android's own timeout sends this too, but only once the session is over.
+        if (snap != null && snap.endsAtMs > System.currentTimeMillis()) {
+            val next = snap.copy(liveUpdateDismissed = true)
+            currentSnapshot = next
+            persistSnapshotCommit(next)
+            // A process started by the swipe itself has just posted it again while loading the session.
+            liveUpdateNotifier.cancelModeSession()
         }
     }
 
@@ -393,6 +413,7 @@ class CompoundModeManager @Inject constructor(
         val priorMediaVol = prev?.priorMediaVolume ?: runCatching {
             audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: -1
         }.getOrDefault(-1)
+        val priorMediaOutput = if (prev != null) prev.priorMediaOutput else mediaOutputType(audio)
         val maxMediaVol = runCatching { audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15 }.getOrDefault(15)
 
         // Keep baseline notification keys strictly in RAM (never written to disk) and only when access is granted.
@@ -432,15 +453,15 @@ class CompoundModeManager @Inject constructor(
             changedMediaVolume = wantsMedia || (prev?.changedMediaVolume == true),
             priorMediaVolume = priorMediaVol,
             accentArgb = accentArgb,
-            notifKeysAtStart = notifKeysAtStart
+            notifKeysAtStart = notifKeysAtStart,
+            priorMediaOutput = priorMediaOutput
         )
         persistSnapshotCommit(preSnap)
 
         // 2. Apply or selectively restore each hardware knob against the preserved baseline
         val appliedDnd = when {
-            wantsDnd -> {
-                if (prev?.changedDnd == true) true else DoNotDisturb.switch(context, true) == null
-            }
+            // Asked again even when the mode before had it on: the user may have switched it off since.
+            wantsDnd -> DoNotDisturb.switch(context, true) == null || prev?.changedDnd == true
             prev?.changedDnd == true -> {
                 val restored = !priorDndOn && hasDndAccess() && DoNotDisturb.switch(context, false) == null
                 !restored
@@ -482,7 +503,7 @@ class CompoundModeManager @Inject constructor(
                 true
             }.getOrDefault(false)
             prev?.changedMediaVolume == true -> {
-                val restored = priorMediaVol >= 0 && audio != null && runCatching {
+                val restored = priorMediaVol >= 0 && audio != null && isMediaOutput(audio, priorMediaOutput) && runCatching {
                     audio.setStreamVolume(AudioManager.STREAM_MUSIC, priorMediaVol, 0)
                     true
                 }.getOrDefault(false)
@@ -522,7 +543,8 @@ class CompoundModeManager @Inject constructor(
             val next = snap.copy(
                 endsAtMs = newEndsAt,
                 totalDurationMs = newTotal,
-                accentArgb = accentArgb ?: snap.accentArgb
+                accentArgb = accentArgb ?: snap.accentArgb,
+                liveUpdateDismissed = false
             )
             currentSnapshot = next
             persistSnapshotCommit(next)
@@ -571,7 +593,7 @@ class CompoundModeManager @Inject constructor(
             }
             if (prev.changedMediaVolume && prev.priorMediaVolume >= 0) {
                 val audio = context.getSystemService(AudioManager::class.java)
-                val restored = audio != null && runCatching {
+                val restored = audio != null && isMediaOutput(audio, prev.priorMediaOutput) && runCatching {
                     audio.setStreamVolume(AudioManager.STREAM_MUSIC, prev.priorMediaVolume, 0)
                     true
                 }.getOrDefault(false)
@@ -614,6 +636,24 @@ class CompoundModeManager @Inject constructor(
         )
         _lastRecap.value = recap
         return recap
+    }
+
+    /** The kind of output media plays on now ([android.media.AudioDeviceInfo.getType]), or [OUTPUT_UNKNOWN]. */
+    private fun mediaOutputType(audio: AudioManager?): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return OUTPUT_UNKNOWN
+        if (audio == null) return OUTPUT_UNKNOWN
+        val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
+        return runCatching { audio.getAudioDevicesForAttributes(media).firstOrNull()?.type }.getOrNull() ?: OUTPUT_UNKNOWN
+    }
+
+    /**
+     * Whether media still plays on [output], so a volume read there may be set again: on another one (the car joined
+     * since) it would be that output's volume that changes. True when either isn't known.
+     */
+    private fun isMediaOutput(audio: AudioManager, output: Int): Boolean {
+        if (output == OUTPUT_UNKNOWN) return true
+        val now = mediaOutputType(audio)
+        return now == OUTPUT_UNKNOWN || now == output
     }
 
     private fun restoreBrightnessInternal(priorMode: Int, priorLevel: Int): Boolean = runCatching {
@@ -734,6 +774,7 @@ class CompoundModeManager @Inject constructor(
     }
 
     private fun publishLiveUpdate(snap: StoredSnapshot, nowMs: Long) {
+        if (snap.liveUpdateDismissed) return
         val remainingMs = (snap.endsAtMs - nowMs).coerceAtLeast(0L)
         val remMin = ceil(remainingMs / 60_000.0).toInt().coerceAtLeast(1)
         val elapsedFrac = ((nowMs - snap.startedAtMs).toFloat() / snap.totalDurationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
@@ -774,6 +815,8 @@ class CompoundModeManager @Inject constructor(
             put("changedMediaVolume", snap.changedMediaVolume)
             put("priorMediaVolume", snap.priorMediaVolume)
             put("accentArgb", snap.accentArgb)
+            put("priorMediaOutput", snap.priorMediaOutput)
+            put("liveUpdateDismissed", snap.liveUpdateDismissed)
         }
         prefs.edit(commit = true) { putString(KEY_SNAPSHOT, obj.toString()) }
     }
@@ -804,7 +847,9 @@ class CompoundModeManager @Inject constructor(
             changedMediaVolume = obj.optBoolean("changedMediaVolume", false),
             priorMediaVolume = obj.optInt("priorMediaVolume", -1),
             accentArgb = obj.optInt("accentArgb", DEFAULT_ACCENT_ARGB),
-            notifKeysAtStart = null
+            notifKeysAtStart = null,
+            priorMediaOutput = obj.optInt("priorMediaOutput", OUTPUT_UNKNOWN),
+            liveUpdateDismissed = obj.optBoolean("liveUpdateDismissed", false)
         )
     }.getOrNull()
 
@@ -812,6 +857,7 @@ class CompoundModeManager @Inject constructor(
         private const val PREFS_NAME = "compound_modes_prefs"
         private const val KEY_SNAPSHOT = "active_mode_snapshot_v1"
         private const val LIVE_UPDATE_TICK_MS = 30_000L
+        private const val OUTPUT_UNKNOWN = -1
         private const val DEFAULT_ACCENT_ARGB = 0xFF4F7AD6.toInt()
 
         private fun defaultOptionsFor(kind: CompoundModeKind): CompoundModeOptions = CompoundModeOptions(

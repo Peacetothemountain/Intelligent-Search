@@ -946,7 +946,7 @@ internal class AndroidWidgetCards(
         val id = o.optInt("id", 0).takeIf { it != 0 } ?: return null
         val model = SnapCodec.decode(o.optJSONObject("model"))
         var state = runCatching { AppCardState.valueOf(o.optString("state")) }.getOrDefault(AppCardState.UPDATING)
-        if (model == null && (state == AppCardState.READY || state == AppCardState.STALE)) state = AppCardState.UPDATING
+        if (model == null && state == AppCardState.STALE) state = AppCardState.UPDATING
         return CardRecord(
             data = AppCardData(
                 widgetId = id,

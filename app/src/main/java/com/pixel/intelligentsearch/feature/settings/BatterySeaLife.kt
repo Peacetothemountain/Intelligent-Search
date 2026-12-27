@@ -86,7 +86,8 @@ internal fun BatterySeaTank(level: Int, charging: Boolean, watts: Float?, animat
     val powerSave by rememberPowerSaveMode()
     val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
     var inViewport by remember { mutableStateOf(true) }
-    val shouldTick = animate && inViewport && !powerSave && thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    val moving = animate && !powerSave && thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    val shouldTick = moving && inViewport
     LaunchedEffect(scene, lifecycle, shouldTick) {
         if (!shouldTick) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -118,8 +119,8 @@ internal fun BatterySeaTank(level: Int, charging: Boolean, watts: Float?, animat
             val h = size.height / density
             if (w <= 0f || h <= 0f) return@Canvas
             scene.resize(w, h)
-            // Until the first frame arrives, and with animations off, the still picture.
-            if (!animate || frame.longValue == 0L) scene.settle(w, h, level)
+            // Until the first frame arrives, and while none run (animations off, Battery Saver, a hot phone), the still picture.
+            if (!moving || frame.longValue == 0L) scene.settle(w, h, level)
             scale(density, density, Offset.Zero) { with(painter) { paint(scene, w, h, tones[scene.waterBand]) } }
         }
         Text(

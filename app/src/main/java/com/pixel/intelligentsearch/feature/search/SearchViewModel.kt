@@ -1131,7 +1131,9 @@ class SearchViewModel @Inject constructor(
                 // Check both on ClipDescription metadata BEFORE the cache shortcut or primaryClip read
                 // so expired cached clips clear promptly and zero paste toasts are ever triggered.
                 val isSensitive = ClipboardLens.isSensitive(desc)
-                if (isSensitive || com.pixel.intelligentsearch.core.search.ClipboardIntelligence.isExpired(clipTimestamp)) {
+                // An answer copied here isn't something new to search for.
+                val isOwnCopy = desc.extras?.getBoolean(com.pixel.intelligentsearch.core.ui.OWN_COPY_CLIP_EXTRA) == true
+                if (isSensitive || isOwnCopy || com.pixel.intelligentsearch.core.search.ClipboardIntelligence.isExpired(clipTimestamp)) {
                     clipboardCache = ClipboardSuggestionCache.State(
                         timestamp = clipTimestamp,
                         seq = seqAtStart,

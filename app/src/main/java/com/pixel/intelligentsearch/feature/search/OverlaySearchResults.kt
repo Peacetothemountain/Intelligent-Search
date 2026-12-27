@@ -298,6 +298,15 @@ private fun ResultRows(s: OverlayScope) {
             searchResultsListState.scrollToItem(0)
         }
     }
+    // The list follows its first row by key, so a row arriving above it would land out of sight. A list at its top stays
+    // there: asked before the new rows are measured, and only of a list the user hasn't scrolled.
+    SideEffect {
+        if (!searchResultsListState.isScrollInProgress &&
+            searchResultsListState.firstVisibleItemIndex == 0 && searchResultsListState.firstVisibleItemScrollOffset == 0
+        ) {
+            searchResultsListState.requestScrollToItem(0)
+        }
+    }
     // Dismiss the soft keyboard as soon as the user drags the results list, leaving programmatic keyboard-nav scrolls intact.
     val dismissKeyboardOnScroll = remember(focusManager, keyboardController, s.ui) {
         object : NestedScrollConnection {
@@ -449,7 +458,9 @@ private fun ResultRows(s: OverlayScope) {
                     streamType = volumeSlider.streamType,
                     currentLevel = volumeSlider.currentLevel,
                     maxLevel = volumeSlider.maxLevel,
-                    onVolumeChange = volumeSlider.onVolumeChange
+                    onVolumeChange = volumeSlider.onVolumeChange,
+                    minLevel = volumeSlider.minLevel,
+                    readLevel = volumeSlider.readLevel
                 )
             }
         }

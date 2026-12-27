@@ -681,7 +681,7 @@ private fun OrganizeSheet(
                     HiddenCardRow(
                         kind = kind,
                         detail = when {
-                            isOptInUnadded -> "24-hour interactive weather dial"
+                            isOptInUnadded -> optInNote(kind)
                             isAbsent -> "Hidden from Discover"
                             else -> status.note
                         },
@@ -702,6 +702,13 @@ private fun OrganizeSheet(
             }
         }
     }
+}
+
+/** What an opt-in card not added yet does, for the Organize, Add and Replace sheets. */
+private fun optInNote(kind: CardKind): String = when (kind) {
+    CardKind.DAY_ARC_DIAL -> "Interactive 24-hour schedule dial"
+    CardKind.FOCUS_DIAL -> "Twist to set a Focus timer"
+    else -> "24-hour interactive weather dial"
 }
 
 @Composable
@@ -1280,7 +1287,7 @@ private fun ReplaceWidgetSheet(
                             showing = isCurrent,
                             note = when {
                                 isCurrent -> "Current widget"
-                                isOptInUnadded -> "24-hour interactive dial"
+                                isOptInUnadded -> optInNote(kind)
                                 absent -> "Hidden from page"
                                 !onPage -> status.note
                                 else -> "Move into this spot"
@@ -1496,7 +1503,7 @@ private fun AddSheet(
         val status = state.partStatusFor(kind)
         val spec = layout.cards.firstOrNull { it.kind == kind }
         if (kind in layout.hidden || spec == null) {
-            val note = if (kind.optIn && kind !in layout.hidden) "24-hour interactive dial" else "Hidden from page"
+            val note = if (kind.optIn && kind !in layout.hidden) optInNote(kind) else "Hidden from page"
             return PartTile(kind, showing = false, note = note, action = "Tap to add") {
                 state.setBuiltInVisible(kind, visible = true)
                 if (status.access != null) close()

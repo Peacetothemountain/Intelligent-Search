@@ -305,12 +305,12 @@ private fun Stage.appIcon(icon: ImageBitmap?, accent: Color, cx: Float, cy: Floa
 }
 
 /**
- * An app card without data to show: getting its first read (a shimmer running along the edge), waiting for setup or
- * gone (a dashed edge), or paused with the work profile.
+ * An app card without data to show: getting its first read (a shimmer running along the edge), a widget of only pictures
+ * (the app's icon and the widget's name), waiting for setup or gone (a dashed edge), or paused with the work profile.
  */
 private fun Stage.appState(c: ShapedContent.App, x: CardExtras, accent: Color) {
     val d = c.data
-    val state = if (d.state == AppCardState.READY || d.state == AppCardState.STALE) AppCardState.UPDATING else d.state
+    val state = if (d.state == AppCardState.STALE) AppCardState.UPDATING else d.state
     val color = if (state == AppCardState.REMOVED) colors.mut else accent
     when (state) {
         AppCardState.UPDATING -> if (ambient || (animate && t < 2_800f)) {
@@ -324,6 +324,7 @@ private fun Stage.appState(c: ShapedContent.App, x: CardExtras, accent: Color) {
         else -> Unit
     }
     val (title, sub) = when (state) {
+        AppCardState.READY -> d.widgetLabel.ifBlank { d.appLabel } to ""
         AppCardState.SETUP -> "Finish setup" to "Tap to choose"
         AppCardState.REMOVED -> "App removed" to "Tap to remove"
         AppCardState.PAUSED -> "Work apps paused" to "Tap to turn on"
@@ -343,13 +344,13 @@ private fun Stage.appState(c: ShapedContent.App, x: CardExtras, accent: Color) {
             if (state == AppCardState.REMOVED) colors.sub else colors.on, maxWidth = 124f, main = true
         )
         text(sub, MID, MID + 29f, 11f, colors.sub, maxWidth = 116f)
-        if (!CardShapes.isTight(shapeName)) curved(d.appLabel, 10.5f, colors.sub, top = false, inset = 0.74f, spacing = 0.4f)
+        if (!CardShapes.isTight(shapeName) && title != d.appLabel) curved(d.appLabel, 10.5f, colors.sub, top = false, inset = 0.74f, spacing = 0.4f)
     }
     alpha = outer
 }
 
 /**
- * A website card in a shape: the page's header image filling it and slowly drifting (a gradient of its accent when
+ * A website card in a shape: the page's header image filling it (a gradient of its accent when
  * there is none), a shade of the page's own card color over it, the site's letter, the title and the domain curving
  * along the bottom. The shade is the theme's, not black, so the card sits with the others in light and dark, and the
  * title has the card's own contrast on any header image, a pale logo as much as a photo. A failed read keeps what it

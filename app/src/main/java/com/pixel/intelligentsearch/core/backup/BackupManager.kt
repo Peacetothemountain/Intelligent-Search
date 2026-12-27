@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -1031,6 +1032,8 @@ class BackupManager @Inject constructor(
         val sharedPrefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
         // Read before anything is restored: a phone on Tor stays on Tor whatever the file says.
         val torHere = com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(sharedPrefs)
+        // Likewise read first: a phone that keeps no searches gets none from the file.
+        val keepsSearches = sharedPrefs[SettingsManager.SEARCH_PREVIOUS_SEARCHES] && !torHere
         // Validate sharedPreferencesJson and Step 2/3 payload bounds before mutating SharedPreferences.
         val parsedPrefsJson = if (payload.sharedPreferencesJson.isNotBlank() && payload.sharedPreferencesJson != "{}") {
             try {
@@ -1257,7 +1260,8 @@ class BackupManager @Inject constructor(
             0
         }
 
-        // 4. Restore Search History
+        // 4. Restore Search History, after this phone's own searches: only what it lacks is added, in the room left, so
+        // none of its own is moved or dropped.
         val cleanedHistory = payload.searchHistory
             .asSequence()
             .map { it.trim() }
@@ -1265,14 +1269,15 @@ class BackupManager @Inject constructor(
             .distinct()
             .take(HISTORY_LIMIT)
             .toList()
-        if (cleanedHistory.isNotEmpty()) {
-            val now = System.currentTimeMillis()
-            val entities = cleanedHistory.mapIndexed { idx, q ->
-                HistoryEntity(query = q, timestamp = now - idx * 1000L)
-            }
+        if (keepsSearches && cleanedHistory.isNotEmpty()) {
+            val local = historyDao.getSearchHistory(HISTORY_LIMIT)
+            val seen = local.mapTo(HashSet()) { it.query.lowercase(Locale.ROOT) }
+            val before = local.minOfOrNull { it.timestamp } ?: System.currentTimeMillis()
+            val entities = cleanedHistory.filter { seen.add(it.lowercase(Locale.ROOT)) }
+                .take(HISTORY_LIMIT - local.size)
+                .mapIndexed { idx, q -> HistoryEntity(query = q, timestamp = before - (idx + 1) * 1000L) }
             historyDao.insertSearches(entities)
-            historyDao.pruneHistory(HISTORY_LIMIT)
-            restoredCount += entities.size
+            restoredCount += cleanedHistory.size
         }
 
         // 5. Update Home Screen Widgets immediately

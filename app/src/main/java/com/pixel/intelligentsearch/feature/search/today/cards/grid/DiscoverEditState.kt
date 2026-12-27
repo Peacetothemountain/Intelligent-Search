@@ -406,6 +406,9 @@ internal class DiscoverEditState(
     private val sessionCustomCards = LinkedHashMap<String, CardSpec>()
     private val heldWidgets = HashSet<Int>()
 
+    /** Built-in cards as they were when they last left the page, so showing one again brings back its size, shape and privacy. */
+    private val hiddenBuiltIns = HashMap<CardKind, CardSpec>()
+
     /** Outside-edit single pending removal timer (e.g. removing a broken widget card from browsing). */
     private var pendingRemoval: Pair<CardSpec, Job>? = null
 
@@ -634,6 +637,9 @@ internal class DiscoverEditState(
     internal fun commit(new: DiscoverLayout, recordHistory: Boolean = true) {
         val prev = layout
         if (new == prev) return
+        for (card in prev.cards) {
+            if (card.kind.builtIn && new.cards.none { it.kind == card.kind }) hiddenBuiltIns[card.kind] = card
+        }
         if (message?.undo != null) message = null
         if (editing && recordHistory) {
             undoStack.addLast(prev)
@@ -714,7 +720,7 @@ internal class DiscoverEditState(
 
     /**
      * Replaces any existing card/widget [oldCardId] in place with built-in card [newKind], keeping its exact spot,
-     * width, shape (when [newKind] supports shapes), and privacy flag.
+     * width, shape (when [newKind] supports shapes), and privacy flag. A [newKind] marked private stays private.
      */
     internal fun replaceWithBuiltIn(oldCardId: String, newKind: CardKind) {
         if (!newKind.builtIn) return
@@ -728,13 +734,14 @@ internal class DiscoverEditState(
         if (!oldSpec.kind.builtIn) trackSessionCustom(oldSpec)
         val targetForm = if (oldSpec.form == CardForm.SHAPE && newKind.shaped) CardForm.SHAPE else CardForm.CARD
         val targetHeight = if (targetForm == CardForm.SHAPE || !oldSpec.kind.builtIn) 0f else oldSpec.frame.height
+        val newWas = layout.cards.firstOrNull { it.kind == newKind } ?: hiddenBuiltIns[newKind]
         val replaced = CardSpec(
             id = newKind.key,
             kind = newKind,
             frame = oldSpec.frame.copy(height = targetHeight),
             form = targetForm,
             shape = oldSpec.shape,
-            private = oldSpec.private
+            private = oldSpec.private || newWas?.private == true
         )
         val updated = layout.cards.toMutableList()
         val existingNewIdx = updated.indexOfFirst { it.kind == newKind }
@@ -1499,13 +1506,16 @@ internal class DiscoverEditState(
         moveCardInOrder(fromIdx, toIdx, announcedPosition = targetVisIdx + 1)
     }
 
-    /** Toggles a built-in card [kind] on or off directly from Organize or Add sheets without closing the sheet. */
+    /**
+     * Toggles a built-in card [kind] on or off directly from Organize or Add sheets without closing the sheet. Shown
+     * again, it comes back at the end of the page as it was: its size, shape and privacy.
+     */
     internal fun setBuiltInVisible(kind: CardKind, visible: Boolean) {
         if (!kind.builtIn) return
         if (visible) {
             val alreadyPresent = layout.cards.any { it.kind == kind }
             if (kind !in layout.hidden && alreadyPresent) return
-            val spec = CardSpec(id = kind.key, kind = kind)
+            val spec = hiddenBuiltIns[kind]?.let { it.copy(frame = it.frame.copy(gap = 0f)) } ?: CardSpec(id = kind.key, kind = kind)
             commit(DiscoverLayout(layout.cards.filter { it.id != spec.id } + spec, layout.hidden - kind))
             announce("${kind.label} shown")
         } else {
@@ -1520,7 +1530,13 @@ internal class DiscoverEditState(
     /** Applies a 1-tap [preset] layout while preserving custom app/website cards, with Undo. */
     internal fun applyPreset(preset: DiscoverLayoutPreset) {
         val previous = layout
-        val next = DiscoverLayout.applyPreset(previous, preset)
+        val arranged = DiscoverLayout.applyPreset(previous, preset)
+        val next = arranged.copy(
+            cards = arranged.cards.map { card ->
+                val wasPrivate = previous.cards.none { it.kind == card.kind } && hiddenBuiltIns[card.kind]?.private == true
+                if (wasPrivate) card.copy(private = true) else card
+            }
+        )
         if (next == previous) return
         select(null)
         commit(next)

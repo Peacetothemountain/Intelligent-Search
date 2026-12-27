@@ -279,16 +279,18 @@ internal fun editCardTitle(spec: CardSpec, apps: Map<Int, AppCardData>, sites: M
 
 /**
  * What TalkBack calls [spec]: the built-in part's name, the app and its widget (and its state when it isn't ready), or
- * the website. A private card is only "Private card", so its name doesn't say what it covers.
+ * the website. A full app card is the live widget, so how fresh the last read is matters only to a shape. A private card
+ * is only "Private card", so its name doesn't say what it covers.
  */
 internal fun cardLabel(spec: CardSpec, apps: Map<Int, AppCardData>, sites: Map<String, SiteData>): String {
     if (spec.private) return "Private card"
     return when (spec.kind) {
         CardKind.APP -> apps[spec.widgetId]?.let { data ->
+            val shaped = spec.form == CardForm.SHAPE
             val state = when (data.state) {
                 AppCardState.READY -> null
-                AppCardState.UPDATING -> "getting the latest"
-                AppCardState.STALE -> "kept from earlier"
+                AppCardState.UPDATING -> if (shaped) "getting the latest" else null
+                AppCardState.STALE -> if (shaped) "kept from earlier" else null
                 AppCardState.SETUP -> "needs setup"
                 AppCardState.REMOVED -> "app removed"
                 AppCardState.PAUSED -> "work apps paused"

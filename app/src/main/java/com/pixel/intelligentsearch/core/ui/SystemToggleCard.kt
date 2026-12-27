@@ -443,7 +443,8 @@ private fun DeferredTintIcon(
 
 /**
  * Inline volume card for "volume", "ring volume" and "alarm volume" queries. The slider moves the
- * stream level directly; [onVolumeChange] applies each step to AudioManager.
+ * stream level directly; [onVolumeChange] applies each step to AudioManager, and [readLevel] reads the
+ * level back, so the card follows the volume keys and shows what a change really did.
  */
 @Composable
 fun VolumeSliderCard(
@@ -452,15 +453,43 @@ fun VolumeSliderCard(
     currentLevel: Int,
     maxLevel: Int,
     onVolumeChange: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    minLevel: Int = 0,
+    readLevel: () -> Int = { currentLevel }
 ) {
     val context = LocalContext.current
     val view = LocalView.current
     val sensoryEngine = remember(context) { runCatching { TactileSonicEngine.get(context) }.getOrNull() }
     val safeMax = maxLevel.coerceAtLeast(1)
+    val safeMin = minLevel.coerceIn(0, safeMax - 1)
     var level by remember(streamType) { mutableFloatStateOf(currentLevel.coerceIn(0, safeMax).toFloat()) }
     LaunchedEffect(currentLevel, safeMax) {
         level = currentLevel.coerceIn(0, safeMax).toFloat()
+    }
+    val latestReadLevel by rememberUpdatedState(readLevel)
+    val scope = rememberCoroutineScope()
+    var adjusting by remember(streamType) { mutableStateOf(false) }
+    fun syncLevel() {
+        scope.launch {
+            val live = withContext(Dispatchers.IO) { latestReadLevel() }
+            // While a finger is on the slider it leads.
+            if (!adjusting) level = live.coerceIn(0, safeMax).toFloat()
+        }
+    }
+    androidx.lifecycle.compose.LifecycleResumeEffect(streamType) {
+        syncLevel()
+        // Android keeps each stream's volume in the system settings, so the volume keys and Quick Settings show up there.
+        val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean, uri: android.net.Uri?) {
+                if (uri?.lastPathSegment?.startsWith("volume_") != false) syncLevel()
+            }
+        }
+        val registered = runCatching {
+            context.contentResolver.registerContentObserver(android.provider.Settings.System.CONTENT_URI, true, observer)
+        }.isSuccess
+        onPauseOrDispose {
+            if (registered) runCatching { context.contentResolver.unregisterContentObserver(observer) }
+        }
     }
     val icon = when (streamType) {
         android.media.AudioManager.STREAM_RING -> Symbols.Outlined.NotificationsActive
@@ -501,15 +530,16 @@ fun VolumeSliderCard(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.clearAndSetSemantics {}
                 )
-                val sliderSteps = (safeMax - 1).coerceAtLeast(0)
-                val sliderState = remember(streamType, sliderSteps, safeMax) { SliderState(level, sliderSteps, 0f..safeMax.toFloat()) }
+                val sliderSteps = safeMax - safeMin - 1
+                val sliderState = remember(streamType, safeMin, safeMax) { SliderState(level, sliderSteps, safeMin.toFloat()..safeMax.toFloat()) }
                 LaunchedEffect(level) {
                     if (sliderState.value != level) sliderState.value = level
                 }
                 Slider(
                     state = sliderState,
                     onValueChange = { newValue ->
-                        val stepped = newValue.roundToInt().coerceIn(0, safeMax)
+                        adjusting = true
+                        val stepped = newValue.roundToInt().coerceIn(safeMin, safeMax)
                         val steppedFloat = stepped.toFloat()
                         sliderState.value = steppedFloat
                         if (stepped != level.toInt()) {
@@ -517,6 +547,10 @@ fun VolumeSliderCard(
                             onVolumeChange(stepped)
                         }
                         level = steppedFloat
+                    },
+                    onValueChangeFinished = {
+                        adjusting = false
+                        syncLevel()
                     },
                     modifier = Modifier.semantics {
                         contentDescription = title

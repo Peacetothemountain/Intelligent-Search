@@ -621,9 +621,10 @@ object SystemDataProvider {
 
     /**
      * Calendar instances from now to the end of tomorrow, in start order: tomorrow's first event can be more than a day
-     * away, and the Discover Overlay's Tomorrow card needs it. Each reader keeps the span it shows.
+     * away, and the Discover Overlay's Tomorrow card needs it. Each reader keeps the span it shows. [wholeToday] also
+     * keeps today's events that have already ended, for the 24-hour Day Arc dial.
      */
-    suspend fun getUpcomingEvents(context: Context): List<CalendarEvent> = withContext(Dispatchers.IO) {
+    suspend fun getUpcomingEvents(context: Context, wholeToday: Boolean = false): List<CalendarEvent> = withContext(Dispatchers.IO) {
         val events = mutableListOf<CalendarEvent>()
         if (context.checkSelfPermission(android.Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
             return@withContext events
@@ -635,11 +636,12 @@ object SystemDataProvider {
             val today = java.time.LocalDate.now(zone)
             val tomorrow = today.plusDays(1)
             val tomorrowEnd = today.plusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
+            val earliest = if (wholeToday) today.atStartOfDay(zone).toInstant().toEpochMilli() else now
             // All-day instances are stored at midnight UTC, so pad the query window to cover both local
-            // [now, tomorrowEnd] and UTC [todayUtcStart, todayUtcStart + 2 days) across all time zones.
+            // [earliest, tomorrowEnd] and UTC [todayUtcStart, todayUtcStart + 2 days) across all time zones.
             val todayUtcStart = today.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
             val tomorrowUtcEnd = today.plusDays(2).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
-            val queryStart = minOf(now, todayUtcStart)
+            val queryStart = minOf(earliest, todayUtcStart)
             val queryEnd = maxOf(tomorrowEnd, tomorrowUtcEnd)
 
             val builder = CalendarContract.Instances.CONTENT_URI.buildUpon()
@@ -700,7 +702,7 @@ object SystemDataProvider {
                             val inRange = !startDate.isAfter(tomorrow) && endDate.isAfter(today)
                             if (!inRange) continue
                         } else {
-                            if (endTimeMillis <= now || startTimeMillis >= tomorrowEnd) continue
+                            if (endTimeMillis <= earliest || startTimeMillis >= tomorrowEnd) continue
                         }
                     }
                     // An all-day event starts at midnight UTC, which local time would show as some odd hour.

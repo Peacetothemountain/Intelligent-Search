@@ -85,6 +85,7 @@ class LiveUpdateNotifier @Inject constructor(
             .setShowWhen(true)
             .setUsesChronometer(useChronometer)
             .setChronometerCountDown(true)
+            .setDeleteIntent(actionPendingIntent(ACTION_DISMISS_MODE, REQ_DISMISS_MODE))
             .addAction(Notification.Action.Builder(null, "+5 min", extendPending).build())
             .addAction(Notification.Action.Builder(null, "End & Restore", endPending).build())
         if (useChronometer) {
@@ -250,11 +251,13 @@ class LiveUpdateNotifier @Inject constructor(
         private const val REQ_OPEN_LEAVE_BY = 41104
         private const val REQ_DISMISS_LEAVE_BY = 41105
         internal const val REQ_EXPIRE_MODE = 41106
+        private const val REQ_DISMISS_MODE = 41107
 
         private const val ACTION_OPEN_DISCOVER = "com.pixel.intelligentsearch.action.OPEN_DISCOVER"
         internal const val ACTION_EXTEND_MODE = "com.pixel.intelligentsearch.action.LIVE_EXTEND_MODE"
         internal const val ACTION_END_MODE = "com.pixel.intelligentsearch.action.LIVE_END_MODE"
         internal const val ACTION_EXPIRE_MODE = "com.pixel.intelligentsearch.action.LIVE_EXPIRE_MODE"
+        internal const val ACTION_DISMISS_MODE = "com.pixel.intelligentsearch.action.LIVE_DISMISS_MODE"
         internal const val ACTION_DISMISS_LEAVE_BY = "com.pixel.intelligentsearch.action.LIVE_DISMISS_LEAVE_BY"
     }
 }
@@ -274,7 +277,8 @@ class LiveUpdateActionReceiver : BroadcastReceiver() {
                 when (action) {
                     LiveUpdateNotifier.ACTION_EXTEND_MODE,
                     LiveUpdateNotifier.ACTION_END_MODE,
-                    LiveUpdateNotifier.ACTION_EXPIRE_MODE -> graph.compoundModeManager().handleLiveUpdateAction(action)
+                    LiveUpdateNotifier.ACTION_EXPIRE_MODE,
+                    LiveUpdateNotifier.ACTION_DISMISS_MODE -> graph.compoundModeManager().handleLiveUpdateAction(action)
                     LiveUpdateNotifier.ACTION_DISMISS_LEAVE_BY -> graph.liveUpdateNotifier().cancelLeaveBy()
                 }
             } finally {

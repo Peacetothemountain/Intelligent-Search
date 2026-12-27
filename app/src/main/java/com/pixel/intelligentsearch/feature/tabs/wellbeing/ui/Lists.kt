@@ -683,10 +683,11 @@ internal fun RecapEntry(m: WellbeingModel, weekStart: LocalDate? = null, onOpen:
     if (!ready) {
         if (targetWeek != null) return
         val nextReady = m.recapReadyOn()
+        val which = if (remember(m) { m.hasFullWeekBefore(m.weekStart(m.today)) }) "next" else "first"
         MatteCard(Modifier.fillMaxWidth(), padding = 16.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!large) { ShapeStack(40.dp); HGap(16.dp) }
-                Text("Your first week in review is ready on ${Fmt.weekday(nextReady)}, ${Fmt.shortDate(nextReady)}.", style = WbType.body14, color = c.onSurfaceVariant, modifier = Modifier.weight(1f))
+                Text("Your $which week in review is ready on ${Fmt.weekday(nextReady)}, ${Fmt.shortDate(nextReady)}.", style = WbType.body14, color = c.onSurfaceVariant, modifier = Modifier.weight(1f))
             }
         }
         return

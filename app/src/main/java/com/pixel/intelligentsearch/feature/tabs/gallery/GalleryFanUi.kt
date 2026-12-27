@@ -335,7 +335,9 @@ internal fun SwatchFan(
                                 ended = true
                                 val tap = engine.up(ch.uptimeMillis)
                                 if (tap && !ch.isConsumed) {
-                                    val i = engine.stripAt(ch.position.x / unit, ch.position.y / unit)
+                                    // The scale as it is now: this block outlives a rotation or an unfold.
+                                    val u = engine.scale * d
+                                    val i = engine.stripAt(ch.position.x / u, ch.position.y / u)
                                     if (i >= 0) {
                                         tick()
                                         engine.tap(i) { opener[0]?.invoke(it) }

@@ -219,6 +219,18 @@ class LiveAnswerEngine internal constructor(
                     }
                 selected = fallbackPlaces?.let { GeoPlaceMatcher.rank(it, parsedPlace).firstOrNull() }
             }
+            // "austin tx", "paris france": the lookup knows no such place, so the state or country is taken off the name.
+            val split = if (parsedPlace.qualifiers.isEmpty() && found != null && found.isEmpty()) {
+                GeoPlaceMatcher.splitTrailingQualifier(question.place)
+            } else null
+            if (split != null) {
+                val splitPlaces = weather.cachedPlaces(split.city, language, OpenMeteoParser.QUALIFIED_GEOCODE_COUNT)
+                    ?: run {
+                        if (!once()) return
+                        weather.fetchPlaces(split.city, language, OpenMeteoParser.QUALIFIED_GEOCODE_COUNT) { canPersistSince(generation) }
+                    }
+                selected = splitPlaces?.let { GeoPlaceMatcher.rank(it, split).firstOrNull() }
+            }
             selected ?: return
         } else {
             // The location set from the weather card wins; without one, debounce before asking the phone's

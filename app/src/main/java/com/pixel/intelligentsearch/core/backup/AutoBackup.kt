@@ -514,8 +514,8 @@ class AutoBackup internal constructor(
     private fun failureText(e: Throwable?): String = when (e) {
         // The passkey alone protects these backups and its key can't be read: choosing the folder again wouldn't help.
         is PasskeyException -> e.message ?: BackupPasskey.UNREADABLE
-        is SecurityException -> "Lost access to the backup folder. Choose it again."
-        is java.io.FileNotFoundException -> "The backup folder was moved or deleted. Choose it again."
+        is SecurityException -> "Lost access to the backup folder. Turn automatic backup off and on again to choose a folder."
+        is java.io.FileNotFoundException -> "The backup folder was moved or deleted. Turn automatic backup off and on again to choose a folder."
         is javax.crypto.AEADBadTagException, is java.security.GeneralSecurityException -> "The backup key is no longer available. Turn automatic backup off and on again."
         else -> "The last automatic backup didn't finish. It will try again."
     }

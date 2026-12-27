@@ -65,6 +65,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -121,6 +122,7 @@ import com.pixel.intelligentsearch.core.answers.WeatherCodes
 import com.pixel.intelligentsearch.core.answers.WeatherReport
 import com.pixel.intelligentsearch.core.data.CalendarEvent
 import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.SystemDataProvider
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.glance.AndroidGlanceSource
 import com.pixel.intelligentsearch.core.glance.GLANCE_EVENT_WINDOW_MS
@@ -211,6 +213,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -433,6 +436,8 @@ private class TodayPageState(
     var weather by mutableStateOf<WeatherReport?>(null)
     var tomorrowWeather by mutableStateOf<WeatherReport?>(null)
     var weatherFailed by mutableStateOf(false)
+    /** Today's whole calendar and tomorrow's, ended events included; null until read, or while no Day Arc dial needs it. */
+    var wholeDayEvents by mutableStateOf<List<CalendarEvent>?>(null)
     var refreshToken by mutableIntStateOf(0)
     var wordOffset by mutableIntStateOf(0)
     var appIcons by mutableStateOf<Map<String, ImageBitmap?>>(emptyMap())
@@ -470,9 +475,9 @@ private class TodayPageState(
         if (all.isEmpty()) emptyList() else all.filter { !it.allDay && it.beginMillis > nowState.value }
     }
 
-    /** Today's timed events including in-progress meetings for the 24-hour Day Arc dial. */
+    /** Today's timed events, ended and in-progress ones included, for the 24-hour Day Arc dial. */
     val dayArcEvents: List<CalendarEvent> by derivedStateOf {
-        val all = snapshotState.value.events
+        val all = wholeDayEvents ?: snapshotState.value.events
         if (all.isEmpty()) emptyList() else all.filter { !it.allDay }
     }
 
@@ -836,6 +841,20 @@ internal fun TodayPage(
     AppIconsObserver(pageState, context)
 
     val calendarOk = rememberCalendarAllowed()
+    // The Day Arc dial maps the whole day, and the snapshot's events leave out what has ended. Read again whenever those
+    // change. Only from the phone's own calendar: a source given to the page has all its events in the snapshot.
+    val readsWholeDay = LocalGlanceSource.current == null && calendarOk && upNextOn &&
+        cardLayout.cards.any { it.kind == CardKind.DAY_ARC_DIAL }
+    LaunchedEffect(pageState, active, readsWholeDay, refreshToken) {
+        if (!readsWholeDay) {
+            pageState.wholeDayEvents = null
+            return@LaunchedEffect
+        }
+        if (!active) return@LaunchedEffect
+        snapshotFlow { snapshotState.value.events }.collectLatest {
+            pageState.wholeDayEvents = SystemDataProvider.getUpcomingEvents(context.applicationContext, wholeToday = true)
+        }
+    }
     val calendarRequest = rememberCalendarRequest { upNextOn = true }
     var notificationsFor by rememberSaveable { mutableStateOf<String?>(null) }
     val notificationsRequest = rememberNotificationAccessRequest { granted ->
@@ -2492,7 +2511,13 @@ private fun TodayShapedSlot(
         )
         return
     }
-    val content = state.shapedContent(context, spec, forceCompact = forceCompact, elapsedMs = clock.elapsed())
+    // A running timer shows its seconds, so it reads a one-second clock of its own, as the full tile does.
+    val timer = if (spec.kind == CardKind.TILES) state.timer?.takeIf { it.kind != GlanceTimer.Kind.TimesUp } else null
+    val content = if (timer != null) {
+        shapedTimer(timer, rememberGlanceNow(1_000L, enabled = state.active && !covered))
+    } else {
+        state.shapedContent(context, spec, forceCompact = forceCompact, elapsedMs = clock.elapsed())
+    }
     if (content != null) {
         ShapedCard(
             content = content,

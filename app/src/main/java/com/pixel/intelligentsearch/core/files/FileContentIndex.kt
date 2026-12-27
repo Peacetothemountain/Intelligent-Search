@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
+import android.os.CancellationSignal
 import android.os.UserManager
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -21,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -32,13 +34,14 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.concurrent.read
 import kotlin.concurrent.write
+import kotlin.coroutines.resume
 
 /*
  * On-Device Incremental SQLite FTS5 File Content Search Index by NG Designs.
  *
  * Indexes text content of user-granted documents (.txt, .md, .csv, .json, .docx, .pdf) inside a
- * dedicated Credential-Encrypted (CE) SQLite database using Android's native FTS5 virtual table
- * (with automatic FTS4 fallback if an unusual test runtime lacks FTS5).
+ * dedicated Credential-Encrypted (CE) SQLite database: an FTS5 virtual table where the SQLite build has
+ * it, else FTS4, which is all Android's own SQLite is built with.
  *
  * Key invariants:
  * - Zero Direct Boot reads: refuses to open CE database before UserManager.isUserUnlocked.
@@ -307,9 +310,9 @@ class FileContentIndex @Inject constructor(
     }
 
     /**
-     * Sub-5ms FTS5 content query returning up to [limit] deduplicated files with matched page
-     * number and snippet. Strictly filters results to [allowedUris] when provided so revoked or
-     * excluded files can never surface.
+     * Content query returning up to [limit] deduplicated files with matched page number and snippet.
+     * Strictly filters results to [allowedUris] when provided so revoked or excluded files can never
+     * surface. Cancelling the caller stops the query inside SQLite.
      */
     suspend fun search(
         rawQuery: String,
@@ -323,74 +326,95 @@ class FileContentIndex @Inject constructor(
         if (rawTerms.isEmpty() || (rawTerms.size == 1 && rawTerms[0].length < MIN_QUERY_LENGTH)) {
             return@withContext emptyList()
         }
+        suspendCancellableCoroutine { continuation ->
+            val cancellation = CancellationSignal()
+            continuation.invokeOnCancellation { cancellation.cancel() }
+            continuation.resume(queryHits(rawQuery, rawTerms, limit, allowedUris, cancellation))
+        }
+    }
 
-        dbLock.read {
-            // Avoid creating an empty 0-row DB + WAL on disk when nothing has ever been indexed (or right after clearAll).
-            if (helper == null && !context.applicationContext.getDatabasePath(DB_NAME).exists()) {
-                return@read emptyList()
-            }
-            val h = getOrCreateHelperLocked() ?: return@read emptyList()
-            val db = runCatching { h.readableDatabase }.getOrNull() ?: return@read emptyList()
-            val isFts5 = h.usesFts5
-            val ftsQuery = buildSafeFtsQuery(rawQuery, isFts5) ?: return@read emptyList()
+    private fun queryHits(
+        rawQuery: String,
+        rawTerms: List<String>,
+        limit: Int,
+        allowedUris: Set<String>?,
+        cancellation: CancellationSignal
+    ): List<FileContentHit> = dbLock.read {
+        // Avoid creating an empty 0-row DB + WAL on disk when nothing has ever been indexed (or right after clearAll).
+        if (helper == null && !context.applicationContext.getDatabasePath(DB_NAME).exists()) {
+            return@read emptyList()
+        }
+        val h = getOrCreateHelperLocked() ?: return@read emptyList()
+        val db = runCatching { h.readableDatabase }.getOrNull() ?: return@read emptyList()
+        val isFts5 = h.usesFts5
+        val ftsQuery = buildSafeFtsQuery(rawQuery, isFts5) ?: return@read emptyList()
 
-            runCatching {
-                val sql = if (isFts5) {
-                    """
-                    SELECT m.uri, m.name, m.path, m.mime, m.last_modified_ms, f.page_num,
-                           snippet($TABLE_FTS, 2, '$SNIPPET_MARK_START', '$SNIPPET_MARK_END', '…', 14) AS snip
-                    FROM $TABLE_FTS f
-                    JOIN $TABLE_META m ON m.uri = f.uri
-                    WHERE $TABLE_FTS MATCH ?
-                    ORDER BY bm25($TABLE_FTS) ASC, m.last_modified_ms DESC
-                    LIMIT ?
-                    """.trimIndent()
-                } else {
-                    """
-                    SELECT m.uri, m.name, m.path, m.mime, m.last_modified_ms, f.page_num, f.chunk_text
-                    FROM $TABLE_FTS f
-                    JOIN $TABLE_META m ON m.uri = f.uri
-                    WHERE $TABLE_FTS MATCH ?
-                    ORDER BY m.last_modified_ms DESC
-                    LIMIT ?
-                    """.trimIndent()
-                }
-                val seen = HashSet<String>(limit * 2)
-                val hits = ArrayList<FileContentHit>(limit)
-                db.rawQuery(sql, arrayOf(ftsQuery, MAX_SCAN_CHUNKS.toString())).use { c ->
-                    while (c.moveToNext() && hits.size < limit) {
-                        val uri = c.getString(0) ?: continue
-                        if (allowedUris != null && uri !in allowedUris) continue
-                        if (!seen.add(uri)) continue
-                        val name = c.getString(1).orEmpty()
-                        val path = c.getString(2).orEmpty()
-                        val mime = c.getString(3).orEmpty()
-                        val mod = c.getLong(4)
-                        val page = c.getInt(5).coerceAtLeast(1)
-                        val rawSnip = c.getString(6).orEmpty()
-                        val snippet = if (isFts5) {
-                            cleanSnippet(rawSnip)
-                        } else {
-                            buildFallbackSnippet(rawSnip, rawTerms)
-                        }
-                        if (snippet.isNotEmpty()) {
-                            hits.add(
-                                FileContentHit(
-                                    uri = uri,
-                                    name = name,
-                                    path = path,
-                                    mimeType = mime,
-                                    lastModifiedMs = mod,
-                                    matchedPage = page,
-                                    snippet = snippet
-                                )
+        runCatching {
+            // Ranked without any text, which is read below for the few files shown: a common word matches hundreds of chunks.
+            val order = if (isFts5) "bm25($TABLE_FTS) ASC, m.last_modified_ms DESC" else "m.last_modified_ms DESC"
+            val sql = """
+                SELECT m.uri, m.name, m.path, m.mime, m.last_modified_ms, f.page_num, f.rowid
+                FROM $TABLE_FTS f
+                JOIN $TABLE_META m ON m.uri = f.uri
+                WHERE $TABLE_FTS MATCH ?
+                ORDER BY $order
+                LIMIT ?
+            """.trimIndent()
+            val seen = HashSet<String>(limit * 2)
+            val hits = ArrayList<FileContentHit>(limit)
+            db.rawQuery(sql, arrayOf(ftsQuery, MAX_SCAN_CHUNKS.toString()), cancellation).use { c ->
+                while (c.moveToNext() && hits.size < limit) {
+                    val uri = c.getString(0) ?: continue
+                    if (allowedUris != null && uri !in allowedUris) continue
+                    if (!seen.add(uri)) continue
+                    val name = c.getString(1).orEmpty()
+                    val path = c.getString(2).orEmpty()
+                    val mime = c.getString(3).orEmpty()
+                    val mod = c.getLong(4)
+                    val page = c.getInt(5).coerceAtLeast(1)
+                    val snippet = readSnippet(db, isFts5, ftsQuery, rawTerms, c.getLong(6), uri, cancellation)
+                    if (snippet.isNotEmpty()) {
+                        hits.add(
+                            FileContentHit(
+                                uri = uri,
+                                name = name,
+                                path = path,
+                                mimeType = mime,
+                                lastModifiedMs = mod,
+                                matchedPage = page,
+                                snippet = snippet
                             )
-                        }
+                        )
                     }
                 }
-                hits
-            }.getOrDefault(emptyList())
+            }
+            hits
+        }.getOrDefault(emptyList())
+    }
+
+    /** The matched passage of the chunk [rowId]; empty when it no longer belongs to [uri] (reindexed since it was ranked). */
+    private fun readSnippet(
+        db: SQLiteDatabase,
+        isFts5: Boolean,
+        ftsQuery: String,
+        rawTerms: List<String>,
+        rowId: Long,
+        uri: String,
+        cancellation: CancellationSignal
+    ): String {
+        val ofChunk = "rowid = CAST(? AS INTEGER) AND uri = ?"
+        val cursor = if (isFts5) {
+            db.rawQuery(
+                "SELECT snippet($TABLE_FTS, 2, '$SNIPPET_MARK_START', '$SNIPPET_MARK_END', '…', 14) " +
+                    "FROM $TABLE_FTS WHERE $TABLE_FTS MATCH ? AND $ofChunk",
+                arrayOf(ftsQuery, rowId.toString(), uri),
+                cancellation
+            )
+        } else {
+            db.rawQuery("SELECT chunk_text FROM $TABLE_FTS WHERE $ofChunk", arrayOf(rowId.toString(), uri), cancellation)
         }
+        val text = cursor.use { if (it.moveToFirst()) it.getString(0).orEmpty() else "" }
+        return if (isFts5) cleanSnippet(text) else buildFallbackSnippet(text, rawTerms)
     }
 
     private fun readExistingMeta(db: SQLiteDatabase): Map<String, Pair<Long, Long>> {
@@ -420,10 +444,9 @@ class FileContentIndex @Inject constructor(
         runCatching {
             db.beginTransactionNonExclusive()
             try {
-                for (u in existing) {
-                    db.delete(TABLE_META, "uri = ?", arrayOf(u))
-                    db.delete(TABLE_FTS, "uri = ?", arrayOf(u))
-                }
+                for (u in existing) db.delete(TABLE_META, "uri = ?", arrayOf(u))
+                // The chunks' uri isn't indexed, so each delete reads them all: once for every removed file together.
+                db.delete(TABLE_FTS, "uri NOT IN (SELECT uri FROM $TABLE_META)", null)
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
@@ -452,7 +475,10 @@ class FileContentIndex @Inject constructor(
         indexedAtMs: Long
     ) {
         db.transaction(exclusive = false) {
-            db.delete(TABLE_FTS, "uri = ?", arrayOf(file.uri))
+            // Finding a file's chunks reads the whole index, so only for a file saved before. A file's row and its
+            // chunks are always written and deleted together: with no row there are no chunks.
+            val savedBefore = db.rawQuery("SELECT 1 FROM $TABLE_META WHERE uri = ?", arrayOf(file.uri)).use { it.moveToFirst() }
+            if (savedBefore) db.delete(TABLE_FTS, "uri = ?", arrayOf(file.uri))
             val meta = ContentValues(8).apply {
                 put("uri", file.uri)
                 put("name", file.name)

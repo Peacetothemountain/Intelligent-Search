@@ -1,9 +1,10 @@
 package com.pixel.intelligentsearch.feature.search.today.cards.widget
 
 /*
- * What the app and the widget reader process say to each other. Both sides bind to the same widget host, and every
- * message carries only plain values (ids, short strings, a tiny JSON model), so nothing a widget made ever crosses into
- * the app's process.
+ * What the app and the widget reader process say to each other. Both sides bind to the same widget host. The reader's
+ * answers carry only plain values (ids, short strings, a tiny JSON model). What the app sends can hold a widget's own
+ * RemoteViews ([MSG_READ_VIEWS]), and a full app card draws its live widget in the app's process (LiveWidget), so a
+ * widget's views do reach it.
  *
  * NG Designs
  */

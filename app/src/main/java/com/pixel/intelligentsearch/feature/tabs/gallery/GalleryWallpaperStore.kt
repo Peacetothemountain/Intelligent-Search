@@ -698,6 +698,8 @@ internal class WallpaperStore(
             val old = spare.first { it.startsWith("$kind:") }
             spare.remove(old)
             map(kind).remove(old.substringAfter(':'))
+            // Swiped past before its turn came: not drawn, so the one on screen doesn't wait for it.
+            lock.withLock { if (fullJobs.removeAll { it.first == old }) waiting.remove(old) }
         }
     }
 

@@ -993,9 +993,9 @@ object MathematicalExpressionEngine {
 
         val lengthUnits = mapOf(
             "m" to 1.0, "meter" to 1.0, "meters" to 1.0, "metre" to 1.0, "metres" to 1.0,
-            "km" to 1000.0, "kilometer" to 1000.0, "kilometers" to 1000.0, "kilometre" to 1000.0, "kilometres" to 1000.0,
-            "cm" to 0.01, "centimeter" to 0.01, "centimeters" to 0.01, "centimetre" to 0.01, "centimetres" to 0.01,
-            "mm" to 0.001, "millimeter" to 0.001, "millimeters" to 0.001, "millimetre" to 0.001, "millimetres" to 0.001,
+            "km" to 1000.0, "kms" to 1000.0, "kilometer" to 1000.0, "kilometers" to 1000.0, "kilometre" to 1000.0, "kilometres" to 1000.0,
+            "cm" to 0.01, "cms" to 0.01, "centimeter" to 0.01, "centimeters" to 0.01, "centimetre" to 0.01, "centimetres" to 0.01,
+            "mm" to 0.001, "mms" to 0.001, "millimeter" to 0.001, "millimeters" to 0.001, "millimetre" to 0.001, "millimetres" to 0.001,
             "um" to 1e-6, "nm" to 1e-9,
             "mi" to 1609.344, "mile" to 1609.344, "miles" to 1609.344,
             "yd" to 0.9144, "yard" to 0.9144, "yards" to 0.9144,
@@ -1005,8 +1005,8 @@ object MathematicalExpressionEngine {
         )
 
         val massUnits = mapOf(
-            "kg" to 1.0, "kilogram" to 1.0, "kilograms" to 1.0,
-            "g" to 0.001, "gram" to 0.001, "grams" to 0.001,
+            "kg" to 1.0, "kgs" to 1.0, "kilogram" to 1.0, "kilograms" to 1.0,
+            "g" to 0.001, "gms" to 0.001, "gram" to 0.001, "grams" to 0.001,
             "mg" to 1e-6, "milligram" to 1e-6, "milligrams" to 1e-6,
             "lb" to 0.45359237, "lbs" to 0.45359237, "pound" to 0.45359237, "pounds" to 0.45359237,
             "oz" to 0.028349523125, "ounce" to 0.028349523125, "ounces" to 0.028349523125,

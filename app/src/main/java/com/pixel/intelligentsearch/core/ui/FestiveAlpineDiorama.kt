@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
@@ -196,7 +197,9 @@ fun FestiveNordicCabinDiorama(
                     ebIdx++
                 }
 
-                // Bake static Alpine scene ONCE into GPU GraphicsLayer using immutable hostDensity.
+                // Bake static Alpine scene ONCE into GPU GraphicsLayer using immutable hostDensity. Offscreen keeps it as
+                // a texture; without it every path and gradient below is drawn again on each frame.
+                staticSceneLayer.compositingStrategy = CompositingStrategy.Offscreen
                 staticSceneLayer.record(
                     density = hostDensity,
                     layoutDirection = layoutDirection,

@@ -14,6 +14,7 @@ import android.content.SharedPreferences
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -225,8 +226,11 @@ internal fun BackupRestoreScreen(
     }
 
     var statusNotice by remember { mutableStateOf<BackupBannerNotice?>(null) }
+    // Counted, so the same message shown again still brings the page to it.
+    var statusCount by remember { mutableIntStateOf(0) }
     val showStatus: (String, Boolean) -> Unit = { message, isWarning ->
         statusNotice = BackupBannerNotice(message = message, isWarning = isWarning)
+        statusCount++
     }
 
     val performRestore: (Uri, String?) -> Unit = { targetUri, targetPass ->
@@ -628,7 +632,11 @@ internal fun BackupRestoreScreen(
             )
         }
     ) { padding ->
+        val scrollState = rememberScrollState()
+        // Messages show above the first card, out of sight from further down the page.
+        LaunchedEffect(statusCount) { if (statusCount > 0) scrollState.animateScrollTo(0) }
         CardsAboveBugdroid(
+            scrollState = scrollState,
             modifier = Modifier.fillMaxSize().padding(padding),
             // Below Android 13 the bugdroid video can't be shown (see isBugdroidVideoSupported), so neither are the
             // room kept for it and the shadows under its feet.
@@ -1258,6 +1266,7 @@ internal val BUGDROID_MAX_HEIGHT = 340.dp
  */
 @Composable
 private fun CardsAboveBugdroid(
+    scrollState: ScrollState,
     modifier: Modifier,
     bugdroid: (@Composable () -> Unit)?,
     cards: @Composable ColumnScope.() -> Unit
@@ -1265,7 +1274,7 @@ private fun CardsAboveBugdroid(
     Layout(
         contents = listOf({ Column(verticalArrangement = Arrangement.spacedBy(10.dp), content = cards) }, bugdroid ?: {}),
         modifier = modifier
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             // The video keeps its own margin below the character, so the bugdroid needs no padding under it.
             .padding(
                 start = BACKUP_PAGE_PADDING,

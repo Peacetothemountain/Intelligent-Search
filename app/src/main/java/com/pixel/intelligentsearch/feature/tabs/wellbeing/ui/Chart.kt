@@ -111,6 +111,9 @@ internal fun monthHeatmapLevel(sec: Int, anchorSec: Double): HeatmapLevel {
     }
 }
 
+/** What Month's tiles are measured against with no daily goal and too few days for a usual one: 3 hours. */
+private const val NO_USUAL_ANCHOR_SEC = 3 * 3600.0
+
 /**
  * When the time went: one chart on a shared axis for screen time (bars), unlocks (circles) and notifications (squares),
  * scrubbed with a finger. Day: 24 hours. Week: 7 days with a toggleable Usual Day / Daily Goal line. Month: a readable
@@ -132,8 +135,10 @@ internal fun ChartCard(
     val weekUsual = if (p.range == Range.Week) m.weekUsual(p) else null
     val goalSec = m.dailyGoalSec?.toDouble()
     val showGoalRef = p.range == Range.Week && goalSec != null && (view.showGoalLine || weekUsual == null)
-    val monthAnchor = if (p.range == Range.Month) goalSec ?: m.usual(m.usualFrom(p))?.sec ?: (3 * 3600.0) else 0.0
-    val monthAnchorLabel = if (goalSec != null) "Daily Goal" else "Usual Day"
+    val monthUsual = if (p.range == Range.Month && goalSec == null) m.usual(m.usualFrom(p))?.sec else null
+    val monthAnchor = goalSec ?: monthUsual ?: NO_USUAL_ANCHOR_SEC
+    val monthAnchorLabel = if (goalSec != null) "Daily Goal" else if (monthUsual != null) "Usual Day" else Fmt.dur(NO_USUAL_ANCHOR_SEC)
+    val monthAnchorSpoken = if (goalSec != null) "your daily goal" else if (monthUsual != null) "your usual day" else Fmt.say("${Fmt.dur(NO_USUAL_ANCHOR_SEC)} a day")
 
     MatteCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(4.dp, 4.dp, 28.dp, 28.dp)) {
         // Horizontal swipe-to-step periods lives on the header/readout container (and Month heatmap) so BarPlot's scrub drag stays untouched.
@@ -206,7 +211,7 @@ internal fun ChartCard(
         }
         when (p.range) {
             Range.Day, Range.Week -> BarPlot(m, p, view, safeSel, goalSec = goalSec, showGoalRef = showGoalRef)
-            Range.Month -> MonthPlot(m, p, view, safeSel, anchorSec = monthAnchor, onStepPeriod = onStepPeriod)
+            Range.Month -> MonthPlot(m, p, view, safeSel, anchorSec = monthAnchor, anchorSpoken = monthAnchorSpoken, onStepPeriod = onStepPeriod)
         }
         // Under Goal streak pill in Month view when a daily goal is configured.
         val ids = m.periodDays(p)
@@ -214,8 +219,9 @@ internal fun ChartCard(
             val streak = m.goalStreak(ids)
             if (streak != null && streak.totalFullDays > 0) {
                 Gap(12.dp)
-                val bestOrCurrent = if (m.isCurrent(p) && streak.currentStreak >= 2) {
-                    "${streak.currentStreak}-day streak"
+                val currentStreak = if (m.isCurrent(p)) m.currentGoalStreak() else 0
+                val bestOrCurrent = if (currentStreak >= 2) {
+                    "$currentStreak-day streak"
                 } else if (streak.bestStreak >= 2) {
                     "Best streak: ${streak.bestStreak} days"
                 } else null
@@ -703,6 +709,7 @@ private fun MonthPlot(
     view: ViewState,
     selectedSel: Int?,
     anchorSec: Double,
+    anchorSpoken: String,
     onStepPeriod: ((Int) -> Unit)? = null
 ) {
     val c = MaterialTheme.colorScheme
@@ -721,7 +728,6 @@ private fun MonthPlot(
     }
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val goalSec = m.dailyGoalSec
-    val anchorWord = if (goalSec != null) "your daily goal" else "your usual day"
 
     Column(
         Modifier
@@ -747,7 +753,7 @@ private fun MonthPlot(
                     }
                 } else Modifier
             )
-            .semantics { contentDescription = "${Fmt.month(p.day)} calendar heatmap compared against $anchorWord." }
+            .semantics { contentDescription = "${Fmt.month(p.day)} calendar heatmap compared against $anchorSpoken." }
     ) {
         Row(Modifier.fillMaxWidth()) {
             (0 until 7).forEach { k ->

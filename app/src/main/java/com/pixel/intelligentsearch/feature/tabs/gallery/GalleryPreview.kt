@@ -290,7 +290,9 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
     val activeLook = if (pv.comparing) state.current else look
     val canPeekTheme = activeLook.search.theme == ThemeChoice.Keep
     val effectiveDark = if (canPeekTheme) (pv.peekDark ?: activeLook.appDark(host.phoneDark)) else activeLook.appDark(host.phoneDark)
-    val effectiveDesign = pv.designOverride ?: activeLook.hero
+    val chosenDesign = pv.designOverride ?: look.hero
+    // Compare shows the current look in its own design, whichever one is chosen for the look being previewed.
+    val effectiveDesign = if (pv.comparing) activeLook.hero else chosenDesign
     // The phone's colors for the controls; the look's for its bar and search page (its own wallpaper's, on that).
     val phoneSchemes = rememberGallerySchemes()
     val store = LocalWallpaperStore.current
@@ -299,12 +301,11 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
     val realWallpaper = !host.meshBehind && wallpaper == null
     if (store != null) {
         // Prefetch this look's wallpaper (both light & dark for Keep looks), its neighbors, and current look for Compare.
-        val size = pv.list.size
         val near = listOfNotNull(
             look,
             state.current,
-            pv.list.getOrNull((pv.index - 1 + size) % size.coerceAtLeast(1)),
-            pv.list.getOrNull((pv.index + 1) % size.coerceAtLeast(1))
+            pv.list.getOrNull(pv.index - 1),
+            pv.list.getOrNull(pv.index + 1)
         )
         val prefetched = buildList {
             for (item in near) {
@@ -864,7 +865,7 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                 }
                 PreviewControlsStrip(
                     showDesignToggle = !pv.search,
-                    selectedDesign = effectiveDesign,
+                    selectedDesign = chosenDesign,
                     onSelectDesign = { pv.designOverride = it },
                     showCompare = !state.isOn(look),
                     comparing = pv.comparing,

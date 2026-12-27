@@ -314,8 +314,7 @@ internal fun timelineDurationMs(content: ShapedContent, shape: String): Float = 
         val model = d.model
         val ready = d.state == AppCardState.READY || d.state == AppCardState.STALE
         if (!ready || model == null) {
-            val state = if (ready) AppCardState.UPDATING else d.state
-            if (state == AppCardState.UPDATING) 2_800f else 580f
+            if (d.state == AppCardState.UPDATING || d.state == AppCardState.STALE) 2_800f else 580f
         } else if (model.layout == SnapLayout.LIST && model.rows.isNotEmpty() && CardShapes.shapeClass(shape) == ShapeClass.LOBED) {
             850f
         } else {
@@ -337,7 +336,7 @@ private fun designOf(content: ShapedContent): String = when (content) {
 private fun wantsAmbient(content: ShapedContent): Boolean = when (content) {
     is ShapedContent.Battery, is ShapedContent.Word, is ShapedContent.Search -> true
     is ShapedContent.Media -> content.playing
-    is ShapedContent.App -> content.data.state == AppCardState.READY || content.data.state == AppCardState.STALE || content.data.state == AppCardState.UPDATING
+    is ShapedContent.App -> (content.data.state == AppCardState.READY && content.data.model != null) || content.data.state == AppCardState.STALE || content.data.state == AppCardState.UPDATING
     else -> false
 }
 

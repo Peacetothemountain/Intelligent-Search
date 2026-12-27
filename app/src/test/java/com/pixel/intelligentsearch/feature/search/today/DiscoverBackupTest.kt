@@ -16,7 +16,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -106,7 +105,7 @@ class DiscoverBackupTest {
     }
 
     @Test
-    fun restoreStripsAllSiteCardsWhenTorIsSelected() {
+    fun restoreKeepsOnlyThisPhonesSiteCardsWhenTorIsSelected() {
         val store = cardLayoutStore(context)
         val localSite = CardSpec(
             id = "local-site",
@@ -126,14 +125,15 @@ class DiscoverBackupTest {
         )
 
         assertEquals(1, DiscoverBackup(context).restore(backupJsonFor(backupLayout)))
-        assertFalse(
-            "no website cards may survive restore under Tor",
-            store.layout.value.cards.any { it.kind == CardKind.SITE }
+        assertEquals(
+            "only the website card already on this phone survives restore under Tor",
+            listOf("https://news.example/"),
+            store.layout.value.cards.filter { it.kind == CardKind.SITE }.map { it.url }
         )
     }
 
     @Test
-    fun restoreStripsAllSiteCardsWhenSearchWebIsOff() {
+    fun restoreKeepsOnlyThisPhonesSiteCardsWhenSearchWebIsOff() {
         val store = cardLayoutStore(context)
         val localSite = CardSpec(
             id = "local-site",
@@ -153,9 +153,10 @@ class DiscoverBackupTest {
         )
 
         assertEquals(1, DiscoverBackup(context).restore(backupJsonFor(backupLayout)))
-        assertFalse(
-            "no website cards may survive restore when SEARCH_WEB is off",
-            store.layout.value.cards.any { it.kind == CardKind.SITE }
+        assertEquals(
+            "only the website card already on this phone survives restore when SEARCH_WEB is off",
+            listOf("https://news.example/"),
+            store.layout.value.cards.filter { it.kind == CardKind.SITE }.map { it.url }
         )
     }
 }

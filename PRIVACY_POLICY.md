@@ -180,7 +180,7 @@ For users who voluntarily enroll in the **Google Play Store Closed Beta Testing 
 
 Because Intelligent Search operates on an On-Device First model and does not collect or transmit user data to external servers:
 * **Right to Access & Control**: You have direct, unhindered access to all settings, search history, and indexed data within the application UI on your physical device.
-* **Right to Erasure**: You can delete all search history at any time from within the app settings. 
+* **Right to Erasure**: You can delete all search history at any time with **Clear Search History** in **Settings -> Search Sources -> Web**. 
 * **Complete Removal**: Uninstalling Intelligent Search from your device immediately and permanently purges all local app data, databases, preferences, and cache files stored in the app's sandboxed storage.
 
 ---

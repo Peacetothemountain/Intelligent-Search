@@ -317,7 +317,7 @@ class WidgetHostLifecycleTest {
     }
 
     @Test
-    fun choicesExcludesVerdictedProvidersAndRestoresAfterGoodRead() {
+    fun choicesKeepPictureOnlyWidgetsAnOlderVersionLeftOut() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val goodProvider = installWidgetProvider(app, "com.example.good", "Good App", "Good Widget")
         val staticProvider = installWidgetProvider(app, "com.example.staticapp", "Static App", "Static Widget")
@@ -337,62 +337,14 @@ class WidgetHostLifecycleTest {
                 .toString()
         )
 
-        val staticWidgetId = 91
-        shadowOf(AppWidgetManager.getInstance(app)).addBoundWidget(staticWidgetId, staticProvider)
-
-        val readerThread = HandlerThread("test-verdict-reader").apply { start() }
-        val readerMessenger = Messenger(
-            Handler(readerThread.looper) { msg ->
-                if (msg.what == MSG_READ) {
-                    val reply = Message.obtain(null, MSG_CARD).apply {
-                        data = Bundle().apply {
-                            putInt(KEY_ID, staticWidgetId)
-                            putString(KEY_VERDICT, ReadVerdict.GOOD.name)
-                            putString(KEY_MODEL, SnapCodec.encode(SnapModel(SnapLayout.HERO, hero = "12"), withFrom = false).toString())
-                            putString(KEY_FP, "goodfp")
-                        }
-                    }
-                    msg.replyTo?.send(reply)
-                }
-                true
-            }
-        )
-        val bindingContext = object : ContextWrapper(app) {
-            override fun bindService(
-                service: Intent,
-                flags: Int,
-                executor: Executor,
-                conn: ServiceConnection
-            ): Boolean {
-                executor.execute {
-                    conn.onServiceConnected(
-                        ComponentName(app, WidgetReaderService::class.java),
-                        readerMessenger.binder
-                    )
-                }
-                return true
-            }
-
-            override fun unbindService(conn: ServiceConnection) = Unit
-        }
-
-        val cards = AndroidWidgetCards(bindingContext) { ctx, id -> RecordingWidgetHost(ctx, id) }
+        val cards = AndroidWidgetCards(app) { ctx, id -> RecordingWidgetHost(ctx, id) }
         try {
-            val initialChoices = runBlocking { cards.choices() }.map { it.provider }
-            assertTrue("good provider should appear in choices", goodProvider.provider in initialChoices)
-            assertFalse("static-verdict provider must be excluded from choices", staticProvider.provider in initialChoices)
-            assertFalse("picture-verdict provider must be excluded from choices", pictureProvider.provider in initialChoices)
-
-            // A subsequent GOOD read clears the persisted verdict and restores the provider to choices().
-            cards.refresh(listOf(staticWidgetId))
-            waitUntil { cards.cards.value[staticWidgetId]?.state == AppCardState.READY }
-
-            val updatedChoices = runBlocking { cards.choices() }.map { it.provider }
-            assertTrue("provider with a GOOD read should be restored to choices", staticProvider.provider in updatedChoices)
-            assertFalse("picture-verdict provider should remain excluded", pictureProvider.provider in updatedChoices)
+            val choices = runBlocking { cards.choices() }.map { it.provider }
+            for (listed in listOf(goodProvider, staticProvider, pictureProvider)) {
+                assertTrue("${listed.provider} should appear in choices", listed.provider in choices)
+            }
         } finally {
             cards.shutdownForTest()
-            readerThread.quitSafely()
         }
     }
 

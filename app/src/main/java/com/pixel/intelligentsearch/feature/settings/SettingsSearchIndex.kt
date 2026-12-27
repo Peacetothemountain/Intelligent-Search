@@ -240,6 +240,16 @@ internal object SettingsSearchIndex {
             highlightKey = "Web Suggestions"
         ),
         SettingsSearchEntry(
+            id = "clear_search_history",
+            title = "Clear Search History",
+            subtitle = "Delete the Searches Kept on This Phone.",
+            section = "Search Sources › Web",
+            route = Route.WebSearch,
+            icon = Symbols.Outlined.Delete,
+            synonyms = listOf("delete history", "erase", "remove searches", "privacy", "recent searches"),
+            highlightKey = "Clear Search History"
+        ),
+        SettingsSearchEntry(
             id = "quick_web_shortcuts",
             title = "Quick Web Shortcuts",
             subtitle = "Type Bang Prefixes Like !w or !yt to Search Sites Directly.",

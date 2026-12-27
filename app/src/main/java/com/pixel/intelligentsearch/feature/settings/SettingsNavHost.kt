@@ -833,7 +833,7 @@ fun SettingsScreensHub(
                             Route.LaunchPortal -> LaunchPortalScreen(prefs, stableOnBack)
                             Route.AppSearch -> AppSearchScreen(prefs, stableOnNavigate, stableOnBack)
                             Route.SearchPills -> SearchPillsScreen(prefs, stableOnBack)
-                            Route.WebSearch -> WebSearchScreen(prefs, stableOnBack, stableOnNavigate)
+                            Route.WebSearch -> WebSearchScreen(prefs, stableOnBack, stableOnNavigate, viewModel::clearSearchHistory)
                             Route.AiAnswers -> AiAnswersScreen(stableOnBack)
                             Route.ContactSearch -> ContactSearchScreen(prefs, stableOnBack)
                             Route.FileSearch -> FileSearchScreen(prefs, stableOnBack)

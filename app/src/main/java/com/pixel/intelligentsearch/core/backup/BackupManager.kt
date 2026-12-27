@@ -180,28 +180,30 @@ class BackupManager @Inject constructor(
          * off but never on: a file someone else made must not be able to start sharing contacts with assistants,
          * sending clipboard text and keystrokes out, making requests the user turned off (web searches, suggestions,
          * definitions, forecasts, or off-device Calendar address geocoding for Leave-by), or enabling immediate phone
-         * dialing. Notifications are read only with Android's notification access, which no backup carries.
+         * dialing. Notifications are read only with Android's notification access, which no backup carries. Each comes with
+         * the name its settings row shows, for telling the user which ones a restore left off.
          */
-        private val PRIVACY_OPT_IN_KEYS = setOf(
-            SettingsManager.APP_FUNCTIONS_SHARE_CONTACTS.name,
-            SettingsManager.APP_FUNCTIONS_SHARE_FILES.name,
-            SettingsManager.SEARCH_WEB.name,
-            SettingsManager.SMART_CLIPBOARD_SUGGESTIONS.name,
-            SettingsManager.SEARCH_WEB_SUGGESTIONS.name,
-            SettingsManager.LIVE_CURRENCY_RATES.name,
-            SettingsManager.AI_ANSWERS_ENABLED.name,
+        private val PRIVACY_OPT_INS: Map<SettingKey<Boolean>, String> = mapOf(
+            SettingsManager.APP_FUNCTIONS_SHARE_CONTACTS to "Share Contacts with Assistants",
+            SettingsManager.APP_FUNCTIONS_SHARE_FILES to "Share Files with Assistants",
+            SettingsManager.SEARCH_WEB to "Web Search",
+            SettingsManager.SMART_CLIPBOARD_SUGGESTIONS to "Smart Clipboard Suggestions",
+            SettingsManager.SEARCH_WEB_SUGGESTIONS to "Web Suggestions",
+            SettingsManager.LIVE_CURRENCY_RATES to "Live Currency Rates",
+            SettingsManager.AI_ANSWERS_ENABLED to "AI Answers",
             // Off-device Calendar event address geocoding and immediate phone dialing require explicit user opt-in.
-            SettingsManager.TODAY_LEAVE_BY.name,
-            SettingsManager.CONTACT_DIRECT_CALL.name,
+            SettingsManager.TODAY_LEAVE_BY to "Leave-By Time",
+            SettingsManager.CONTACT_DIRECT_CALL to "Direct Call",
             // Launch Portal's notification and floating button need permissions this phone may not have granted, and
             // the button draws over other apps; like the opt-ins above, only the user switches them on.
-            SettingsManager.NOTIFICATION_SHORTCUT.name,
-            SettingsManager.FLOATING_SEARCH_BUTTON.name,
+            SettingsManager.NOTIFICATION_SHORTCUT to "Notification Shortcut",
+            SettingsManager.FLOATING_SEARCH_BUTTON to "Floating Search Button",
             // Auto-starting voice listening on assistant invocation opens the microphone immediately; require user opt-in.
-            SettingsManager.ASSISTANT_STARTS_WITH_VOICE.name,
+            SettingsManager.ASSISTANT_STARTS_WITH_VOICE to "Start Assistant with Voice",
             // Retaining dismissed notifications in memory for 24h must never be silently re-enabled by a restored backup.
-            SettingsManager.RECALL_DISMISSED_NOTIFICATIONS.name
+            SettingsManager.RECALL_DISMISSED_NOTIFICATIONS to "Recall Dismissed Notifications"
         )
+        private val PRIVACY_OPT_IN_KEYS = PRIVACY_OPT_INS.keys.mapTo(HashSet()) { it.name }
 
         private fun isPrivacyOptInKey(key: String): Boolean =
             key in PRIVACY_OPT_IN_KEYS || SettingsManager.keyFor(key)?.name in PRIVACY_OPT_IN_KEYS
@@ -1026,6 +1028,13 @@ class BackupManager @Inject constructor(
         }
     }
 
+    /** What the last restore left as it was: switches on in the file but kept off here, and whether Discover failed. */
+    class RestoreNotes(val leftOff: List<String> = emptyList(), val discoverFailed: Boolean = false)
+
+    @Volatile
+    var lastRestoreNotes = RestoreNotes()
+        private set
+
     @android.annotation.SuppressLint("UseKtx") // Must inspect commit() boolean result to fail closed on disk write failure.
     private suspend fun restorePayload(payload: BackupContentPayload): Int = withContext(Dispatchers.IO) {
         var restoredCount = 0
@@ -1068,6 +1077,15 @@ class BackupManager @Inject constructor(
 
         fun hasKeyInParsedPrefs(setting: SettingKey<*>): Boolean =
             parsedPrefsJson != null && setting.allNames.any(parsedPrefsJson::has)
+
+        fun isOnInFile(setting: SettingKey<Boolean>): Boolean =
+            if (hasKeyInParsedPrefs(setting)) {
+                val name = setting.allNames.first { parsedPrefsJson?.has(it) == true }
+                parsedPrefsJson?.optJSONObject(name)?.optBoolean("value") == true
+            } else {
+                payload.preferencesMap.any { (k, v) -> BOOLEAN_SETTING_KEYS[k] == setting && v.toBooleanStrictOrNull() == true }
+            }
+        val leftOff = PRIVACY_OPT_INS.filterKeys { !sharedPrefs[it] && isOnInFile(it) }.values.toList()
 
         // 1. Restore all rich typed preferences from sharedPreferencesJson (Schema 2+)
         if (parsedPrefsJson != null) {
@@ -1255,10 +1273,12 @@ class BackupManager @Inject constructor(
         }
 
         // Discover's page and quick controls, when the file has them.
-        restoredCount += runCatching { discover.restore(payload.discoverJson) }.getOrElse {
+        val discoverParts = runCatching { discover.restore(payload.discoverJson) }.getOrElse {
             Log.w("BackupManager", "Discover could not be restored", it)
             0
         }
+        restoredCount += discoverParts
+        lastRestoreNotes = RestoreNotes(leftOff, discoverFailed = payload.discoverJson.isNotBlank() && discoverParts == 0)
 
         // 4. Restore Search History, after this phone's own searches: only what it lacks is added, in the room left, so
         // none of its own is moved or dropped.

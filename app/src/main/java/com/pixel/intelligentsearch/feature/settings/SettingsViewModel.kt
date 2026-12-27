@@ -27,7 +27,9 @@ class SettingsViewModel @Inject constructor(
     private val backupManager: dagger.Lazy<BackupManager>,
     private val strongBoxSecurityManager: dagger.Lazy<com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager>,
     private val corpusIndexManager: dagger.Lazy<com.pixel.intelligentsearch.core.search.CorpusIndexManager>,
-    private val nativeAppPredictionProvider: dagger.Lazy<com.pixel.intelligentsearch.core.system.NativeAppPredictionProvider>? = null
+    private val nativeAppPredictionProvider: dagger.Lazy<com.pixel.intelligentsearch.core.system.NativeAppPredictionProvider>? = null,
+    private val selectionMemory: dagger.Lazy<com.pixel.intelligentsearch.core.search.SelectionMemory>? = null,
+    private val searchCoordinator: dagger.Lazy<com.pixel.intelligentsearch.core.search.UnifiedSearchCoordinator>? = null
 ) : ViewModel() {
 
     constructor(
@@ -75,12 +77,15 @@ class SettingsViewModel @Inject constructor(
         corpusIndexManager.get().reindexContacts()
     }
 
+    /** Clears what Clear All in search does: the searches, what was typed before each pick, and earlier calculations. */
     fun clearSearchHistory() {
         nativeAppPredictionProvider?.get()?.clearContextSignals()
         viewModelScope.launch(Dispatchers.IO) {
             // A write can fail (storage full, say); that must not take the app down.
             try {
+                searchCoordinator?.get()?.calculatorMemory?.clear()
                 historyDao.get().clearHistory()
+                selectionMemory?.get()?.clearPicks()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 android.util.Log.w("IntelligentSearch", "Failed to clear search history", e)
@@ -147,6 +152,16 @@ class SettingsViewModel @Inject constructor(
             backupManager.get().importWithPasskeyKey(uri, key)
                 .onSuccess(onSuccess)
                 .onFailure { onError(it.localizedMessage ?: "Couldn’t restore the backup.") }
+        }
+    }
+
+    /** What to say once a restore is done: that it is, and anything it left as it was. */
+    fun restoredMessage(): String {
+        val notes = backupManager.get().lastRestoreNotes
+        return buildString {
+            append("Settings restored.")
+            if (notes.leftOff.isNotEmpty()) append(" Left off, turn on if you want: ${notes.leftOff.joinToString(", ")}.")
+            if (notes.discoverFailed) append(" Discover couldn’t be restored.")
         }
     }
 

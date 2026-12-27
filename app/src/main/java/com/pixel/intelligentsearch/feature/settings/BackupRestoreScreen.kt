@@ -246,7 +246,7 @@ internal fun BackupRestoreScreen(
                     if (restoredCount == 0) {
                         showStatus("Couldn’t save the restored settings. Check your storage and try again.", true)
                     } else {
-                        showStatus("Settings restored.", false)
+                        showStatus(viewModel.restoredMessage(), false)
                     }
                 },
                 onError = { err ->
@@ -455,7 +455,7 @@ internal fun BackupRestoreScreen(
                         if (restoredCount == 0) {
                             showStatus("Couldn’t save the restored settings. Check your storage and try again.", true)
                         } else {
-                            showStatus("Settings restored.", false)
+                            showStatus(viewModel.restoredMessage(), false)
                         }
                     },
                     onError = { err ->

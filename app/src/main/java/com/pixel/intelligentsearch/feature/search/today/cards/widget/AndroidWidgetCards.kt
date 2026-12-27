@@ -33,14 +33,12 @@ import com.pixel.intelligentsearch.feature.search.today.cards.AppCardData
 import com.pixel.intelligentsearch.feature.search.today.cards.AppCardState
 import com.pixel.intelligentsearch.feature.search.today.cards.WidgetCards
 import com.pixel.intelligentsearch.feature.search.today.cards.WidgetChoice
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -57,10 +55,6 @@ private const val READ_CAP_MS = 8_000L
 
 /** How long the reader stays after every card has a trusted read, for a widget's quick second update. */
 private const val GRACE_MS = 600L
-
-/** Why a provider is left off the Add card list after reading one of its widgets. */
-private const val STATIC = "static"
-private const val PICTURE = "picture"
 
 @SuppressLint("StaticFieldLeak") // the application context, which lives as long as the process
 @Volatile
@@ -303,19 +297,17 @@ internal class AndroidWidgetCards(
     private val state = MutableStateFlow<Map<Int, AppCardData>>(emptyMap())
     override val cards: StateFlow<Map<Int, AppCardData>> = state.asStateFlow()
 
-    // Cached widget picker choices, invalidated automatically when installed packages or learned verdicts change.
+    // Cached widget picker choices, invalidated automatically when installed packages change.
     private val packageEpoch = AtomicInteger(0)
     private val packageWatcherRegistered = AtomicBoolean(false)
     @Volatile
     private var packageWatcher: BroadcastReceiver? = null
     private val choicesCacheLock = Any()
     private var cachedChoicesEpoch = -1
-    private var cachedChoicesVerdicts: Set<String> = emptySet()
     private var cachedChoices: List<WidgetChoice>? = null
 
     // Everything below is touched on the worker thread only.
     private val records = HashMap<Int, CardRecord>()
-    private val verdicts = HashMap<String, String>()
     @Volatile
     private var connection: ServiceConnection? = null
     private var reader: Messenger? = null
@@ -334,12 +326,6 @@ internal class AndroidWidgetCards(
     override fun refresh(widgetIds: Collection<Int>) {
         val ids = widgetIds.toList()
         if (ids.isNotEmpty()) worker.post { refreshNow(ids) }
-    }
-
-    private suspend fun snapshotVerdicts(): Set<String> {
-        val snapshot = CompletableDeferred<Set<String>>()
-        if (!worker.post { snapshot.complete(verdicts.keys.toHashSet()) }) return emptySet()
-        return withTimeoutOrNull(2_000L) { snapshot.await() }.orEmpty()
     }
 
     private fun ensurePackageWatcherRegistered() {
@@ -373,18 +359,16 @@ internal class AndroidWidgetCards(
         synchronized(choicesCacheLock) {
             cachedChoices = null
             cachedChoicesEpoch = -1
-            cachedChoicesVerdicts = emptySet()
         }
     }
 
     override suspend fun choices(): List<WidgetChoice> {
         ensurePackageWatcherRegistered()
-        val excluded = snapshotVerdicts()
         val hiddenApps = SettingsManager.storedPrefs(app)[SettingsManager.HIDDEN_APPS]
         val epoch = packageEpoch.get()
         synchronized(choicesCacheLock) {
             val existing = cachedChoices
-            if (existing != null && cachedChoicesEpoch == epoch && cachedChoicesVerdicts == excluded) {
+            if (existing != null && cachedChoicesEpoch == epoch) {
                 return if (hiddenApps.isEmpty()) existing else existing.filterNot { it.packageName in hiddenApps }
             }
         }
@@ -399,7 +383,6 @@ internal class AndroidWidgetCards(
             for (info in providers) {
                 val pkg = info.provider.packageName
                 if (pkg == app.packageName) continue
-                if (info.provider.flattenToString() in excluded) continue
                 if (info.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN == 0) continue
                 if (info.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_SEARCHBOX != 0) continue
                 val simpleName = info.provider.className.substringAfterLast('.')
@@ -427,7 +410,6 @@ internal class AndroidWidgetCards(
             if (packageEpoch.get() == epoch) {
                 cachedChoices = computed
                 cachedChoicesEpoch = epoch
-                cachedChoicesVerdicts = excluded
             }
         }
         return if (hiddenApps.isEmpty()) computed else computed.filterNot { it.packageName in hiddenApps }
@@ -690,7 +672,6 @@ internal class AndroidWidgetCards(
                 val verdict = runCatching { ReadVerdict.valueOf(data.getString(KEY_VERDICT).orEmpty()) }.getOrNull() ?: return
                 val read = SnapCandidate(verdict, SnapCodec.decode(data.getString(KEY_MODEL)), data.getString(KEY_FP).orEmpty().take(16))
                 val record = records[id] ?: return
-                learn(record, read)
                 applyRead(record, read, System.currentTimeMillis())?.let {
                     records[id] = it
                     publish()
@@ -700,22 +681,6 @@ internal class AndroidWidgetCards(
             }
         }
         maybeDone()
-    }
-
-    /** Learns from [read] which providers to leave off the Add card list: those that never show more than a picture or their placeholder. */
-    private fun learn(record: CardRecord, read: SnapCandidate) {
-        val provider = record.provider
-        val before = verdicts[provider]
-        when {
-            read.verdict == ReadVerdict.GOOD -> verdicts.remove(provider)
-            record.data.model != null -> Unit
-            read.verdict == ReadVerdict.INITIAL -> verdicts[provider] = STATIC
-            read.verdict == ReadVerdict.PICTURE -> verdicts[provider] = PICTURE
-        }
-        if (verdicts[provider] != before) {
-            invalidateChoicesCache()
-            scheduleSave()
-        }
     }
 
     private fun sendRead(to: Messenger, ids: Collection<Int>) {
@@ -897,7 +862,6 @@ internal class AndroidWidgetCards(
                 records.putIfAbsent(record.data.widgetId, record)
             }
         }
-        json.optJSONObject("verdicts")?.let { v -> v.keys().forEach { k -> v.optString(k).takeIf { it == STATIC || it == PICTURE }?.let { verdicts[k] = it } } }
         // What was read from an app uninstalled since goes now, not when Discover next opens.
         val pm = app.packageManager
         var dropped = false
@@ -916,7 +880,6 @@ internal class AndroidWidgetCards(
         val json = JSONObject()
             .put("v", 1)
             .put("cards", JSONArray().apply { records.values.forEach { put(encodeRecord(it)) } })
-            .put("verdicts", JSONObject().apply { verdicts.forEach { (k, v) -> put(k, v) } })
         val tmp = File(cacheFile.parentFile, cacheFile.name + ".tmp")
         try {
             tmp.writeText(json.toString())

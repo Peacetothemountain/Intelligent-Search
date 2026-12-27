@@ -3,8 +3,6 @@ package com.pixel.intelligentsearch.feature.search.today.cards.grid
 import android.annotation.SuppressLint
 import android.content.Context
 import androidx.core.content.edit
-import com.pixel.intelligentsearch.core.data.SettingsManager
-import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import com.pixel.intelligentsearch.feature.search.today.cards.CARD_SHAPES
 import com.pixel.intelligentsearch.feature.search.today.cards.CardKind
 import com.pixel.intelligentsearch.feature.search.today.cards.CardForm
@@ -341,14 +339,13 @@ internal class CardLayoutStore(context: Context) {
 
     /**
      * Atomically restores Discover's primary layout and/or Day Modes from backup under [writeLock] + [lock],
-     * reading all existing local APP/SITE cards across ALL modes BEFORE mutating, sanitizing against
-     * [allowLocalSiteCards], disabling stale Day Modes when restoring a layout-only pre-Day-Modes backup,
+     * reading all existing local APP/SITE cards across ALL modes BEFORE mutating, leaving out websites not already on
+     * this phone, disabling stale Day Modes when restoring a layout-only pre-Day-Modes backup,
      * committing synchronously, and returning `(restoredParts, siteUrlsToEvict)`.
      */
     internal fun restoreBackupAtomically(
         parsedLayout: DiscoverLayout?,
-        parsedDayModes: DecodedDayModes?,
-        allowLocalSiteCards: Boolean
+        parsedDayModes: DecodedDayModes?
     ): Pair<Int, List<String>> {
         if (parsedLayout == null && parsedDayModes == null) return 0 to emptyList()
         synchronized(writeLock) {
@@ -369,10 +366,8 @@ internal class CardLayoutStore(context: Context) {
                             localAppCardsByWidgetId.putIfAbsent(card.widgetId, card)
                         } else if (card.kind == CardKind.SITE && !card.url.isNullOrBlank()) {
                             priorRawSiteUrls += card.url
-                            if (allowLocalSiteCards) {
-                                localSiteUrls += (normalizeSiteAddress(card.url) as? SiteAddressResult.Ok)?.address?.url
-                                    ?: card.url
-                            }
+                            localSiteUrls += (normalizeSiteAddress(card.url) as? SiteAddressResult.Ok)?.address?.url
+                                ?: card.url
                         }
                     }
                 }
@@ -387,11 +382,9 @@ internal class CardLayoutStore(context: Context) {
                     val clean = lay.cards.mapNotNull { card ->
                         when (card.kind) {
                             CardKind.APP -> null
-                            CardKind.SITE -> if (allowLocalSiteCards) {
-                                (normalizeSiteAddress(card.url.orEmpty()) as? SiteAddressResult.Ok)
-                                    ?.takeIf { it.address.url in localSiteUrls }
-                                    ?.let { card.copy(url = it.address.url) }
-                            } else null
+                            CardKind.SITE -> (normalizeSiteAddress(card.url.orEmpty()) as? SiteAddressResult.Ok)
+                                ?.takeIf { it.address.url in localSiteUrls }
+                                ?.let { card.copy(url = it.address.url) }
                             else -> card
                         }
                     }
@@ -593,19 +586,14 @@ internal fun layoutForBackup(context: Context): String? {
  * any saved layout is ([decodeLayout]). App cards in the file are left out and this phone's own app cards stay, after
  * the restored ones.
  *
- * Website cards ([CardKind.SITE]) are stripped whenever [allowLocalSiteCards] is false (Tor is selected or Web search
- * is off). Even when [allowLocalSiteCards] is true, unconsented external website URLs from a backup are never silently
- * planted onto this phone: a [CardKind.SITE] entry is restored only if its normalized URL was already present on this
+ * Unconsented external website URLs from a backup are never silently planted onto this phone: a [CardKind.SITE] entry is restored only if its normalized URL was already present on this
  * phone, preserving the user's own already-added sites while blocking third-party background HTTPS beacon injection.
+ * That holds with Tor selected or Web search off too: a kept card fetches nothing until websites may be read again.
  * Website cards that do not remain after restore are forgotten from the local site cache.
  *
  * Returns false, and nothing changed, when [json] isn't a layout or is one a newer version made.
  */
-internal fun restoreLayout(
-    context: Context,
-    json: String,
-    allowLocalSiteCards: Boolean = NetworkPolicy.siteBlock(SettingsManager.storedPrefs(context)) == null
-): Boolean {
+internal fun restoreLayout(context: Context, json: String): Boolean {
     if (json.isBlank() || json.length > MAX_BACKUP_LAYOUT) return false
     val root = runCatching { JSONObject(json) }.getOrNull() ?: return false
     if (root.optJSONArray("cards") == null) return false
@@ -615,27 +603,19 @@ internal fun restoreLayout(
     val candidateCards = restored.cards.mapNotNull { card ->
         when (card.kind) {
             CardKind.APP -> null
-            CardKind.SITE -> if (allowLocalSiteCards) {
-                (normalizeSiteAddress(card.url.orEmpty()) as? SiteAddressResult.Ok)?.let { card.copy(url = it.address.url) }
-            } else {
-                null
-            }
+            CardKind.SITE -> (normalizeSiteAddress(card.url.orEmpty()) as? SiteAddressResult.Ok)?.let { card.copy(url = it.address.url) }
             else -> card
         }
     }
     val sites = AndroidSiteCards.get(context)
     val urlsToRemove = ArrayList<String>()
     cardLayoutStore(context).editAndCommit { current ->
-        val localSiteUrls = if (allowLocalSiteCards) {
-            current.cards.mapNotNullTo(HashSet()) { card ->
-                if (card.kind == CardKind.SITE) {
-                    (normalizeSiteAddress(card.url.orEmpty()) as? SiteAddressResult.Ok)?.address?.url ?: card.url
-                } else {
-                    null
-                }
+        val localSiteUrls = current.cards.mapNotNullTo(HashSet()) { card ->
+            if (card.kind == CardKind.SITE) {
+                (normalizeSiteAddress(card.url.orEmpty()) as? SiteAddressResult.Ok)?.address?.url ?: card.url
+            } else {
+                null
             }
-        } else {
-            emptySet()
         }
         val cards = candidateCards.filter { card ->
             card.kind != CardKind.SITE || (card.url != null && card.url in localSiteUrls)
@@ -703,8 +683,7 @@ private fun decodeDayModesBlob(json: String?): DecodedDayModes? {
 internal fun restoreDiscoverLayouts(
     context: Context,
     layoutJson: String?,
-    dayModesJson: String?,
-    allowLocalSiteCards: Boolean = NetworkPolicy.siteBlock(SettingsManager.storedPrefs(context)) == null
+    dayModesJson: String?
 ): Int {
     val parsedLayout = layoutJson?.takeIf { it.isNotBlank() && it.length <= MAX_BACKUP_LAYOUT }?.let { raw ->
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return@let null
@@ -717,8 +696,7 @@ internal fun restoreDiscoverLayouts(
 
     val (restoredParts, urlsToRemove) = cardLayoutStore(context).restoreBackupAtomically(
         parsedLayout = parsedLayout,
-        parsedDayModes = parsedDayModes,
-        allowLocalSiteCards = allowLocalSiteCards
+        parsedDayModes = parsedDayModes
     )
     if (urlsToRemove.isNotEmpty()) {
         val sites = AndroidSiteCards.get(context)
@@ -741,16 +719,8 @@ internal fun dayModesForBackup(context: Context): String? {
  * Restores Discover Day Modes from backup JSON with the exact same APP-widget exclusion and
  * anti-beacon SITE-URL allowlist applied to every saved mode layout.
  */
-internal fun restoreDayModes(
-    context: Context,
-    json: String,
-    allowLocalSiteCards: Boolean = NetworkPolicy.siteBlock(SettingsManager.storedPrefs(context)) == null
-): Boolean = restoreDiscoverLayouts(
-    context = context,
-    layoutJson = null,
-    dayModesJson = json,
-    allowLocalSiteCards = allowLocalSiteCards
-) > 0
+internal fun restoreDayModes(context: Context, json: String): Boolean =
+    restoreDiscoverLayouts(context = context, layoutJson = null, dayModesJson = json) > 0
 
 /** A new id for one of the user's own cards, unique for the card's life. */
 internal fun newCardId(): String = "card-" + UUID.randomUUID().toString()

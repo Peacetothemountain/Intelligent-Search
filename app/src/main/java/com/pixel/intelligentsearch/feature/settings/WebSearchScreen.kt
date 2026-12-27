@@ -36,7 +36,8 @@ import kotlinx.coroutines.withContext
 fun WebSearchScreen(
     prefs: SharedPreferences,
     onBack: () -> Unit,
-    onNavigate: (com.pixel.intelligentsearch.core.navigation.Route) -> Unit = {}
+    onNavigate: (com.pixel.intelligentsearch.core.navigation.Route) -> Unit = {},
+    onClearHistory: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -236,6 +237,9 @@ fun WebSearchScreen(
                     )
                 }
                 item {
+                    ClearSearchHistoryRow(onClear = onClearHistory)
+                }
+                item {
                     AiAnswersRow(onOpen = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.AiAnswers) })
                 }
                 item {
@@ -250,6 +254,44 @@ fun WebSearchScreen(
             WebQuickShortcutsCard()
         }
         }
+    }
+}
+
+/** Deletes the searches kept on this phone, once confirmed. Turning Search History off only stops new ones. */
+@Composable
+private fun ClearSearchHistoryRow(onClear: () -> Unit) {
+    val context = LocalContext.current
+    var confirming by remember { mutableStateOf(false) }
+    SettingsRow(
+        title = "Clear Search History",
+        subtitle = "Delete the Searches Kept on This Phone.",
+        icon = Symbols.Outlined.Delete,
+        onClick = { confirming = true },
+        showDivider = false,
+        showChevron = false
+    )
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
+            title = { Text("Clear Search History?") },
+            text = {
+                Text(
+                    "Your recent searches and earlier calculations will be deleted from this phone. This can’t be undone.",
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirming = false
+                    onClear()
+                    android.widget.Toast.makeText(context, "Search history cleared.", android.widget.Toast.LENGTH_SHORT).show()
+                }) { Text("Clear") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 

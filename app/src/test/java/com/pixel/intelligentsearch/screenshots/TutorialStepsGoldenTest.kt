@@ -86,9 +86,9 @@ class TutorialStepsGoldenTest(private val name: String, private val step: Int, p
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0} dark={3}")
         fun parameters(): List<Array<Any>> = listOf(
-            Triple("discover", 3, false),
-            Triple("discover_on", 3, true),
-            Triple("answers", 2, false)
+            Triple("discover", 4, false),
+            Triple("discover_on", 4, true),
+            Triple("answers", 3, false)
         ).flatMap { (name, step, on) -> listOf(arrayOf<Any>(name, step, on, false), arrayOf<Any>(name, step, on, true)) }
     }
 }

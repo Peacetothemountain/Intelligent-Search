@@ -386,7 +386,7 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     var imageText by rememberSetting(SettingsManager.FILES_IMAGE_TEXT)
                     SettingsRowToggle(
                         title = "Search Text in Images",
-                        subtitle = "Find Screenshots and Photos by the Words in Them. Read on Your Phone by Google Play Services, Which Sends Google Usage Statistics but Never Your Images.",
+                        subtitle = "Find Screenshots and Photos by Text. Google Play Services Reads It on Your Phone and Sends Google Usage Statistics. Images Never Leave Your Phone.",
                         icon = Symbols.Filled.ImageSearch,
                         isChecked = imageText,
                         onCheckedChange = { enabled ->
@@ -404,12 +404,12 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                                     ImageTextReader.Readiness.DOWNLOADING -> withContext(Dispatchers.Main) {
                                         // The idle indexing job picks the images up once the download is in.
                                         if (imageText) {
-                                            Toast.makeText(app, "Google Play services is still downloading its text reader. Your images will be searchable later.", Toast.LENGTH_LONG).show()
+                                            Toast.makeText(app, "Google Play services is downloading the text reader. Images will be searchable later.", Toast.LENGTH_LONG).show()
                                         }
                                     }
                                     ImageTextReader.Readiness.UNAVAILABLE -> withContext(Dispatchers.Main) {
                                         imageText = false
-                                        Toast.makeText(app, "This phone can't read text in images. It needs Google Play services.", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(app, "Can't read text in images. Google Play services is unavailable.", Toast.LENGTH_LONG).show()
                                     }
                                 }
                             }

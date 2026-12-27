@@ -15,7 +15,11 @@ internal object ChainedActions {
 
     private val JOINER = Regex("(?:\\s*,\\s*|\\s+)(?:and then|and|then)\\s+|\\s*,\\s+", RegexOption.IGNORE_CASE)
 
+    /** A word every timer or alarm is asked for with. Without one, "cats and dogs" isn't read again at each "and". */
+    private val LEAD_WORD = Regex("timer|alarm|wake me", RegexOption.IGNORE_CASE)
+
     fun parse(query: String, parse: (String) -> ParsedIntent?): Chain? {
+        if (!LEAD_WORD.containsMatchIn(query)) return null
         if (',' !in query && !query.contains(" and ", ignoreCase = true) && !query.contains(" then ", ignoreCase = true)) return null
         return JOINER.findAll(query).mapNotNull { joiner ->
             val first = parse(query.substring(0, joiner.range.first))?.takeIf(::mayLead) ?: return@mapNotNull null

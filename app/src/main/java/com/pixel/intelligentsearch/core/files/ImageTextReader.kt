@@ -93,8 +93,10 @@ object ImageTextReader {
         /** The text in [file], empty when it has none or can't be decoded; null when reading failed and is worth retrying. */
         suspend fun read(file: FileItem): String? = withContext(Dispatchers.IO) {
             val bitmap = decode(context, file) ?: return@withContext ""
-            // Not recycled on cancellation: the recognizer may still be reading it, and it is collected once let go.
-            guarded(null) { recognizer.process(InputImage.fromBitmap(bitmap, 0)).await().text.trim().take(MAX_CHARS) }
+            val text = guarded(null) { recognizer.process(InputImage.fromBitmap(bitmap, 0)).await().text.trim().take(MAX_CHARS) }
+            // Not reached on cancellation: the recognizer may still be reading it, and it is collected once let go.
+            bitmap.recycle()
+            text
         }
 
         override fun close() = recognizer.close()

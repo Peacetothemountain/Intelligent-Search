@@ -145,6 +145,8 @@ class FileContentIndex @Inject constructor(
                     if (extractedCount >= maxFilesToExtract) break
                     if (android.os.SystemClock.elapsedRealtime() - startedAt > timeBudgetMs) break
 
+                    // Unchanged since it was read: no need to ask its provider about it.
+                    if (file.lastModifiedMs > 0L && existingMeta[file.uri]?.first == file.lastModifiedMs) continue
                     val (sizeBytes, liveModifiedMs) = queryFileMetadata(file.uri)
                     if (sizeBytes < 0L) continue
                     val isImage = ImageTextReader.isImage(file)

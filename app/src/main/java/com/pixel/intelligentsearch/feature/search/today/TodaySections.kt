@@ -471,7 +471,7 @@ internal fun WeatherRetryCard(onRetry: () -> Unit, modifier: Modifier = Modifier
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                "Couldn't load the forecast. Check your connection and that Location is on, then try again.",
+                "Couldn't load the forecast. Check your connection or Location.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f)

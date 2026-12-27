@@ -64,7 +64,7 @@ private const val TYPE_LETTER_MS = 62L
 /** How long the typing must rest before what it found shows, so a result doesn't change with every letter. */
 private const val TYPING_RESTS_MS = 350L
 
-/** What a search typed on the tour's first step found: [query] as typed and, in [outcome], what search does with it. */
+/** What a search typed on the tour's Try It step found: [query] as typed and, in [outcome], what search does with it. */
 internal data class TryItResult(val query: String, val outcome: String, val icon: ImageVector, val app: AppItem? = null)
 
 /** The searches the step offers: an app (Photos, or one this phone has), a tip and a timer. */
@@ -85,8 +85,11 @@ internal fun tryItResult(state: SearchUiState, bestMatch: Any?, provider: String
     }
     (state.miniInstrument as? SearchMiniInstrument.TipSplit)?.let {
         val tip = it.billAmount * it.initialTipPercent / 100.0
+        val ways = it.initialSplitWays
+        val total = it.billAmount + tip
         val money = { value: Double -> formatMoney(it.currencySymbol, value) }
-        return result("${money(tip)} · Total ${money(it.billAmount + tip)}", Symbols.Filled.Calculate)
+        val first = if (ways > 1) "${money(total / ways)} per person" else money(tip)
+        return result("$first · Total ${money(total)}", Symbols.Filled.Calculate)
     }
     state.mathResult?.let { return result("= $it", Symbols.Filled.Calculate) }
     when (val live = state.liveAnswer?.takeIf { it.query == state.query }) {
@@ -96,17 +99,17 @@ internal fun tryItResult(state: SearchUiState, bestMatch: Any?, provider: String
         else -> Unit
     }
     when (bestMatch) {
-        is AppItem -> return result(if (query.endsWith(" app")) "Opens the app itself" else "Opens ${bestMatch.name}", Symbols.Filled.Search, bestMatch)
+        is AppItem -> return result("Opens ${bestMatch.name}", Symbols.Filled.Search, bestMatch)
         is ContactItem -> return result("${bestMatch.name}, in your contacts", Symbols.Filled.Call)
         is FileItem -> return result("${bestMatch.name}, in your files", Symbols.Filled.Search)
     }
     state.instantAnswer?.let { return result(it.title, Symbols.Filled.Search) }
-    state.androidSettings.firstOrNull()?.let { return result("Opens ${it.title} in Android Settings", Symbols.Filled.Search) }
+    state.androidSettings.firstOrNull()?.let { return result("Opens ${it.title} in Settings", Symbols.Filled.Search) }
     return result("Search $provider for “$query”", Symbols.Filled.Search)
 }
 
 /**
- * The tour's first step at work: tapping an example types it into the real search bar, and what search really found
+ * The tour's Try It step at work: tapping an example types it into the real search bar, and what search really found
  * for it shows here. Typing something else in the bar works the same way.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -157,7 +160,7 @@ internal fun TutorialTryIt(
                 ) {
                     TryItRow(found, iconPack)
                     Text(
-                        "That's it. It works like this everywhere.",
+                        "That's it. Try another, or tap Next.",
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp)

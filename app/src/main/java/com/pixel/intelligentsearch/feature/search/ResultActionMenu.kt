@@ -59,6 +59,8 @@ import com.pixel.intelligentsearch.core.search.AndroidSettingResult
 import com.pixel.intelligentsearch.core.search.AndroidSettingsSearch
 import com.pixel.intelligentsearch.core.search.ResultKeys
 import com.pixel.intelligentsearch.core.search.ResultShortcuts
+import com.pixel.intelligentsearch.core.search.ScopedQuery
+import com.pixel.intelligentsearch.core.search.SearchScope
 import com.pixel.intelligentsearch.core.util.findActivity
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore
 import com.pixel.intelligentsearch.feature.search.today.hasSavedSearch
@@ -104,12 +106,15 @@ internal sealed interface ResultMenuTarget {
     }
 }
 
-/** The search a menu can pin to Discover: the past search it is for, or the one ([query]) that found its file. */
+/**
+ * The search a menu can pin to Discover: the past search it is for, or the one ([query]) that found its file. Not one
+ * limited to something else ("@jo"), as the card lists files.
+ */
 private fun ResultMenuTarget.search(query: String): String? = when (this) {
     is ResultMenuTarget.History -> this.query
     is ResultMenuTarget.File -> query
     else -> null
-}?.takeIf { it.isNotBlank() }
+}?.takeIf { it.isNotBlank() && (ScopedQuery.parse(it, shortcutTrigger = null)?.scope ?: SearchScope.FILES) == SearchScope.FILES }
 
 /** One thing a long-press menu can do, with its Title Case label and outlined icon. */
 internal enum class ResultCommand(val label: String, val icon: ImageVector) {

@@ -2,6 +2,7 @@ package com.pixel.intelligentsearch.baselineprofile
 
 import android.content.ComponentName
 import android.content.Intent
+import android.graphics.Rect
 import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
@@ -18,6 +19,21 @@ fun MacrobenchmarkScope.openOverlay() {
     )
 }
 
+/** Opens the search overlay out of a bar on the home screen: a full-width pill near the top, as the launcher reports it. */
+fun MacrobenchmarkScope.openOverlayFromBar() {
+    val width = device.displayWidth
+    startActivityAndWait(
+        Intent("com.android.launcher3.action.SEARCH")
+            .setPackage(TARGET_PACKAGE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            .putExtra("com.pixel.intelligentsearch.extra.BAR_SHAPE", intArrayOf(0, 28, 0))
+            .apply { sourceBounds = Rect(width / 16, 600, width * 15 / 16, 760) }
+    )
+    device.waitForIdle()
+    device.pressBack()
+    device.waitForIdle()
+}
+
 /** Opens the Discover page directly via its exported launcher entry point (`DiscoverActivity`). */
 fun MacrobenchmarkScope.openDiscover() {
     startActivityAndWait(
@@ -30,7 +46,7 @@ fun MacrobenchmarkScope.openDiscover() {
 /** The first thing people do in the overlay: type, see results appear, then clear the field. */
 fun MacrobenchmarkScope.typeAQuery() {
     val field = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 5_000) ?: return
-    for (query in listOf("ca", "cal", "12*4")) {
+    for (query in listOf("ca", "cal", "12*4", "timer 5 min and alarm 7am")) {
         field.text = query
         device.waitForIdle()
     }
@@ -50,6 +66,19 @@ private fun MacrobenchmarkScope.flingVertical() {
                 list.fling(dir)
             }
         }
+        device.waitForIdle()
+    }
+}
+
+/** Opens and closes the rows under Search Behavior's More Options, the last row of its page. */
+private fun MacrobenchmarkScope.openMoreOptions() {
+    runCatching {
+        device.findObject(By.scrollable(true))?.fling(Direction.DOWN)
+        device.waitForIdle()
+        device.findObject(By.text("More Options"))?.click()
+        device.waitForIdle()
+        flingVertical()
+        device.findObject(By.scrollable(true))?.scrollUntil(Direction.DOWN, Until.findObject(By.text("More Options")))?.click()
         device.waitForIdle()
     }
 }
@@ -76,6 +105,7 @@ fun MacrobenchmarkScope.browseSettings() {
         // Wait for the transition to settle and re-query the scrollable node before each fling so a
         // recomposition or retiring page node cannot trigger StaleObjectException.
         flingVertical()
+        if (title == "Search Behavior") openMoreOptions()
         device.pressBack()
         device.wait(Until.hasObject(By.text(SETTINGS_PAGES.first())), 5_000)
     }

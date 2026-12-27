@@ -287,7 +287,7 @@ fun TutorialSpotlightOverlay(
     val cardBoundsState = rememberUpdatedState(cardBounds)
     val barTapState = rememberUpdatedState(onBarTap)
     // Only the bar's text takes the tap: the buttons at its ends lead out of the tour.
-    val typingRect = TutorialManager.targetStates[1]?.rect?.takeIf { stepInfo.tryIt }?.translate(-overlayRootOffset.x, -overlayRootOffset.y)
+    val typingRect = TutorialManager.targetStates[TutorialManager.SEARCH_BAR_STEP]?.rect?.takeIf { stepInfo.tryIt }?.translate(-overlayRootOffset.x, -overlayRootOffset.y)
     val typingRectState = rememberUpdatedState(typingRect)
 
     // Edge-to-edge safe drawing insets for Android 15/16/17 (compileSdk 37)
@@ -554,7 +554,7 @@ fun TutorialSpotlightOverlay(
 
         val shortWindow = maxHeight < SHORT_WINDOW_HEIGHT
         // The search bar's top edge (px), when it is on this screen and at its bottom: the card keeps clear of it.
-        val barTop = if (spotlight || !prefs[SettingsManager.BOTTOM_SEARCH]) null else TutorialManager.targetStates[1]?.rect?.top?.minus(overlayRootOffset.y)
+        val barTop = if (spotlight || !prefs[SettingsManager.BOTTOM_SEARCH]) null else TutorialManager.targetStates[TutorialManager.SEARCH_BAR_STEP]?.rect?.top?.minus(overlayRootOffset.y)
         val topPadding = (statusBarTopPadding + 16.dp).coerceAtLeast(16.dp)
         val bottomPadding = run {
             val resting = navBarBottomPadding + if (shortWindow) 24.dp + 64.dp else CARD_BOTTOM_ROOM

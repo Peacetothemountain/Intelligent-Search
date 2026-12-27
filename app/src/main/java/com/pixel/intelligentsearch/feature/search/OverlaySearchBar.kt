@@ -299,7 +299,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
         val barRowContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier
-                .tutorialTarget(1, prefs)
+                .tutorialTarget(TutorialManager.SEARCH_BAR_STEP, prefs)
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 8.dp)
                 .graphicsLayer {

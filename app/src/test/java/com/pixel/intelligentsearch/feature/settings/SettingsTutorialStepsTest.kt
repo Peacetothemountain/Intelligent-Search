@@ -25,22 +25,22 @@ class SettingsTutorialStepsTest {
 
     @Test
     fun titlesUseTitleCase() {
-        assertEquals("Just Type It", overlaySteps.getValue(2).title)
-        assertEquals("Discover", overlaySteps.getValue(3).title)
+        assertEquals("Just Type It", overlaySteps.getValue(3).title)
+        assertEquals("Discover", overlaySteps.getValue(4).title)
         assertEquals("Gallery", steps.getValue(TutorialManager.GALLERY_STEP).title)
         assertEquals("Wellbeing", steps.getValue(TutorialManager.WELLBEING_STEP).title)
     }
 
     @Test
     fun eachStepPlaysThePartOfTheAppItNames() {
-        assertEquals(TutorialDemo.Discover, overlaySteps.getValue(3).demo)
-        assertEquals(TutorialDemo.Answers, overlaySteps.getValue(2).demo)
+        assertEquals(TutorialDemo.Discover, overlaySteps.getValue(4).demo)
+        assertEquals(TutorialDemo.Answers, overlaySteps.getValue(3).demo)
     }
 
     /** The words Just Type It quotes are words its demo types, so what is read is what is seen. */
     @Test
     fun justTypeItQuotesAnExampleItsDemoTypes() {
-        val quoted = Regex("\"([^\"]+)\"").find(overlaySteps.getValue(2).text)!!.groupValues[1]
+        val quoted = Regex("\"([^\"]+)\"").find(overlaySteps.getValue(3).text)!!.groupValues[1]
         assertTrue(quoted, quoted in ANSWER_EXAMPLES)
     }
     @Test

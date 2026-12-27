@@ -745,7 +745,7 @@ internal fun NaturalCardBody(
             preloadedBattery = state.batteryState.value,
             usePreloadedBattery = true
         )
-        CardKind.LEFT_OFF -> LeftOff(state.recentSearches.take(6), onSearch)
+        CardKind.LEFT_OFF -> LeftOff(remember(state.recentSearches) { state.recentSearches.take(6) }, onSearch)
         CardKind.WORD -> WordOfTheDay(state.word, onSearch, onNextWord = { state.wordOffset++ })
         CardKind.YEAR -> state.countdown?.let { CountdownCard(it) }
         CardKind.TOMORROW -> Tomorrow(state.today.plusDays(1), state.alarmTomorrow?.triggerAt, state.tomorrowWeather, state.tomorrowEvent)

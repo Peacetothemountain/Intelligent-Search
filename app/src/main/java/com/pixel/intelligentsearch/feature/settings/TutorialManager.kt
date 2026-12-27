@@ -25,16 +25,21 @@ class TargetState {
 }
 
 object TutorialManager {
-    const val TOTAL_STEPS = 7
+    const val TOTAL_STEPS = 8
+
+    /** On the search screen: the user searches for something of their own. */
+    const val TRY_IT_STEP = 1
+    /** On the search screen: the search bar pointed at. */
+    const val SEARCH_BAR_STEP = 2
 
     /** On the search screen: the Settings button ringed, Next opening Settings. */
-    const val SETTINGS_BUTTON_STEP = 4
+    const val SETTINGS_BUTTON_STEP = 5
     /** The first step shown over Settings: the overlay's Settings step opens Settings for it. */
-    const val FIRST_SETTINGS_STEP = 5
+    const val FIRST_SETTINGS_STEP = 6
     /** Over Settings' Gallery tab, the swatch fan in the spotlight. */
-    const val GALLERY_STEP = 5
+    const val GALLERY_STEP = 6
     /** Over Settings' Wellbeing tab, today's screen time (or the card that turns usage access on) in the spotlight. */
-    const val WELLBEING_STEP = 6
+    const val WELLBEING_STEP = 7
 
     /** The step showing over Settings right now, or null: Gallery and Wellbeing mark their spotlit part only then. */
     var liveStep by mutableStateOf<Int?>(null)

@@ -1991,7 +1991,7 @@ private fun BoxScope.SearchOverlayAuxiliaryLayers(
     if (session.showTutorial) {
         val focusManager = LocalFocusManager.current
         val keyboardController = LocalSoftwareKeyboardController.current
-        // What was searched for on the first step goes with it.
+        // What was searched for on the Try It step goes with it.
         val clearTried = {
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
@@ -2018,7 +2018,7 @@ private fun BoxScope.SearchOverlayAuxiliaryLayers(
                     awaitResults = viewModel::awaitSearch,
                     onType = {
                         // Not a letter still on its way as the step was left.
-                        if (session.showTutorial && prefs[SettingsManager.TUTORIAL_STEP] == 0) {
+                        if (session.showTutorial && prefs[SettingsManager.TUTORIAL_STEP] == TutorialManager.TRY_IT_STEP) {
                             ui.textFieldValue = it
                             viewModel.onQueryChanged(it.text)
                         }
@@ -2032,7 +2032,7 @@ private fun BoxScope.SearchOverlayAuxiliaryLayers(
                 keyboardController?.show()
             },
             onStepAdvance = { step ->
-                if (step == 1) clearTried()
+                if (step == TutorialManager.SEARCH_BAR_STEP) clearTried()
                 if (step == TutorialManager.FIRST_SETTINGS_STEP) onOpenSettings("main")
             }
         )

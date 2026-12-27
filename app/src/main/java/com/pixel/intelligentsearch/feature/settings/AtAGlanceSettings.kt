@@ -163,7 +163,7 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
                 showDivider = false
             )
         }
-        if (part.more) attached(visible = enabled) {
+        val cards: SettingsSegmentScope.() -> Unit = {
             item {
                 SettingsRowToggle(
                     title = "Timers and Stopwatches",
@@ -282,6 +282,8 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
                 }
             }
         }
+        // Under More Options there is no switch above them to come out of.
+        if (part == SettingsPart.MORE) cards() else if (part.more) attached(visible = enabled, cards)
     }
 }
 

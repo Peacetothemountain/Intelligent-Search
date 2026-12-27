@@ -426,7 +426,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "enter_first_app",
             title = "Enter Opens the First App",
-            subtitle = "Enter Opens the First App in the Results Instead of Searching the Web.",
+            subtitle = "With No Best Match, Open the First App Instead of the Web.",
             section = "Search Behavior › Keyboard",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Keyboard,

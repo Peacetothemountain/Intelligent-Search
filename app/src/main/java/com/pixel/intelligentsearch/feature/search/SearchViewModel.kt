@@ -1939,7 +1939,7 @@ class SearchViewModel @Inject constructor(
      */
     private fun chainedRow(first: DirectAction, next: DirectAction): DirectAction = first.copy(
         title = "${first.title}, Then ${next.title}",
-        subtitle = if (first.iconType == "alarm") "${first.subtitle}, then ${next.subtitle}" else next.subtitle,
+        subtitle = if (first.iconType == "alarm") "${first.subtitle} · ${next.subtitle}" else next.subtitle,
         intent = first.intent?.let { android.content.Intent(it).putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true) },
         then = next
     )

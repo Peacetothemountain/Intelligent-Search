@@ -37,6 +37,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -80,7 +81,11 @@ internal class ResultPlace {
 /** What a [GrowingCard]'s content fades in with, and how it closes the card. */
 internal class GrowingCardScope(private val progress: () -> Float, val close: () -> Unit) {
     /** What the row it grew from doesn't show: it comes in once the card has room for it. */
-    fun Modifier.arrives(): Modifier = graphicsLayer { alpha = ((progress() - 0.3f) / 0.6f).coerceIn(0f, 1f) }
+    fun Modifier.arrives(): Modifier = graphicsLayer {
+        alpha = ((progress() - 0.3f) / 0.6f).coerceIn(0f, 1f)
+        // Its height changes as the preview loads: no new offscreen buffer for each.
+        compositingStrategy = CompositingStrategy.ModulateAlpha
+    }
 }
 
 /**

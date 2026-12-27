@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.IntSize
 
 /**
@@ -205,5 +206,25 @@ object ExpressiveMotionTokens {
 
         val exit: ExitTransition =
             shrinkVertically(tween(COLLAPSE_MILLIS, easing = EmphasizedAccelerate)) + fadeOut(tween(FADE_OUT_MILLIS))
+
+        /** Ends the height's last few pixels, which nobody sees and each of which would lay the whole block out again. */
+        private val BlockThreshold = IntSize(4, 4)
+
+        /**
+         * [enter] for several cards at once. The rows stay in place and show from the top down: slid out from behind
+         * their switch as one row is, a block taller than the screen would race past, its last rows first.
+         */
+        val blockEnter: EnterTransition =
+            expandVertically(
+                spring(dampingRatio = 1f, stiffness = EXPAND_STIFFNESS, visibilityThreshold = BlockThreshold),
+                expandFrom = Alignment.Top
+            ) + fadeIn(tween(FADE_IN_MILLIS, delayMillis = FADE_IN_DELAY_MILLIS))
+
+        /** [exit] for several cards at once: a page scrolled down to them glides back rather than stopping short. */
+        val blockExit: ExitTransition =
+            shrinkVertically(
+                spring(dampingRatio = 1f, stiffness = EXPAND_STIFFNESS, visibilityThreshold = BlockThreshold),
+                shrinkTowards = Alignment.Top
+            ) + fadeOut(tween(FADE_OUT_MILLIS))
     }
 }

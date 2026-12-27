@@ -37,6 +37,8 @@ class OverlayBaselineProfileGenerator {
     @Test
     fun overlayTyping() = rule.collect(packageName = TARGET_PACKAGE, includeInStartupProfile = false) {
         pressHome()
+        openOverlayFromBar()
+        pressHome()
         openOverlay()
         typeAQuery()
     }

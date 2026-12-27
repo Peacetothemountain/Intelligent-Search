@@ -727,13 +727,6 @@ internal fun dayModesForBackup(context: Context): String? {
     return encodeDayModesBlob(decoded.config, stripped)
 }
 
-/**
- * Restores Discover Day Modes from backup JSON with the exact same APP-widget exclusion and
- * anti-beacon SITE-URL allowlist applied to every saved mode layout.
- */
-internal fun restoreDayModes(context: Context, json: String): Boolean =
-    restoreDiscoverLayouts(context = context, layoutJson = null, dayModesJson = json) > 0
-
 /** A new id for one of the user's own cards, unique for the card's life. */
 internal fun newCardId(): String = "card-" + UUID.randomUUID().toString()
 

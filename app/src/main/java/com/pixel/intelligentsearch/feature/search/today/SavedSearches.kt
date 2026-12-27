@@ -47,6 +47,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -79,8 +82,8 @@ internal const val MAX_SAVED_QUERY = 200
 
 private const val SEEN_FILE = "saved_searches"
 
-/** Counts up each time a saved search is opened, so its card counts new files again. */
-private val seenChanges = MutableStateFlow(0)
+/** When each saved search was last opened from its card, so that card counts new files again. */
+private val seenChanges = MutableStateFlow(emptyMap<String, Long>())
 
 private fun sameSearch(a: String?, b: String) = a?.trim().equals(b.trim(), ignoreCase = true)
 
@@ -92,7 +95,13 @@ internal fun DiscoverLayout.hasSavedSearch(query: String): Boolean =
 internal fun setSearchSaved(context: Context, query: String, saved: Boolean) {
     val text = query.trim().take(MAX_SAVED_QUERY)
     if (text.isEmpty()) return
-    if (saved) markSavedSearchSeen(context, text) else seenTimes(context).edit { remove(text) }
+    if (saved) {
+        markSavedSearchSeen(context, text)
+    } else {
+        // The card may have been saved in other capitals.
+        val seen = seenTimes(context)
+        seen.edit { seen.all.keys.filter { sameSearch(it, text) }.forEach { remove(it) } }
+    }
     cardLayoutStore(context).edit { layout ->
         when {
             !saved -> layout.copy(cards = layout.cards.filterNot { it.kind == CardKind.SEARCH && sameSearch(it.query, text) })
@@ -111,8 +120,9 @@ internal fun forgetSavedSearch(context: Context, query: String, layout: Discover
 
 /** The user saw what [query] finds now: only files newer than this are new. */
 internal fun markSavedSearchSeen(context: Context, query: String) {
-    seenTimes(context).edit { putLong(query, System.currentTimeMillis()) }
-    seenChanges.value++
+    val now = System.currentTimeMillis()
+    seenTimes(context).edit { putLong(query, now) }
+    seenChanges.update { it + (query to now) }
 }
 
 /** The newest files [query] finds, again whenever the phone's files or what is read inside them change. */
@@ -120,7 +130,7 @@ internal fun markSavedSearchSeen(context: Context, query: String) {
 internal fun savedSearchFiles(context: Context, entry: AppEntryPoint, query: String): Flow<SavedSearchFiles?> {
     val corpus = entry.corpusIndexManager()
     val prefs = SettingsManager.storedPrefs(context)
-    return combine(corpus.isFilesReady, corpus.filesRevision, corpus.fileContentRevision, seenChanges) { ready, _, _, _ -> ready }
+    return combine(corpus.isFilesReady, corpus.filesRevision, corpus.fileContentRevision, seenChanges.map { it[query] }.distinctUntilChanged()) { ready, _, _, _ -> ready }
         .onStart {
             corpus.initialize()
             corpus.reindexFilesIfStale()
@@ -199,7 +209,7 @@ internal fun SavedSearchCard(query: String, sources: TodaySources, active: Boole
         )
         if (found != null && found.files.isEmpty()) {
             Text(
-                if (found.filesOff) "Turn on Files in Search Sources to see your files here." else "No files yet. New ones show up here.",
+                if (found.filesOff) "Turn on Files in Search Sources to see your files here." else "No matching files. New ones show up here.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 4.dp)

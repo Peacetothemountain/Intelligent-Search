@@ -43,16 +43,17 @@ internal fun searchProviderName(engine: String, customUrl: String, customName: S
  * Just Type It and Discover play here, over the real search bar: Discover's switch puts its button in that bar.
  */
 internal val OverlayTutorialSteps = mapOf(
-    0 to TutorialStepInfo("Try It", "Search for anything on your phone.", showArrow = false, tryIt = true),
-    1 to TutorialStepInfo("Search Bar", "This is your search bar. Start typing to find apps or search the web. Turn on contact and file search in Settings, and swipe a recent search away to remove it.", showArrow = true),
-    2 to TutorialStepInfo(
+    0 to TutorialStepInfo("Welcome", "Thanks for installing Intelligent Search. Here's a quick tour of what it can do. [bugdroid]", showArrow = false),
+    TutorialManager.TRY_IT_STEP to TutorialStepInfo("Try It", "Tap an example, or type your own.", showArrow = false, tryIt = true),
+    TutorialManager.SEARCH_BAR_STEP to TutorialStepInfo("Search Bar", "This is your search bar. Start typing to find apps or search the web. Turn on contact and file search in Settings, and swipe a recent search away to remove it.", showArrow = true),
+    3 to TutorialStepInfo(
         "Just Type It",
         "Answers show as you type: a sum, a conversion, a word to define, a city's weather or \"timer 10 min\". " +
             "Start with > to search only settings, or @ for contacts.",
         showArrow = false,
         demo = TutorialDemo.Answers
     ),
-    3 to TutorialStepInfo(
+    4 to TutorialStepInfo(
         "Discover",
         "Your day on one page: the weather, your next event, quick controls and cards you arrange yourself.",
         showArrow = false,

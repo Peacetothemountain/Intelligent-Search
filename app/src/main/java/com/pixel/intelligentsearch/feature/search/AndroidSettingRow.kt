@@ -107,7 +107,8 @@ internal fun androidSettingIcon(iconType: String): ImageVector = when (iconType)
     "is_behavior" -> Symbols.Outlined.Tune
     "is_widget" -> Symbols.Outlined.Widgets
     "is_launch" -> Symbols.Outlined.RocketLaunch
-    "is_apps" -> Symbols.Outlined.Apps
+    "is_discover" -> Symbols.Outlined.Today
+    "is_about" -> Symbols.Outlined.Info
     "is_pills" -> Symbols.Outlined.AppRegistration
     "is_hidden" -> Symbols.Outlined.VisibilityOff
     "is_web" -> Symbols.Outlined.TravelExplore

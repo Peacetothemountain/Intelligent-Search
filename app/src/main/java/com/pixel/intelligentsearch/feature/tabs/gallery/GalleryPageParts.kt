@@ -257,7 +257,7 @@ internal fun HeroB(
             Row(Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 10.dp).semantics(mergeDescendants = true) { }, verticalAlignment = Alignment.CenterVertically) {
                 ShapeBadge(PolarShape.Cookie12, 40.dp, scheme.tertiary) { Icon(Symbols.AwardStarFilled, null, tint = scheme.onTertiary, modifier = Modifier.size(22.dp)) }
                 Column(Modifier.padding(start = 10.dp)) {
-                    Text("Look of the Week", color = fg, style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold))
+                    Text("Look of the week", color = fg, style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold))
                     Text(weekLabel(today), color = fg.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp))
                 }
             }
@@ -279,7 +279,7 @@ internal fun HeroB(
             LookChips(look, phoneDark, today, fg.copy(alpha = 0.12f).compositeOn(scheme.primaryContainer), fg, fg, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 12.dp))
             ConnectedButtons(
                 Modifier.padding(horizontal = 6.dp), height = 52.dp, outer = 26.dp, fontSize = 15.5f,
-                left = GroupButton("Try It", Symbols.Fullscreen, fg.copy(alpha = 0.14f).compositeOn(scheme.primaryContainer), fg, "Try ${look.name}", onOpen),
+                left = GroupButton("Try it", Symbols.Fullscreen, fg.copy(alpha = 0.14f).compositeOn(scheme.primaryContainer), fg, "Try ${look.name}", onOpen),
                 right = if (on) GroupButton("Customize", Symbols.Tune, scheme.primary, scheme.onPrimary, "Customize ${look.name}", onCustomize)
                 else GroupButton("Apply", Symbols.Check, scheme.primary, scheme.onPrimary, "Apply ${look.name}", onApply)
             )
@@ -409,7 +409,7 @@ internal fun YoursRowB(
                 Box(Modifier.fillMaxWidth().height(84.dp).background(if (scheme.dark) scheme.surfaceContainer else scheme.surfaceContainerLowest, RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
                     ShapeBadge(PolarShape.Sunny, 46.dp, scheme.primary) { Icon(if (full) Symbols.Bookmarks else Symbols.BookmarkAddFilled, null, tint = scheme.onPrimary, modifier = Modifier.size(22.dp)) }
                 }
-                Text(if (full) "Saved Looks Are Full" else "Save This One", color = scheme.onSurface, maxLines = 2, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 7.dp))
+                Text(if (full) "Saved looks are full" else "Save this one", color = scheme.onSurface, maxLines = 2, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 7.dp))
                 if (!full) Text("Keep it for later", color = scheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp), modifier = Modifier.padding(horizontal = 4.dp))
             }
         }
@@ -452,7 +452,7 @@ internal fun SeasonSection(
         Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             ShapeBadge(PolarShape.Burst, 44.dp, scheme.tertiary) { Icon(Symbols.EcoFilled, null, tint = scheme.onTertiary, modifier = Modifier.size(22.dp)) }
             Column(Modifier.padding(start = 12.dp)) {
-                Text("${season.title} Looks", color = fg, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium), modifier = Modifier.semantics { heading() })
+                Text("${season.title} looks", color = fg, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium), modifier = Modifier.semantics { heading() })
                 Text(if (season == Season.FALL) "Made for sweater weather" else "In season now", color = fgSub, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold))
             }
         }
@@ -484,7 +484,7 @@ internal fun SeasonSection(
                                 // Its chip is 32 dp tall over the picture: the label grows with large text only so far, so it
                                 // stays inside it and off the bar under it.
                                 val fs = LocalDensity.current.fontScale
-                                Text("Try It", color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelMedium.copy(fontSize = (12.5f * fs.coerceAtMost(1.3f) / fs).sp, fontWeight = FontWeight.SemiBold))
+                                Text("Try it", color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelMedium.copy(fontSize = (12.5f * fs.coerceAtMost(1.3f) / fs).sp, fontWeight = FontWeight.SemiBold))
                             }
                         }
                     }
@@ -1109,6 +1109,6 @@ internal fun GalleryEmptyGrid(onClear: () -> Unit, modifier: Modifier = Modifier
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(4.dp))
-        PreviewButton("Reset Filters", ButtonKind.Tonal, onClick = onClear)
+        PreviewButton("Reset filters", ButtonKind.Tonal, onClick = onClear)
     }
 }

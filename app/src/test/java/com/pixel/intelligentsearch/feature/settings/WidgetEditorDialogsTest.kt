@@ -135,7 +135,7 @@ class WidgetEditorDialogsTest {
         openEditor()
         tap("Custom")
         tap("Colors")
-        compose.onNodeWithContentDescription("Edit Hex").performClick()
+        compose.onNodeWithContentDescription("Edit hex").performClick()
         advance()
 
         typeInDialog("#12345")
@@ -154,7 +154,7 @@ class WidgetEditorDialogsTest {
             .commit()
         openEditor()
         tap("Colors")
-        compose.onNodeWithContentDescription("Edit Hex").performClick()
+        compose.onNodeWithContentDescription("Edit hex").performClick()
         advance()
 
         typeInDialog("#12345")
@@ -168,7 +168,7 @@ class WidgetEditorDialogsTest {
         openEditor()
         tap("Custom")
         tap("Colors")
-        compose.onNodeWithContentDescription("Edit Hex").performClick()
+        compose.onNodeWithContentDescription("Edit hex").performClick()
         advance()
         typeInDialog("#4285F4")
         dialogButton("Save").performClick()
@@ -195,7 +195,7 @@ class WidgetEditorDialogsTest {
         tap("Shortcuts")
         tap("Slot 1 · Google Lens")
         tap("Weather")
-        tap("Custom App")
+        tap("Custom app")
 
         typeInDialog("com.not.installed")
         dialogButton("Confirm").assertIsNotEnabled()

@@ -317,7 +317,7 @@ internal fun InternalStorageHero(
                     }
                 )
                 .clearAndSetSemantics {
-                    contentDescription = "Internal Storage ${storage.usedPercent}% used, ${formatStorageGbPrecise(storage.usedGb)} of ${formatStorageTierGb(storage.totalGb)}, ${formatStorageGbPrecise(storage.freeGb)} GB free"
+                    contentDescription = "Internal storage ${storage.usedPercent}% used, ${formatStorageGbPrecise(storage.usedGb)} of ${formatStorageTierGb(storage.totalGb)}, ${formatStorageGbPrecise(storage.freeGb)} GB free"
                 }
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {

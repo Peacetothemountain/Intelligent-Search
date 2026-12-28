@@ -19,9 +19,9 @@ import java.io.FileInputStream
  */
 internal object PhoneWallpaper {
     enum class Where(val flags: Int, val label: String, val words: String) {
-        Both(WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK, "Home and Lock Screens", "home and lock screens"),
-        Home(WallpaperManager.FLAG_SYSTEM, "Home Screen", "home screen"),
-        Lock(WallpaperManager.FLAG_LOCK, "Lock Screen", "lock screen")
+        Both(WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK, "Home and lock screens", "home and lock screens"),
+        Home(WallpaperManager.FLAG_SYSTEM, "Home screen", "home screen"),
+        Lock(WallpaperManager.FLAG_LOCK, "Lock screen", "lock screen")
     }
 
     private const val HOME_ID = "homeId"

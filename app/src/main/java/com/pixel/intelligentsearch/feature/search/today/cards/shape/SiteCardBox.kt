@@ -17,7 +17,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,7 +49,6 @@ internal fun SiteCardBox(
     editTitle: String? = null
 ) {
     val colors = rememberShapedColors()
-    val locale = LocalConfiguration.current.locales[0]
     val accent = Color(data.accent)
     val covered = private && !revealed
     val ago = rememberAgo(data.readAt)
@@ -80,7 +78,7 @@ internal fun SiteCardBox(
             ) {
                 // What was read before dims after a failed read; the note that says so doesn't, so it stays readable.
                 val kept = Modifier.alpha(if (data.failed) 0.78f else 1f)
-                Text(data.domain.uppercase(locale), style = labelStyle(), color = colors.sub, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = kept)
+                Text(data.domain, style = labelStyle(), color = colors.sub, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = kept)
                 Text(
                     data.title.ifBlank { data.domain },
                     style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 21.sp),

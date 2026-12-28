@@ -977,7 +977,7 @@ object NaturalLanguageIntentParser {
     /** The clock's timer for [durationSeconds] (1..86400), shown to the user to start rather than started silently. */
     internal fun timerIntent(durationSeconds: Int, label: String = ""): Intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
         putExtra(AlarmClock.EXTRA_LENGTH, durationSeconds)
-        putExtra(AlarmClock.EXTRA_MESSAGE, label.trim().ifBlank { "Intelligent Search Timer" })
+        putExtra(AlarmClock.EXTRA_MESSAGE, label.trim().ifBlank { "Intelligent Search timer" })
         putExtra(AlarmClock.EXTRA_SKIP_UI, false)
     }
 

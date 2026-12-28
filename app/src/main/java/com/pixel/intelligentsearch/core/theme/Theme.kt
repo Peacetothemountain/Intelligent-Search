@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -152,3 +153,25 @@ fun ColorScheme.pageTrack(darkAlpha: Float = 0.5f): Color =
  * which a mid-gray container would only dull on the light panel.
  */
 val ColorScheme.raisedContainer: Color get() = if (isDark) surfaceContainerHigh else surfaceContainerLowest
+
+/**
+ * This scheme for whatever sits on a [primaryContainer] card (the best match, Up Next): text and icons take its
+ * content color, tracks and quiet chips a step deeper than the card, and the one loud chip the accent itself.
+ */
+fun ColorScheme.onTonalCard(): ColorScheme {
+    val step = lerp(primaryContainer, onPrimaryContainer, 0.12f)
+    return copy(
+        onSurface = onPrimaryContainer,
+        onSurfaceVariant = lerp(onPrimaryContainer, primaryContainer, 0.2f),
+        primary = onPrimaryContainer,
+        onPrimary = primaryContainer,
+        primaryContainer = step,
+        secondaryContainer = primary,
+        onSecondaryContainer = onPrimary,
+        surfaceVariant = step,
+        surfaceContainerLow = step,
+        surfaceContainerHigh = step,
+        surfaceContainerHighest = step,
+        outlineVariant = lerp(primaryContainer, onPrimaryContainer, 0.3f)
+    )
+}

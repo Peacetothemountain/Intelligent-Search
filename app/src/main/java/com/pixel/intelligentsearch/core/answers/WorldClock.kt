@@ -195,7 +195,7 @@ class WorldClock(private val clock: Clock? = null, private val locale: Locale? =
         }
         val instrumentSourceLabel = when {
             !isDifferentZones -> null
-            to.isLocal || from.isLocal -> null // renders as "Your Time"
+            to.isLocal || from.isLocal -> null // renders as "Your time"
             else -> from.labelAt(instant)
         }
         val instrumentTargetZone = when {

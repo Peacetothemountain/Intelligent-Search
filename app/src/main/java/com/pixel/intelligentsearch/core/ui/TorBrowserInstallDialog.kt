@@ -81,7 +81,7 @@ fun TorBrowserInstallDialog(
                 .padding(16.dp)
                 .semantics {
                     isTraversalGroup = true
-                    paneTitle = "Tor Browser Required"
+                    paneTitle = "Tor Browser required"
                 }
         ) {
             Column(
@@ -112,7 +112,7 @@ fun TorBrowserInstallDialog(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "Tor Browser Required",
+                    text = "Tor Browser required",
                     style = MaterialTheme.typography.headlineSmall,
                     fontFamily = GoogleSansFlex,
                     fontWeight = FontWeight.Bold,

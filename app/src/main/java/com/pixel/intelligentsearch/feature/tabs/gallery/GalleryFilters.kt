@@ -7,14 +7,14 @@ internal enum class GalleryBrowseMode { Fan, Grid }
 
 /** Color source facet: wallpaper-driven dynamic colors vs fixed custom palette. */
 internal enum class ColorModeFilter(val label: String) {
-    Any("All Colors"),
+    Any("All colors"),
     Dynamic("Dynamic"),
     Fixed("Fixed")
 }
 
 /** Surface tone facet: dark, light, or translucent glass looks. */
 internal enum class SurfaceToneFilter(val label: String) {
-    Any("All Tones"),
+    Any("All tones"),
     Dark("Dark"),
     Light("Light"),
     Glass("Glass")
@@ -22,7 +22,7 @@ internal enum class SurfaceToneFilter(val label: String) {
 
 /** Hero widget design facet: System bar vs Material bar. */
 internal enum class DesignFilter(val label: String) {
-    Any("All Styles"),
+    Any("All styles"),
     System("System"),
     Material("Material")
 }

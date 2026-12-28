@@ -831,7 +831,7 @@ class SearchViewModel @Inject constructor(
     }
 
     /**
-     * A search limited to contacts or files that found its kind of search switched off sent the user to Search Sources
+     * A search limited to contacts or files that found its kind of search switched off sent the user to Results
      * to turn it on; back here, the same words are searched with the switches as they are now.
      */
     private fun searchAgainAfterSourceTurnedOn() {
@@ -856,7 +856,7 @@ class SearchViewModel @Inject constructor(
                 // Reuses the already-loaded app list and CorpusIndexManager's shared UsageStats snapshot
                 // across Pixel Launcher predictions, 24h recents, local launch history, and installed fallback
                 // without issuing a second UsageStatsManager query.
-                val recentApps = nativeAppPredictionProvider.get().getPredictedApps(
+                val predictions = nativeAppPredictionProvider.get().getPredictions(
                     allApps = allApps,
                     hiddenApps = hiddenApps,
                     limit = maxOf(8, needed)
@@ -865,7 +865,8 @@ class SearchViewModel @Inject constructor(
                 _uiState.update { current ->
                     val next = current.copy(
                         allApps = allApps,
-                        recentApps = recentApps
+                        recentApps = predictions.apps,
+                        likelyApps = predictions.likely
                     )
                     if (current.hasLockedPrivateSpace) next.withoutPrivateProfile() else next
                 }
@@ -1135,7 +1136,7 @@ class SearchViewModel @Inject constructor(
         com.pixel.intelligentsearch.core.search.ScopedQuery.parse(query, bangManager.get().activeTriggerSymbol())
             ?.takeIf { _queryConfirmed.value && bang()?.isPrefix != true && scopeSwitchedOn(it.scope, settingsState.value) }
 
-    /** Whether the user has [scope]'s kind of result switched on in Search Sources; settings pages have no switch. */
+    /** Whether the user has [scope]'s kind of result switched on in Results; settings pages have no switch. */
     private fun scopeSwitchedOn(scope: com.pixel.intelligentsearch.core.search.SearchScope, settings: IntelligentSearchSettings): Boolean =
         when (scope) {
             com.pixel.intelligentsearch.core.search.SearchScope.CONTACTS -> settings.searchContacts
@@ -1565,21 +1566,21 @@ class SearchViewModel @Inject constructor(
             suspend fun rowFor(intent: com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent): DirectAction =
                 when (intent) {
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.CalendarEvent -> {
-                        DirectAction("Add Calendar Event", "${setFor(intent.startMillis)} · ${intent.title}", "calendar", intent.intent)
+                        DirectAction("Add calendar event", "${setFor(intent.startMillis)} · ${intent.title}", "calendar", intent.intent)
                     }
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.Alarm -> {
                         val alarmLabel = intent.intent.getStringExtra(android.provider.AlarmClock.EXTRA_MESSAGE)
                             ?.takeIf { it.isNotBlank() && !it.equals("Alarm", ignoreCase = true) }
                         val alarmSub = if (alarmLabel != null) "${setFor(intent.ringsAtMillis)} · $alarmLabel" else setFor(intent.ringsAtMillis)
-                        DirectAction("Set Alarm", alarmSub, "alarm", intent.intent)
+                        DirectAction("Set alarm", alarmSub, "alarm", intent.intent)
                     }
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.Timer -> {
                         // Named as the short phrasing names it ("Start 10 min Timer"), so the same timer reads the same.
                         val length = com.pixel.intelligentsearch.core.util.Durations.short(intent.durationSeconds.toLong())
-                        DirectAction("Start $length Timer", "Clock Timer", "timer", intent.intent)
+                        DirectAction("Start $length timer", "Clock timer", "timer", intent.intent)
                     }
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.Reminder -> {
-                        DirectAction("Set Reminder", "${setFor(intent.triggerMillis)} · ${intent.task}", "calendar", intent.intent)
+                        DirectAction("Set reminder", "${setFor(intent.triggerMillis)} · ${intent.task}", "calendar", intent.intent)
                     }
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.DirectMessage -> {
                         // As the contact's own buttons say it: "Message Mom on WhatsApp" / Telegram / Signal, or plain "Message Mom".
@@ -1792,7 +1793,7 @@ class SearchViewModel @Inject constructor(
                         currencyInstrument = currencyData
                     )
                 } else {
-                    InstantAnswer(unitConv.formatted, "Unit Conversion", "conversion")
+                    InstantAnswer(unitConv.formatted, "Unit conversion", "conversion")
                 }
             } else if (dateAnswer != null) {
                 InstantAnswer(dateAnswer.title, dateAnswer.subtitle, "date", spoken = dateAnswer.text)
@@ -1830,7 +1831,7 @@ class SearchViewModel @Inject constructor(
                 val providerName = when (engine) { "DuckDuckGo" -> "DuckDuckGo"; "Bing" -> "Bing"; else -> "Dictionary" }
                 InstantAnswer(question.word.replaceFirstChar { it.uppercase() }, "$providerName • Tap for full definition", "dictionary")
             } else if (looksLikeWebAddress(q)) {
-                InstantAnswer(newQuery.trim(), "Go to Website • Tap to open", "url")
+                InstantAnswer(newQuery.trim(), "Go to website • Tap to open", "url")
             } else {
                 null
             }
@@ -1942,7 +1943,9 @@ class SearchViewModel @Inject constructor(
                 shownContacts.any { it.name.startsWith(typed, ignoreCase = true) } ||
                 calendarEvents.any { it.title.startsWith(typed, ignoreCase = true) } ||
                 appShortcuts.any { it.displayLabel.startsWith(typed, ignoreCase = true) } ||
-                naturalAppSearch?.autoLaunchOnEnter == true
+                naturalAppSearch?.autoLaunchOnEnter == true ||
+                // "pdf invoice" named a kind of file and found some: "pdf" is no slip.
+                (fileTypeQuery != null && shownFiles.isNotEmpty())
             val answered = mathStr != null ||
                 miniInstrument != null ||
                 compoundModeRequest != null ||

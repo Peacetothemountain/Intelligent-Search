@@ -448,7 +448,7 @@ class MultiProfileManager @Inject constructor(
             ProfileType.PERSONAL -> "Personal"
             ProfileType.WORK -> "Work"
             ProfileType.PRIVATE -> "Private Space"
-            ProfileType.CLONE -> "Dual App"
+            ProfileType.CLONE -> "Dual app"
         }
     }
 

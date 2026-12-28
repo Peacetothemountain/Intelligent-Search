@@ -96,7 +96,7 @@ class SecurityPostureTest {
     @Test
     fun attestationIsRatedByHowFarItsChainVerifies() {
         assertEquals("Verified", score().of(Axis.Attestation).value)
-        assertEquals("Software Root", score(attestation = attested(hardwareAttested = false)).of(Axis.Attestation).value)
+        assertEquals("Software root", score(attestation = attested(hardwareAttested = false)).of(Axis.Attestation).value)
         assertEquals("Unverified", score(attestation = attested(hardwareAttested = false, rootVerified = false)).of(Axis.Attestation).value)
         assertEquals(
             "Unavailable",
@@ -126,20 +126,20 @@ class SecurityPostureTest {
         assertEquals(1f, SecurityPosture.patchScore(null, "2026-10-05", today).score, 0f)
         assertEquals("Current", SecurityPosture.patchScore(null, "2026-10-05", today).value)
         assertEquals(1f, SecurityPosture.patchScore(null, "2026-09-05", today).score, 0f)
-        assertEquals("1 Month Old", SecurityPosture.patchScore(null, "2026-09-05", today).value)
+        assertEquals("1 month old", SecurityPosture.patchScore(null, "2026-09-05", today).value)
         assertEquals(0.8f, SecurityPosture.patchScore(null, "2026-07-01", today).score, 0.001f)
         assertEquals(Rating.Fair, SecurityPosture.patchScore(null, "2026-07-01", today).rating)
         assertEquals(0.5f, SecurityPosture.patchScore(null, "2026-04-01", today).score, 0.001f)
         val stale = SecurityPosture.patchScore(null, "2024-10-01", today)
         assertEquals(0.1f, stale.score, 0.001f)
-        assertEquals("24 Months Old", stale.value)
+        assertEquals("24 months old", stale.value)
         assertEquals(Rating.Weak, stale.rating)
     }
 
     @Test
     fun theAttestedPatchLevelWinsOverTheBuildString() {
-        assertEquals("3 Months Old", score(attestation = attested(patch = 202607), patch = "2026-10-05").of(Axis.PatchLevel).value)
-        assertEquals("3 Months Old", score(attestation = attested(patch = 20260705), patch = "2026-10-05").of(Axis.PatchLevel).value)
+        assertEquals("3 months old", score(attestation = attested(patch = 202607), patch = "2026-10-05").of(Axis.PatchLevel).value)
+        assertEquals("3 months old", score(attestation = attested(patch = 20260705), patch = "2026-10-05").of(Axis.PatchLevel).value)
         // Unattested chains and missing levels fall back to the build's patch string.
         assertEquals("Current", score(attestation = attested(patch = 0), patch = "2026-10-05").of(Axis.PatchLevel).value)
         assertEquals("Current", score(attestation = attested(patch = 202001, hardwareAttested = false), patch = "2026-10-05").of(Axis.PatchLevel).value)
@@ -180,8 +180,8 @@ class SecurityPostureTest {
         val text = SecurityPosture.describe(score(HardwareSecurityLevel.TEE))
         assertTrue(text, text.startsWith("Security posture: Strong, 96 percent"))
         Axis.entries.forEach { assertTrue(it.label, it.label in text) }
-        assertTrue(text, "Key Storage: TEE" in text)
-        assertEquals("Security posture: checking. Key Storage: Checking....", SecurityPosture.describe(listOf(
+        assertTrue(text, "Key storage: TEE" in text)
+        assertEquals("Security posture: checking. Key storage: Checking....", SecurityPosture.describe(listOf(
             SecurityPosture.AxisScore(Axis.KeyStorage, 0f, "Checking...", Rating.Pending)
         )))
     }

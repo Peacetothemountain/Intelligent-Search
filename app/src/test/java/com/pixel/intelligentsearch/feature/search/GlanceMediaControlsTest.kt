@@ -87,9 +87,9 @@ class GlanceMediaControlsTest {
         val controls = RecordingControls()
         show(media(controls, playing = true))
         compose.onNodeWithTag(GLANCE_TRANSPORT_TAG).assertExists()
-        compose.onNodeWithContentDescription("Previous Track").performClick()
+        compose.onNodeWithContentDescription("Previous track").performClick()
         compose.onNodeWithContentDescription("Pause").performClick()
-        compose.onNodeWithContentDescription("Next Track").performClick()
+        compose.onNodeWithContentDescription("Next track").performClick()
         assertEquals(listOf("previous", "pause", "next"), controls.calls)
     }
 
@@ -114,7 +114,7 @@ class GlanceMediaControlsTest {
     fun theBarSaysWhereTheTrackIs() {
         show(media(RecordingControls()))
         compose.onNodeWithTag(GLANCE_SEEK_BAR_TAG)
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Playback Position")))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Playback position")))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "0:50 of 3:20"))
         val range = compose.onNodeWithTag(GLANCE_SEEK_BAR_TAG).fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
         assertEquals(0.25f, range.current, 0.001f)

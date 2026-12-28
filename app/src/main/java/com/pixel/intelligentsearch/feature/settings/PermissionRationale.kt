@@ -52,7 +52,7 @@ internal fun PermissionRationaleDialog(
             title = { Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge) },
             text = { Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { TextButton(onClick = onConfirm) { Text(confirm, style = MaterialTheme.typography.labelLarge) } },
-            dismissButton = { TextButton(onClick = onDismiss) { Text("Not Now", style = MaterialTheme.typography.labelLarge) } }
+            dismissButton = { TextButton(onClick = onDismiss) { Text("Not now", style = MaterialTheme.typography.labelLarge) } }
         )
         return
     }
@@ -63,7 +63,7 @@ internal fun PermissionRationaleDialog(
         // Scrolls, so at large text or on a short screen the last lines (what stays on the phone) can still be read.
         text = { Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.verticalScroll(rememberScrollState())) },
         confirmButton = { TextButton(onClick = onConfirm) { Text(confirm, style = MaterialTheme.typography.labelLarge) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Not Now", style = MaterialTheme.typography.labelLarge) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Not now", style = MaterialTheme.typography.labelLarge) } }
     )
 }
 
@@ -298,9 +298,9 @@ private fun rememberPermissionRequest(prompt: PermissionPrompt, onGranted: () ->
 
 private val CONTACTS_PROMPT = PermissionPrompt(
     permission = Manifest.permission.READ_CONTACTS,
-    askTitle = "Allow Contacts Access?",
+    askTitle = "Allow contacts access?",
     askText = CONTACTS_RATIONALE,
-    offTitle = "Contacts Access Is Off",
+    offTitle = "Contacts access is off",
     offText = "Contacts access for Intelligent Search is turned off. Allow it in Android settings to search your contacts."
 )
 
@@ -316,14 +316,14 @@ internal fun contactsAllowed(context: android.content.Context): Boolean =
 /** What At a Glance's Calendar Events and Discover's event cards say before Android asks for the calendar. */
 internal const val CALENDAR_RATIONALE =
     "Intelligent Search needs your calendar to search your events and show upcoming ones in At a Glance and on " +
-        "Discover. Your calendar stays on your phone, except your next event's address if you turn on Leave-By " +
-        "Time, which Android's own map lookup finds to tell you when to leave."
+        "Discover. Your calendar stays on your phone, except your next event's address if you turn on Leave-by " +
+        "time, which Android's own map lookup finds to tell you when to leave."
 
 private val CALENDAR_PROMPT = PermissionPrompt(
     permission = Manifest.permission.READ_CALENDAR,
-    askTitle = "Allow Calendar Access?",
+    askTitle = "Allow calendar access?",
     askText = CALENDAR_RATIONALE,
-    offTitle = "Calendar Access Is Off",
+    offTitle = "Calendar access is off",
     offText = "Calendar access for Intelligent Search is turned off. Allow it in Android settings to search your " +
         "events and see upcoming ones in At a Glance and on Discover."
 )
@@ -339,15 +339,15 @@ internal fun calendarAllowed(context: Context): Boolean =
 
 /** What Direct Call says before Android asks to let the app make phone calls. */
 internal const val PHONE_CALLS_RATIONALE =
-    "Direct Call places the call as soon as you tap a contact. Allow phone calls for that; otherwise tapping a " +
+    "Direct call places the call as soon as you tap a contact. Allow phone calls for that; otherwise tapping a " +
         "contact opens the dialer with the number ready."
 
 private val PHONE_CALLS_PROMPT = PermissionPrompt(
     permission = Manifest.permission.CALL_PHONE,
-    askTitle = "Allow Phone Calls?",
+    askTitle = "Allow phone calls?",
     askText = PHONE_CALLS_RATIONALE,
-    offTitle = "Phone Calls Are Off",
-    offText = "Phone calls for Intelligent Search are turned off. Allow them in Android settings for Direct Call " +
+    offTitle = "Phone calls are off",
+    offText = "Phone calls for Intelligent Search are turned off. Allow them in Android settings for Direct call " +
         "to place your calls; until then, tapping a contact opens the dialer with the number ready.",
     allowed = com.pixel.intelligentsearch.feature.search.ContactActions::canCallDirectly
 )
@@ -362,17 +362,17 @@ internal fun rememberPhoneCallsRequest(onResult: () -> Unit = {}): PermissionReq
 
 /** What weather answers say before Android asks for approximate location. */
 internal const val LOCATION_RATIONALE =
-    "Weather answers, Discover weather, and Discover Leave-By travel times can use your phone's approximate " +
+    "Weather answers, Discover weather, and Discover leave-by travel times can use your phone's approximate " +
         "location, never its precise one. Rounded coordinates are sent to Open-Meteo for forecasts, and when " +
-        "Leave-By Time is on, Android's own map lookup finds your next event's address. Nothing is kept."
+        "Leave-by time is on, Android's own map lookup finds your next event's address. Nothing is kept."
 
 private val LOCATION_PROMPT = PermissionPrompt(
     permission = Manifest.permission.ACCESS_COARSE_LOCATION,
-    askTitle = "Allow Approximate Location?",
+    askTitle = "Allow approximate location?",
     askText = LOCATION_RATIONALE,
-    offTitle = "Location Access Is Off",
+    offTitle = "Location access is off",
     offText = "Location access for Intelligent Search is turned off. Allow approximate location in Android " +
-        "settings to get the weather where you are, or choose a place with Set Location on the weather card.",
+        "settings to get the weather where you are, or choose a place with Set location on the weather card.",
     allowed = { AndroidDeviceLocation(it).permitted() }
 )
 
@@ -383,15 +383,15 @@ internal fun rememberApproximateLocationRequest(onGranted: () -> Unit): Permissi
 
 /** What Discover says before Android asks for approximate location, for its weather and its leave-by time. */
 internal const val TODAY_LOCATION_RATIONALE =
-    "Discover weather, weather answers, and Leave-By travel times can use your phone's approximate location, " +
-        "never its precise one. Rounded coordinates are sent to Open-Meteo for forecasts, and when Leave-By Time " +
+    "Discover weather, weather answers, and leave-by travel times can use your phone's approximate location, " +
+        "never its precise one. Rounded coordinates are sent to Open-Meteo for forecasts, and when Leave-by time " +
         "is on, Android's own map lookup finds your next event's address. Nothing is kept."
 
 private val TODAY_LOCATION_PROMPT = PermissionPrompt(
     permission = Manifest.permission.ACCESS_COARSE_LOCATION,
-    askTitle = "Allow Approximate Location?",
+    askTitle = "Allow approximate location?",
     askText = TODAY_LOCATION_RATIONALE,
-    offTitle = "Location Access Is Off",
+    offTitle = "Location access is off",
     offText = "Location access for Intelligent Search is turned off. Allow approximate location in Android " +
         "settings to see the weather where you are and when to leave for your next event.",
     allowed = { AndroidDeviceLocation(it).permitted() }

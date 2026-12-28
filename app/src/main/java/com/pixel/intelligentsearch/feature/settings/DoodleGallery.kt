@@ -197,22 +197,22 @@ internal fun DoodleGallery(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             SettingsTopBar(
-                "Doodle Gallery",
+                "Doodle gallery",
                 onBack = onClose,
                 backIcon = Symbols.Outlined.Close,
                 backDescription = "Close",
                 smallTitle = true,
                 actions = {
                     IconButton(onClick = { lightPill = !lightPill }) {
-                        Icon(Symbols.Outlined.Contrast, contentDescription = if (lightPill) "Show on a Dark Pill" else "Show on a Light Pill")
+                        Icon(Symbols.Outlined.Contrast, contentDescription = if (lightPill) "Show on a dark pill" else "Show on a light pill")
                     }
                     IconButton(onClick = { pickingDate = true }) {
-                        Icon(Symbols.Outlined.CalendarMonth, contentDescription = "Find the Doodle for a Date")
+                        Icon(Symbols.Outlined.CalendarMonth, contentDescription = "Find the doodle for a date")
                     }
                     IconButton(onClick = {
                         (shown.filter { it != selected }.ifEmpty { Occasion.entries - selected }).randomOrNull()?.let(::pick)
                     }) {
-                        Icon(Symbols.Outlined.Shuffle, contentDescription = "Pick a Random Doodle")
+                        Icon(Symbols.Outlined.Shuffle, contentDescription = "Pick a random doodle")
                     }
                 }
             )
@@ -220,7 +220,7 @@ internal fun DoodleGallery(
     ) { padding ->
         val filters = remember(catalog) {
             listOf(FILTER_ALL to "All ${Occasion.entries.size}") +
-                listOf(FILTER_SOON to "Coming Up${catalog?.let { c -> " ${c.values.count { it.nextHere != null }}" }.orEmpty()}") +
+                listOf(FILTER_SOON to "Coming up${catalog?.let { c -> " ${c.values.count { it.nextHere != null }}" }.orEmpty()}") +
                 DoodleCatalog.Kind.entries.map { kind ->
                     kind.name to "${kind.label} ${Occasion.entries.count { DoodleCatalog.kind(it) == kind }}"
                 }
@@ -260,10 +260,10 @@ internal fun DoodleGallery(
                 state = queryState,
                 modifier = fieldModifier,
                 lineLimits = TextFieldLineLimits.SingleLine,
-                placeholder = { Text("Search Doodles, Groups or Countries") },
+                placeholder = { Text("Search doodles, groups or countries") },
                 leadingIcon = { Icon(Symbols.Outlined.Search, contentDescription = null) },
                 trailingIcon = if (query.isNotEmpty()) {
-                    { IconButton(onClick = { queryState.clearText() }) { Icon(Symbols.Outlined.Close, contentDescription = "Clear Search") } }
+                    { IconButton(onClick = { queryState.clearText() }) { Icon(Symbols.Outlined.Close, contentDescription = "Clear search") } }
                 } else null,
                 shape = CircleShape
             )
@@ -322,7 +322,7 @@ internal fun DoodleGallery(
                                     if (shown.isEmpty()) {
                                         item(span = { GridItemSpan(maxLineSpan) }) {
                                             Text(
-                                                "No Doodles Match.",
+                                                "No doodles match",
                                                 style = MaterialTheme.typography.bodyLarge,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 textAlign = TextAlign.Center,
@@ -385,7 +385,7 @@ internal fun DoodleGallery(
                             if (shown.isEmpty()) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     Text(
-                                        "No Doodles Match.",
+                                        "No doodles match",
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center,
@@ -425,7 +425,7 @@ internal fun DoodleGallery(
                                 if (shown.isEmpty()) {
                                     item(span = { GridItemSpan(maxLineSpan) }) {
                                         Text(
-                                            "No Doodles Match.",
+                                            "No doodles match",
                                             style = MaterialTheme.typography.bodyLarge,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             textAlign = TextAlign.Center,
@@ -475,7 +475,7 @@ internal fun DoodleGallery(
                         pendingScrollTo = doodle
                         if (previewing != null && previewing != doodle) onPreview(doodle)
                     } else {
-                        scope.launch { snackbar.showSnackbar("No Doodle on ${date.format(LONG_DATE)} Here.") }
+                        scope.launch { snackbar.showSnackbar("No doodle on ${date.format(LONG_DATE)} here.") }
                     }
                 }) { Text("Show") }
             },
@@ -529,7 +529,7 @@ private fun DoodleStage(
                 }
             }
             Text(
-                entry?.let { longWhen(it, today, region) } ?: "Working Out Dates…",
+                entry?.let { longWhen(it, today, region) } ?: "Working out dates…",
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (entry?.nextHere == today) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(top = 2.dp)
@@ -541,22 +541,22 @@ private fun DoodleStage(
             )
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(onClick = onPrevious) { Icon(Symbols.Outlined.ChevronLeft, contentDescription = "Previous Doodle") }
+                IconButton(onClick = onPrevious) { Icon(Symbols.Outlined.ChevronLeft, contentDescription = "Previous doodle") }
                 if (onWidgets) {
                     FilledTonalButton(onClick = onShowOnWidgets, modifier = Modifier.weight(1f)) {
-                        Text("Stop Widget Preview", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Stop widget preview", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 } else {
                     Button(onClick = onShowOnWidgets, modifier = Modifier.weight(1f)) {
                         Icon(Symbols.Outlined.Widgets, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Show on Widgets", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Show on widgets", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 IconButton(onClick = onTestTap) {
-                    Icon(Symbols.AutoMirrored.Outlined.OpenInNew, contentDescription = "Tap the Doodle")
+                    Icon(Symbols.AutoMirrored.Outlined.OpenInNew, contentDescription = "Tap the doodle")
                 }
-                IconButton(onClick = onNext) { Icon(Symbols.Outlined.ChevronRight, contentDescription = "Next Doodle") }
+                IconButton(onClick = onNext) { Icon(Symbols.Outlined.ChevronRight, contentDescription = "Next doodle") }
             }
         }
     }
@@ -596,7 +596,7 @@ private fun DoodleCard(
             )
             .semantics {
                 this.selected = selected
-                contentDescription = listOfNotNull(title, whenText, "On Your Widgets".takeIf { onWidgets }).joinToString(", ")
+                contentDescription = listOfNotNull(title, whenText, "On your widgets".takeIf { onWidgets }).joinToString(", ")
             }
     ) {
         Box {
@@ -767,7 +767,7 @@ private fun matches(occasion: Occasion, needle: String, title: String, entry: Do
 private fun inDays(date: LocalDate, today: LocalDate): String = when (val days = ChronoUnit.DAYS.between(today, date)) {
     0L -> "Today"
     1L -> "Tomorrow"
-    else -> "in $days Days"
+    else -> "in $days days"
 }
 
 /** A card's one line: how soon it shows here, or where it shows instead. */
@@ -775,7 +775,7 @@ internal fun shortWhen(entry: DoodleCatalog.Entry, today: LocalDate): String {
     val next = entry.nextHere
     return when {
         next == null && entry.regions.size == 1 -> "${countryName(entry.regions.first())} Only"
-        next == null -> if (entry.regions.isEmpty()) "Not in Sight" else "Not Shown Here"
+        next == null -> if (entry.regions.isEmpty()) "Not in sight" else "Not shown here"
         ChronoUnit.DAYS.between(today, next) <= 99 -> inDays(next, today).replaceFirstChar { it.uppercase() }
         next.year == today.year -> next.format(SHORT_DATE)
         else -> next.format(SHORT_DATE_YEAR)
@@ -785,24 +785,24 @@ internal fun shortWhen(entry: DoodleCatalog.Entry, today: LocalDate): String {
 /** The stage's date line: when it next shows here, or that it doesn't and when it next shows somewhere. */
 internal fun longWhen(entry: DoodleCatalog.Entry, today: LocalDate, region: String): String {
     entry.nextHere?.let { next ->
-        return if (next == today) "Showing Today" else "Next ${next.format(LONG_DATE)}, ${inDays(next, today)}"
+        return if (next == today) "Showing today" else "Next ${next.format(LONG_DATE)}, ${inDays(next, today)}"
     }
-    val here = if (region.isEmpty()) "Your Region" else countryName(region)
+    val here = if (region.isEmpty()) "your region" else countryName(region)
     return entry.nextElsewhere?.let { (date, where) ->
-        "Not Shown in $here. Next in ${countryName(where)} ${date.format(LONG_DATE)}."
-    } ?: "Not Shown in the Next ${DoodleCatalog.HORIZON_YEARS} Years."
+        "Not shown in $here. Next in ${countryName(where)} ${date.format(LONG_DATE)}."
+    } ?: "Not shown in the next ${DoodleCatalog.HORIZON_YEARS} years"
 }
 
 /** The stage's region line. */
 internal fun whereText(entry: DoodleCatalog.Entry, region: String): String {
-    if (entry.everywhere) return "Shown Everywhere"
-    if (entry.regions.isEmpty()) return "Not Shown in This Time Zone"
+    if (entry.everywhere) return "Shown everywhere"
+    if (entry.regions.isEmpty()) return "Not shown in this time zone"
     // This phone's region first, then the rest alphabetically by name.
     val names = entry.regions.sortedWith(compareBy<String> { it != region }.thenBy { countryName(it) }).map(::countryName)
     return when (names.size) {
         1 -> "Shown in ${names[0]}"
         2 -> "Shown in ${names[0]} and ${names[1]}"
         3 -> "Shown in ${names[0]}, ${names[1]} and ${names[2]}"
-        else -> "Shown in ${names[0]}, ${names[1]} and ${names.size - 2} More Countries"
+        else -> "Shown in ${names[0]}, ${names[1]} and ${names.size - 2} more countries"
     }
 }

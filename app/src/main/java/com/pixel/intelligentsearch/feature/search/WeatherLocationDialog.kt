@@ -103,7 +103,7 @@ internal fun WeatherLocationDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
-        title = { Text("Set Location", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge) },
+        title = { Text("Set location", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),

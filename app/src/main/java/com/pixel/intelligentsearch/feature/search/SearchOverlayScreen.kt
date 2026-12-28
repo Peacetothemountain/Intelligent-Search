@@ -1960,7 +1960,7 @@ private fun BoxScope.SearchOverlayAuxiliaryLayers(
                 viewModel.onQueryChanged(query)
             }
         }
-        val onTodayOpenSettings = remember(onOpenSettings) { { onOpenSettings("search_behavior") } }
+        val onTodayOpenSettings = remember(onOpenSettings) { { onOpenSettings("discover") } }
         val onTodayOccludedChanged = remember(session) { { occluded: Boolean -> session.todayFullyOpaque = occluded } }
         TodayLayer(
             isOpen = { ui.todayOpen },

@@ -14,18 +14,18 @@ import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.theme.IntelligentSearchTheme
-import com.pixel.intelligentsearch.feature.settings.AppSearchScreen
+import com.pixel.intelligentsearch.feature.settings.AboutScreen
 import com.pixel.intelligentsearch.feature.settings.AppearanceScreen
 import com.pixel.intelligentsearch.feature.settings.BackupRestoreScreen
-import com.pixel.intelligentsearch.feature.settings.ContactSearchScreen
+import com.pixel.intelligentsearch.feature.settings.DiscoverSettingsScreen
 import com.pixel.intelligentsearch.feature.settings.CustomIconsScreen
 import com.pixel.intelligentsearch.feature.settings.FileSearchScreen
 import com.pixel.intelligentsearch.feature.settings.LaunchPortalScreen
 import com.pixel.intelligentsearch.feature.settings.MainSettingsScreen
 import com.pixel.intelligentsearch.feature.settings.ManageHiddenAppsScreen
-import com.pixel.intelligentsearch.feature.settings.SearchBehaviorScreen
+import com.pixel.intelligentsearch.feature.settings.SearchPageScreen
 import com.pixel.intelligentsearch.feature.settings.SearchPillsScreen
-import com.pixel.intelligentsearch.feature.settings.SearchSourcesScreen
+import com.pixel.intelligentsearch.feature.settings.ResultsScreen
 import com.pixel.intelligentsearch.feature.settings.WebSearchScreen
 import com.pixel.intelligentsearch.feature.settings.WidgetSettingsScreen
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -76,13 +76,13 @@ class SettingsGoldenTest(private val page: String, private val dark: Boolean) {
             "main" -> MainSettingsScreen(prefs, {}, back, context)
             "appearance" -> AppearanceScreen(prefs, {}, back)
             "custom_icons" -> CustomIconsScreen(prefs, back)
-            "search_sources" -> SearchSourcesScreen({}, back)
-            "search_behavior" -> SearchBehaviorScreen(prefs, back)
-            "launch_portal" -> LaunchPortalScreen(prefs, back)
-            "app_search" -> AppSearchScreen(prefs, {}, back)
+            "search_sources" -> ResultsScreen(prefs, {}, back)
+            "search_behavior" -> SearchPageScreen(prefs, back)
+            "launch_portal" -> LaunchPortalScreen(prefs, onBack = back)
+            "discover" -> DiscoverSettingsScreen(back)
             "search_pills" -> SearchPillsScreen(prefs, back)
             "web_search" -> WebSearchScreen(prefs, back)
-            "contact_search" -> ContactSearchScreen(prefs, back)
+            "about" -> AboutScreen(prefs, {}, back)
             "file_search" -> FileSearchScreen(prefs, back)
             "widget" -> WidgetSettingsScreen(prefs, back)
             "hidden_apps" -> ManageHiddenAppsScreen(prefs, back)
@@ -119,8 +119,8 @@ class SettingsGoldenTest(private val page: String, private val dark: Boolean) {
 
     companion object {
         val PAGES = listOf(
-            "main", "appearance", "custom_icons", "search_sources", "search_behavior", "launch_portal", "app_search",
-            "search_pills", "web_search", "contact_search", "file_search", "widget", "hidden_apps", "backup", "setup"
+            "main", "appearance", "custom_icons", "search_sources", "search_behavior", "launch_portal", "discover",
+            "search_pills", "web_search", "about", "file_search", "widget", "hidden_apps", "backup", "setup"
         )
 
         /**

@@ -164,7 +164,7 @@ internal fun OverlayDetailPane(s: OverlayScope, modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxSize()
             .testTag(DETAIL_PANE_TAG)
-            .semantics { paneTitle = "Result Details" }
+            .semantics { paneTitle = "Result details" }
     ) {
         // Scrolls when a large font makes it taller than the pane; otherwise sits by the search bar's edge.
         Column(
@@ -375,13 +375,13 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                     }
                     if (pinKey != null) {
                         DetailAction(
-                            label = if (isPinned) "Unpin" else "Pin to Top",
+                            label = if (isPinned) "Unpin" else "Pin to top",
                             icon = if (isPinned) Symbols.Filled.PushPin else Symbols.Outlined.PushPin
                         ) {
                             s.viewModel.setPinned(pinKey, item.name, !isPinned)
                         }
                     }
-                    if (splitScreen) DetailAction("Open in Split Screen", Symbols.Outlined.VerticalSplit) {
+                    if (splitScreen) DetailAction("Open in split screen", Symbols.Outlined.VerticalSplit) {
                         val intent = splitScreenIntent(context, item)
                         if (intent == null || !launchSafeIntent(context, intent)) {
                             Toast.makeText(context, "Couldn't open ${item.name} in split screen.", Toast.LENGTH_SHORT).show()
@@ -391,13 +391,13 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                             s.viewModel.recordOpened(item)
                         }
                     }
-                    DetailAction("App Info", Symbols.Outlined.Info) {
+                    DetailAction("App info", Symbols.Outlined.Info) {
                         s.ui.hasStartedTyping = false
                         hideKeyboard()
                         openAppInfo(context, item)
                     }
                     if (!item.inPrivateSpace) {
-                        DetailAction("Hide from Results", Symbols.Outlined.VisibilityOff) {
+                        DetailAction("Hide from results", Symbols.Outlined.VisibilityOff) {
                             s.ui.takeRowAway { s.viewModel.hideApp(item.packageName) }
                         }
                     }
@@ -410,7 +410,7 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                     ContactActions.forContact(item, s.contactActionTargets)
                 }
                 DetailActions {
-                    DetailAction("Open Contact", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true) {
+                    DetailAction("Open contact", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true) {
                         s.ui.hasStartedTyping = false
                         hideKeyboard()
                         s.viewModel.recordOpened(item)
@@ -474,7 +474,7 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                         }
                     }
                     DetailAction(
-                        label = if (isPinned) "Unpin" else "Pin to Top",
+                        label = if (isPinned) "Unpin" else "Pin to top",
                         icon = if (isPinned) Symbols.Filled.PushPin else Symbols.Outlined.PushPin
                     ) {
                         s.viewModel.setPinned(fileKey, item.name, !isPinned)
@@ -491,13 +491,13 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
         }
         is NavTarget.WebQuery -> {
             val suggestion = target.suggestion
-            // The suggestion's picture shows whatever File Search's Show Thumbnails says: that switch is for files.
+            // The suggestion's picture shows whatever Files' Show Thumbnails says: that switch is for files.
             val imageUrl = suggestion?.imageUrl?.takeIf { !target.isRecent }
             val symbol = @Composable { DetailSymbol(Symbols.Outlined.Search) }
             if (imageUrl != null) ResultThumbnail(ThumbnailSource.Web(imageUrl), DETAIL_PICTURE_SIZE, fallback = symbol) else symbol()
             DetailTitle(
                 suggestion?.title?.takeIf { it.isNotBlank() } ?: target.query,
-                suggestion?.subtitle?.takeIf { it.isNotBlank() && !target.isRecent } ?: if (target.isRecent) "Recent Search" else null
+                suggestion?.subtitle?.takeIf { it.isNotBlank() && !target.isRecent } ?: if (target.isRecent) "Recent search" else null
             )
             DetailActions {
                 DetailAction("Search ${s.searchProviderName}", Symbols.Outlined.Search, emphasized = true, onClick = open)
@@ -505,7 +505,7 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
         }
         is NavTarget.Correction -> {
             DetailSymbol(Symbols.Outlined.Spellcheck)
-            DetailTitle(target.corrected, "Did You Mean?")
+            DetailTitle(target.corrected, "Did you mean?")
             DetailActions { DetailAction("Search for ${target.corrected}", Symbols.Outlined.Search, emphasized = true, onClick = open) }
         }
         is NavTarget.Action -> {
@@ -515,24 +515,24 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
         }
         is NavTarget.AskAi -> {
             DetailSymbol(Symbols.Outlined.AutoAwesome)
-            val ask = if (rememberAnswersOnPhone()) "Ask on This Phone" else "Ask ${target.provider.displayName}"
+            val ask = if (rememberAnswersOnPhone()) "Ask on this phone" else "Ask ${target.provider.displayName}"
             DetailTitle(target.question, ask)
             DetailActions { DetailAction(ask, Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
         }
         is NavTarget.RemoveFileTypeFilter -> {
             DetailSymbol(fileTypeIcon(target.group))
-            DetailTitle("${target.group.label} Only", "Only Files of This Type Are Shown.")
-            DetailActions { DetailAction("Show All Files", Symbols.Outlined.FilterListOff, emphasized = true, onClick = open) }
+            DetailTitle("${target.group.label} Only", "Only files of this type are shown")
+            DetailActions { DetailAction("Show all files", Symbols.Outlined.FilterListOff, emphasized = true, onClick = open) }
         }
         is NavTarget.RemoveScope -> {
             DetailSymbol(searchScopeIcon(target.scope))
-            DetailTitle(target.scope.chipLabel, "Nothing Else Is Searched.")
-            DetailActions { DetailAction("Search Everything", Symbols.Outlined.FilterListOff, emphasized = true, onClick = open) }
+            DetailTitle(target.scope.chipLabel, "Nothing else is searched")
+            DetailActions { DetailAction("Search everything", Symbols.Outlined.FilterListOff, emphasized = true, onClick = open) }
         }
         NavTarget.OpenSearchSources -> {
             DetailSymbol(Symbols.Outlined.Settings)
-            DetailTitle("Search Sources", "Choose What Is Searched.")
-            DetailActions { DetailAction("Open Search Sources", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
+            DetailTitle("Results", "Choose what is searched")
+            DetailActions { DetailAction("Open Results", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
         }
         is NavTarget.Notification -> {
             val entry = target.entry
@@ -579,9 +579,9 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
             DetailSymbol(Symbols.Outlined.CalendarMonth)
             DetailTitle(event.title, calendarEventSubtitle(event, System.currentTimeMillis(), s.viewModel.is24HourClock()))
             DetailActions {
-                DetailAction("Open Event", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open)
+                DetailAction("Open event", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open)
                 if (event.meetingUrl.isNotBlank()) {
-                    DetailAction("Join Call", Symbols.Filled.Link) {
+                    DetailAction("Join call", Symbols.Filled.Link) {
                         s.ui.hasStartedTyping = false
                         hideKeyboard()
                         openCalendarExternalUrl(context, s, event.meetingUrl)
@@ -624,7 +624,7 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
             }
             DetailTitle(shortcut.displayLabel, subtitle)
             DetailActions {
-                DetailAction("Open Shortcut", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true) {
+                DetailAction("Open shortcut", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true) {
                     s.ui.highlightedKey = null
                     hideKeyboard()
                     launchAppShortcut(context, s, shortcut, LaunchSource.tap(LaunchIconKeys.DETAIL))
@@ -813,7 +813,7 @@ private fun NumberFormsCard(forms: List<NumberForm>) {
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
             Text(
-                text = "Other Forms",
+                text = "Other forms",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,

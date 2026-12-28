@@ -361,7 +361,7 @@ internal fun Stage.countdown(c: ShapedContent.Countdown) {
         if (c.days <= 0) {
             text("Today", MID, MID + 12f, 30f, colors.on, maxWidth = 120f, main = true)
         } else {
-            text(if (c.days == 1) "DAY UNTIL" else "DAYS UNTIL", MID, MID - 22f, 10f, colors.sub, weight = W_SEMIBOLD, spacing = 1.4f)
+            text(if (c.days == 1) "Day until" else "Days until", MID, MID - 22f, 11f, colors.sub, weight = W_SEMIBOLD)
             text("${(count ?: c.days.toDouble()).roundToInt()}", MID, MID + 18f, 46f, colors.on, maxWidth = 130f, main = true)
         }
         curved(c.name, 12.5f, colors.rose, top = false, inset = 0.72f, weight = W_MEDIUM)

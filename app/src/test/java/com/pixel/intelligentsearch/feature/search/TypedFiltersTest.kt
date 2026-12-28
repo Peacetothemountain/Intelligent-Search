@@ -212,7 +212,7 @@ class TypedFiltersTest {
         start()
         val state = search(">search sources")
         assertEquals(ScopedQuery(SearchScope.SETTINGS, "search sources"), state.scoped)
-        assertEquals("Search Sources", state.androidSettings.first().title)
+        assertEquals("Results", state.androidSettings.first().title)
         assertEquals(emptyList<ContactItem>(), state.contacts)
         assertEquals(emptyList<FileItem>(), state.files)
         assertNothingElse(state)
@@ -287,7 +287,7 @@ class TypedFiltersTest {
         assertEquals(emptyList<ContactItem>(), state.contacts)
         assertNothingElse(state)
         assertEquals(
-            ScopeNotice("Contact search is off. Turn it on in Search Sources.", opensSearchSources = true),
+            ScopeNotice("Contact search is off. Turn it on in Results.", opensSearchSources = true),
             scopeNotice(state)
         )
         // The marker alone says the same: there is nothing to type a name for.

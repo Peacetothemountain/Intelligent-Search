@@ -1,11 +1,6 @@
 package com.pixel.intelligentsearch.feature.settings
 
-import com.pixel.intelligentsearch.core.navigation.Route
-import com.pixel.intelligentsearch.core.ui.symbols.Symbols
-import com.pixel.intelligentsearch.core.data.settings.rememberSetting
-import com.pixel.intelligentsearch.core.ui.TorBrowserInstallDialog
 import android.content.Context
-import android.content.Intent
 import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
@@ -19,18 +14,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import com.pixel.intelligentsearch.core.data.SettingsManager
-import androidx.core.net.toUri
+import com.pixel.intelligentsearch.core.data.settings.rememberSetting
+import com.pixel.intelligentsearch.core.navigation.Route
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.feature.tabs.ui.blurBands
 import kotlin.math.ceil
 
@@ -97,14 +94,14 @@ fun MainSettingsScreen(
                 title = "Settings",
                 open = isSearching,
                 query = searchField,
-                placeholder = "Search Settings",
+                placeholder = "Search settings",
                 onOpen = { isSearching = true },
                 onClose = { closeSearch() },
                 onBack = onBack,
                 inputTestTag = "settings_search_input",
                 trailingActions = {
                     IconButton(onClick = { showInfoDialog = true }) {
-                        Icon(Symbols.Outlined.Info, contentDescription = "Developer Note")
+                        Icon(Symbols.Outlined.Info, contentDescription = "Developer note")
                     }
                 }
             )
@@ -272,30 +269,17 @@ fun MainSettingsScreen(
             }
             val holidayPromptDue = rememberHolidayThemePromptDue()
             val searchEngine by rememberSetting(SettingsManager.SEARCH_ENGINE)
-            var showTorBrowserSettingsDialog by remember { mutableStateOf(false) }
-            val customEngineUrl by rememberSetting(SettingsManager.CUSTOM_SEARCH_ENGINE_URL)
-            // Resolved off the main thread (it asks PackageManager which browsers are installed and default).
-            val historyDestination by produceState<com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination?>(
-                initialValue = com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.lastFound(searchEngine, customEngineUrl),
-                searchEngine, customEngineUrl, resumeTick
-            ) {
-                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.forContext(context, searchEngine, customEngineUrl)
-                }
-            }
-
-            if (showTorBrowserSettingsDialog) {
-                TorBrowserInstallDialog(
-                    onDismiss = { showTorBrowserSettingsDialog = false }
-                )
-            }
+            val customEngineName by rememberSetting(SettingsManager.CUSTOM_SEARCH_ENGINE_NAME)
+            val searchEngineName = if (searchEngine == "Custom") customEngineName.ifBlank { searchEngine } else searchEngine
+            val webSuggestions by rememberSetting(SettingsManager.SEARCH_WEB_SUGGESTIONS)
+            val filesSummary = "Folders, photos, text in images"
 
             val primarySettingsCards: @Composable () -> Unit = {
                 setupSummary?.let { (setupDone, setupTotal) ->
                     SettingsCard {
                         SettingsRow(
-                            title = "Finish Setting Up",
-                            subtitle = "$setupDone of $setupTotal Done. Let Search Find Your Contacts and Files.",
+                            title = "Finish setting up",
+                            subtitle = "$setupDone of $setupTotal done. Let search find your contacts and files.",
                             icon = Symbols.Outlined.Checklist,
                             onClick = { onNavigate(Route.Setup) },
                             showDivider = false
@@ -311,153 +295,98 @@ fun MainSettingsScreen(
                         }
                     )
                 }
+                SettingsSectionHeader("Look and feel")
                 SegmentedSettingsCard {
                     item {
                         SettingsRow(
                             title = "Appearance",
-                            subtitle = "Theme, Temperature, Icons, Vibration and Wallpaper.",
-                            icon = Symbols.Outlined.Palette,
+                            subtitle = "Theme, icons, wallpaper",
+                            icon = TonedIcon(Symbols.Outlined.Palette, SettingsTone.LOOK),
                             onClick = { onNavigate(Route.Appearance) },
-                            showDivider = false,
+                            showDivider = false
                         )
                     }
                     item {
                         SettingsRow(
-                            title = "Search Sources",
-                            subtitle = "Apps, Web, Contacts, Files and Calculator.",
-                            icon = Symbols.Outlined.SavedSearch,
-                            onClick = { onNavigate(Route.SearchSources) },
-                            showDivider = false,
-                        )
-                    }
-                    item {
-                        SettingsRow(
-                            title = "Search Behavior",
-                            subtitle = "Layout, Overlay, Discover, Keyboard, Voice and At a Glance.",
-                            icon = Symbols.Outlined.Tune,
+                            title = "Search page",
+                            subtitle = "Bar position, keyboard, voice",
+                            icon = TonedIcon(Symbols.Outlined.VerticalAlignBottom, SettingsTone.LOOK),
                             onClick = { onNavigate(Route.SearchBehavior) },
-                            showDivider = false,
+                            showDivider = false
                         )
                     }
                     item {
                         SettingsRow(
-                            title = "Widget Customization",
-                            subtitle = "Colors, Icons, Shortcuts and Profiles for the Search Bar Widget.",
-                            icon = Symbols.Outlined.Widgets,
-                            onClick = { onNavigate(Route.WidgetCustomization) },
-                            showDivider = false,
+                            title = "Discover",
+                            subtitle = "Cards, order, At a Glance",
+                            icon = TonedIcon(Symbols.Outlined.Today, SettingsTone.LOOK),
+                            onClick = { onNavigate(Route.Discover) },
+                            showDivider = false
+                        )
+                    }
+                }
+                SettingsSectionHeader("Search")
+                SegmentedSettingsCard {
+                    item {
+                        SettingsRow(
+                            title = "Results",
+                            subtitle = "Apps, contacts, calculator, order",
+                            icon = TonedIcon(Symbols.Outlined.SavedSearch, SettingsTone.SEARCH),
+                            onClick = { onNavigate(Route.SearchSources) },
+                            showDivider = false
                         )
                     }
                     item {
                         SettingsRow(
-                            title = "Launch Portal",
-                            subtitle = "Search Tile, Home Screen Shortcut, Notification Shortcut and Floating Search Button.",
-                            icon = Symbols.Outlined.RocketLaunch,
-                            onClick = { onNavigate(Route.LaunchPortal) },
-                            showDivider = false,
+                            title = "Web and AI Answers",
+                            subtitle = "$searchEngineName, ${if (webSuggestions) "suggestions on" else "suggestions off"}",
+                            icon = TonedIcon(Symbols.Outlined.Language, SettingsTone.SEARCH),
+                            onClick = { onNavigate(Route.WebSearch) },
+                            showDivider = false
+                        )
+                    }
+                    item {
+                        SettingsRow(
+                            title = "Files",
+                            subtitle = filesSummary,
+                            icon = TonedIcon(Symbols.Outlined.Folder, SettingsTone.SEARCH),
+                            onClick = { onNavigate(Route.FileSearch) },
+                            showDivider = false
                         )
                     }
                 }
             }
 
             val secondarySettingsCards: @Composable () -> Unit = {
+                SettingsSectionHeader("Home screen")
                 SegmentedSettingsCard {
                     item {
                         SettingsRow(
-                            title = "Encrypted Backup",
-                            subtitle = if (autoBackupFailing) "Automatic Backup Needs Attention." else "Export Your Settings, Restore Them and Back Up Weekly.",
-                            icon = Symbols.Outlined.Security,
+                            title = "Widget and shortcuts",
+                            subtitle = "Bar style, Quick Settings, floating button",
+                            icon = TonedIcon(Symbols.Outlined.Widgets, SettingsTone.HOME),
+                            onClick = { onNavigate(Route.LaunchPortal) },
+                            showDivider = false
+                        )
+                    }
+                }
+                SettingsSectionHeader("Phone")
+                SegmentedSettingsCard {
+                    item {
+                        SettingsRow(
+                            title = "Backup",
+                            subtitle = if (autoBackupFailing) "Automatic backup needs attention" else "Export, restore, weekly backups",
+                            icon = TonedIcon(Symbols.Outlined.Security, SettingsTone.PHONE),
                             onClick = { onNavigate(Route.BackupRestore) },
                             showDivider = false
                         )
                     }
                     item {
                         SettingsRow(
-                            title = "Device Health and Security",
-                            subtitle = "Battery Diagnostics, Memory Pressure and Hardware Security.",
-                            icon = Symbols.Outlined.VerifiedUser,
-                            onClick = { onNavigate(Route.DeviceHealth()) },
-                            showDivider = false
-                        )
-                    }
-                    if (searchEngine == "Google") {
-                        item {
-                            SettingsRow(
-                                title = "Google Activity",
-                                subtitle = "View and Manage Your Google Activity.",
-                                icon = Symbols.Outlined.History,
-                                onClick = {
-                                    try {
-                                        val intent = Intent(Intent.ACTION_VIEW, "https://myactivity.google.com/myactivity".toUri())
-                                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        context.startActivity(intent)
-                                    } catch (e: Exception) {
-                                        android.util.Log.w("IntelligentSearch", "Could not open Google Activity", e)
-                                        android.widget.Toast.makeText(context, "Couldn't open Google Activity.", android.widget.Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                showDivider = false,
-                            )
-                        }
-                    }
-                    item {
-                        SettingsRow(
-                            title = "Browser History",
-                            subtitle = historyDestination?.subtitle ?: "View Your Search History.",
-                            icon = Symbols.Outlined.TravelExplore,
-                            onClick = {
-                                val resolver = com.pixel.intelligentsearch.core.search.BrowserHistoryResolver
-                                val destination = historyDestination ?: resolver.forContext(context, searchEngine, customEngineUrl)
-                                when (destination) {
-                                    com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination.InstallTor -> showTorBrowserSettingsDialog = true
-                                    is com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination.Unavailable ->
-                                        android.widget.Toast.makeText(context, destination.message, android.widget.Toast.LENGTH_LONG).show()
-                                    else -> {
-                                        (destination as? com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination.App)?.note?.let {
-                                            android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
-                                        }
-                                        try {
-                                            resolver.intentFor(context, destination)?.let(context::startActivity)
-                                        } catch (e: Exception) {
-                                            android.util.Log.w("IntelligentSearch", "Could not open browser history", e)
-                                            android.widget.Toast.makeText(context, "Couldn't open browser history.", android.widget.Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                }
-                            },
-                            showDivider = false,
-                        )
-                    }
-                    if (isDebugUnlocked) {
-                        item {
-                            SettingsRow(
-                                title = "Debug",
-                                subtitle = "Developer Tools and Experiments.",
-                                icon = Symbols.Outlined.BugReport,
-                                onClick = { onNavigate(Route.Debug) },
-                                showDivider = false
-                            )
-                        }
-                    }
-                }
-
-                // Always there, whatever the one-time rating line in At a Glance was answered with.
-                SegmentedSettingsCard {
-                    item {
-                        SettingsRow(
-                            title = "Rate Intelligent Search",
-                            subtitle = "Rate on Google Play.",
-                            icon = Symbols.Outlined.Star,
-                            onClick = { com.pixel.intelligentsearch.feature.search.RatingAsk.rate(context) },
-                            showDivider = false
-                        )
-                    }
-                    item {
-                        SettingsRow(
-                            title = "Send Feedback",
-                            subtitle = "Email the Developer.",
-                            icon = Symbols.Filled.Email,
-                            onClick = { com.pixel.intelligentsearch.feature.search.RatingAsk.feedback(context) },
+                            title = "Health and about",
+                            subtitle = "Battery, activity, feedback",
+                            icon = TonedIcon(Symbols.Outlined.Info, SettingsTone.PHONE),
+                            onClick = { onNavigate(Route.About) },
                             showDivider = false
                         )
                     }
@@ -629,13 +558,13 @@ private fun SettingsSearchResultsBody(
                     modifier = Modifier.size(32.dp)
                 )
                 Text(
-                    text = "No Settings Match",
+                    text = "No settings match",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Try Searching for Theme, Widget, Backup, Haptics or Permissions.",
+                    text = "Try searching for theme, widget, backup, haptics or permissions",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center

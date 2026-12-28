@@ -19,7 +19,7 @@ class PrivateSpaceLockTest {
     private val privateNotes = AppItem("Notes", "com.example.notes", ColorDrawable(0), isPrivateProfile = true)
 
     private fun appInfo(app: AppItem, profile: Int) = AndroidSettingResult(
-        "app_info:${app.packageName}:$profile", "${app.name} App Info", "Settings › Apps", "app_info", Intent(), app, isStrongMatch = true
+        "app_info:${app.packageName}:$profile", "${app.name} app info", "Settings › Apps", "app_info", Intent(), app, isStrongMatch = true
     )
 
     @Test

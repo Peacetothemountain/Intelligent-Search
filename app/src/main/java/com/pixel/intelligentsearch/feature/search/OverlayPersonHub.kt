@@ -280,7 +280,7 @@ internal fun PersonHubSection(
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "Join Call",
+                                text = "Join call",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = scheme.onPrimaryContainer,

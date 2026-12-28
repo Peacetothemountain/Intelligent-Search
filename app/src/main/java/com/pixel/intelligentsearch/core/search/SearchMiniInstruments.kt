@@ -336,7 +336,7 @@ object ColorContrastMath {
     fun wcagGrade(ratio: Double): String = when {
         ratio >= 7.0 -> "AAA"
         ratio >= 4.5 -> "AA"
-        ratio >= 3.0 -> "AA Large"
+        ratio >= 3.0 -> "AA large"
         else -> "Fail"
     }
 

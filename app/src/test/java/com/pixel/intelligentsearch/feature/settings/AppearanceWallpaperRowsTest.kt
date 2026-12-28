@@ -57,10 +57,10 @@ class AppearanceWallpaperRowsTest {
     }
 
     private fun assertWallpaperRowsShown(shown: Boolean) {
-        for (title in listOf("Background Blur", "Background Transparency")) {
+        for (title in listOf("Background blur", "Background transparency")) {
             if (shown) compose.onNodeWithText(title).assertExists() else compose.onNodeWithText(title).assertDoesNotExist()
         }
-        compose.onNodeWithText("Search Pill Opacity").assertExists()
+        compose.onNodeWithText("Search pill opacity").assertExists()
     }
 
     @Test
@@ -68,11 +68,11 @@ class AppearanceWallpaperRowsTest {
         show()
         assertWallpaperRowsShown(true)
 
-        tap("Show Wallpaper")
+        tap("Show wallpaper")
         assertEquals(false, prefs[SettingsManager.SHOW_WALLPAPER])
         assertWallpaperRowsShown(false)
 
-        tap("Show Wallpaper")
+        tap("Show wallpaper")
         assertEquals(true, prefs[SettingsManager.SHOW_WALLPAPER])
         assertWallpaperRowsShown(true)
     }

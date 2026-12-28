@@ -1,6 +1,5 @@
 package com.pixel.intelligentsearch.feature.search.today
 
-import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.app.NotificationManager
 import android.app.UiModeManager
 import android.bluetooth.BluetoothAdapter
@@ -22,56 +21,37 @@ import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.widget.Toast
-import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.runtime.key
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalView
-import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.zIndex
-import com.pixel.intelligentsearch.feature.settings.reorderKeys
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -83,29 +63,49 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.R
+import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
 import com.pixel.intelligentsearch.core.system.DoNotDisturb
 import com.pixel.intelligentsearch.core.system.launchSafeIntent
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.EditIcons
 import com.pixel.intelligentsearch.feature.settings.OutlinedButton
 import com.pixel.intelligentsearch.feature.settings.bouncyClickable
+import com.pixel.intelligentsearch.feature.settings.reorderKeys
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -113,7 +113,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 /*
  * Quick controls: the switches the user keeps on Discover, as many as they like, chosen from a list. Each switches
@@ -131,10 +130,10 @@ internal enum class QuickControl(val key: String, val label: String) {
     BLUETOOTH("bluetooth", "Bluetooth"),
     HOTSPOT("hotspot", "Hotspot"),
     SAVER("saver", "Battery Saver"),
-    AIRPLANE("airplane", "Airplane Mode"),
+    AIRPLANE("airplane", "Airplane mode"),
     LOCATION("location", "Location"),
-    ROTATION("rotation", "Auto-Rotate"),
-    DARK("dark", "Dark Theme"),
+    ROTATION("rotation", "Auto-rotate"),
+    DARK("dark", "Dark theme"),
     NFC("nfc", "NFC"),
     CAST("cast", "Cast"),
     VOLUME("volume", "Volume"),
@@ -608,7 +607,7 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
                     openFirst(context, settingsIntents(control))
                 }
             } else {
-                showToast("Allow Modify system settings for Intelligent Search, then tap Auto-Rotate again.")
+                showToast("Allow Modify system settings for Intelligent Search, then tap Auto-rotate again.")
                 openFirst(
                     context,
                     listOf(
@@ -650,15 +649,23 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
         openFirst(context, settingsIntents(control))
     }
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(CardShape)
-            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = CARD_ALPHA))
-            .padding(14.dp)
-    ) {
-        CardLabel(Symbols.Outlined.Tune, "Quick controls", modifier = Modifier.padding(bottom = 12.dp))
-        val tiles: List<QuickControl?> = remember(shown) { shown + listOf(null) }
+    // Straight on the page, without a card around the controls: a pause between the cards.
+    Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CardLabel(Symbols.Outlined.Tune, "Quick controls", modifier = Modifier.weight(1f))
+            // In the header rather than a tile of its own, which sat alone on a second row under four controls.
+            Box(
+                Modifier
+                    .offset(x = 14.dp)
+                    .size(48.dp)
+                    .bouncyClickable(shape = CircleShape) { picking = true }
+                    .semantics { contentDescription = "Edit controls" },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(EditIcons.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            }
+        }
+        val tiles = shown
         val bounceStates = remember(tiles) { List(tiles.size) { QuickControlBounceState() } }
         // As many to a row as fit at a readable size, up to four, so a narrow card keeps its controls full size.
         val fontScale = LocalDensity.current.fontScale
@@ -676,34 +683,25 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
                             val currentBounce = bounceStates[idx]
                             val prevBounce = if (colIdx > 0) bounceStates[idx - 1] else null
                             val nextBounce = if (colIdx < row.lastIndex) bounceStates[idx + 1] else null
-                            if (control == null) {
-                                AddControlTile(
-                                    modifier = Modifier.weight(1f),
-                                    bounceState = currentBounce,
-                                    previousBounce = prevBounce,
-                                    nextBounce = nextBounce
-                                ) { picking = true }
-                            } else {
-                                ControlTile(
-                                    label = control.label,
-                                    icon = icon(control),
-                                    state = state(control),
-                                    opens = opens(control),
-                                    modifier = Modifier.weight(1f),
-                                    animatedIcon = animatedIcon(control),
-                                    stateLoaded = stateLoaded(control),
-                                    bounceState = currentBounce,
-                                    previousBounce = prevBounce,
-                                    nextBounce = nextBounce,
-                                    onLongClickLabel = if (control == QuickControl.FLASHLIGHT && flashMaxLevel > 1) {
-                                        "Adjust brightness"
-                                    } else {
-                                        "Open settings"
-                                    },
-                                    onLongClick = { longPress(control) },
-                                    onClick = { tap(control) }
-                                )
-                            }
+                            ControlTile(
+                                label = control.label,
+                                icon = icon(control),
+                                state = state(control),
+                                opens = opens(control),
+                                modifier = Modifier.weight(1f),
+                                animatedIcon = animatedIcon(control),
+                                stateLoaded = stateLoaded(control),
+                                bounceState = currentBounce,
+                                previousBounce = prevBounce,
+                                nextBounce = nextBounce,
+                                onLongClickLabel = if (control == QuickControl.FLASHLIGHT && flashMaxLevel > 1) {
+                                    "Adjust brightness"
+                                } else {
+                                    "Open settings"
+                                },
+                                onLongClick = { longPress(control) },
+                                onClick = { tap(control) }
+                            )
                         }
                         repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
@@ -817,7 +815,7 @@ private fun FlashlightBrightnessSheet(
 }
 
 /**
- * The list of controls to switch on or off for the card: opened by the card's Edit tile, and by Choose controls on the
+ * The list of controls to switch on or off for the card: opened by the card's Edit button, and by Choose controls on the
  * card's toolbar in edit mode, where the card's own tiles take no touches.
  */
 @Composable
@@ -833,50 +831,6 @@ internal fun ChooseControlsSheet(controls: TodayControls, onDismiss: () -> Unit)
         onChange = setChosen,
         onDismiss = onDismiss
     )
-}
-
-/** The last tile: an outlined control with a pencil, which opens the list of controls. */
-@Composable
-private fun AddControlTile(
-    modifier: Modifier,
-    bounceState: QuickControlBounceState? = null,
-    previousBounce: QuickControlBounceState? = null,
-    nextBounce: QuickControlBounceState? = null,
-    onClick: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val interactionSource = remember { MutableInteractionSource() }
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(CONTROL_ASPECT)
-                .then(
-                    if (bounceState != null) {
-                        Modifier.quickControlBounceable(
-                            current = bounceState,
-                            previous = previousBounce,
-                            next = nextBounce,
-                            interactionSource = interactionSource
-                        )
-                    } else Modifier
-                )
-                .clip(ControlShape)
-                .border(BorderStroke(1.5.dp, scheme.outlineVariant), ControlShape)
-                .bouncyClickable(shape = ControlShape, interactionSource = interactionSource, onClick = onClick)
-                .semantics { contentDescription = "Edit controls" },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(EditIcons.Edit, contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
-        }
-        Text(
-            "Edit",
-            style = MaterialTheme.typography.labelSmall,
-            color = scheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 6.dp).clearAndSetSemantics {}
-        )
-    }
 }
 
 /**

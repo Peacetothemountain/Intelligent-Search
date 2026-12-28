@@ -119,7 +119,7 @@ internal data class CardSpec(
 /** One-tap layout presets offered in Edit Mode. */
 internal enum class DiscoverLayoutPreset(val key: String, val label: String, val description: String) {
     BENTO("bento", "Bento", "Expressive shapes and 2-column grid"),
-    CLASSIC("classic", "Classic", "Full-width stacked cards"),
+    CLASSIC("classic", "Classic", "Most useful first, small cards paired"),
     COMPACT("compact", "Compact", "Shaped tiles for fast scanning")
 }
 

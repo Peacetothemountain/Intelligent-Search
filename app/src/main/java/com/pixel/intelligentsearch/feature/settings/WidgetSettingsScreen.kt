@@ -371,7 +371,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     var savedSystem by remember { mutableStateOf(initialSystem) }
     var savedMaterial by remember { mutableStateOf(initialMaterial) }
 
-    // The widget's design profiles, as Application Search's pill profiles work. The profile on the widget is the one
+    // The widget's design profiles, as the quick app panel's pill profiles work. The profile on the widget is the one
     // last saved; picking another puts its design in the editor, and Save puts it on the widget.
     val profiles = remember(prefs, widgetDefaults) { WidgetProfiles(prefs, widgetDefaults) }
     var widgetProfile by remember { mutableIntStateOf(profiles.activeProfile) }
@@ -531,7 +531,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
 
     if (showUnsavedChangesDialog) {
         WarningCard(
-            title = "Discard Unsaved Changes?",
+            title = "Discard unsaved changes?",
             message = "You have unsaved customizations. If you leave now, none of your changes will be applied.",
             acceptLabel = "Save",
             onAccept = {
@@ -579,7 +579,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
         containerColor = Color.Transparent,
         topBar = {
             SettingsTopBar(
-                "Widget Customization",
+                "Widget customization",
                 onBack = handleBack,
                 smallTitle = true,
                 onTitleFitsInBar = { titleFitsInBar = it },
@@ -618,7 +618,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                                         showOverflowMenu = false
                                         showSetupCodeDialog = true
                                     },
-                                    text = { Text("Share Setup Code") },
+                                    text = { Text("Share setup code") },
                                     leadingIcon = { Icon(Symbols.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                     shape = MenuDefaults.itemShape(itemIndex++, itemCount).shape
                                 )
@@ -628,7 +628,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                                             showOverflowMenu = false
                                             if (hasUnsavedChanges) showSaveBeforePinDialog = true else pinWidget()
                                         },
-                                        text = { Text("Add to Home Screen") },
+                                        text = { Text("Add to home screen") },
                                         leadingIcon = { Icon(Symbols.AutoMirrored.Outlined.AddToHomeScreen, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                         shape = MenuDefaults.itemShape(itemIndex++, itemCount).shape
                                     )
@@ -643,7 +643,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                                             android.widget.Toast.LENGTH_SHORT
                                         ).show()
                                     },
-                                    text = { Text("Save Profile State") },
+                                    text = { Text("Save profile state") },
                                     leadingIcon = { Icon(Symbols.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                     shape = MenuDefaults.itemShape(itemIndex++, itemCount).shape
                                 )
@@ -676,7 +676,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                                             android.widget.Toast.LENGTH_SHORT
                                         ).show()
                                     },
-                                    text = { Text("Reset to Saved State") },
+                                    text = { Text("Reset to saved state") },
                                     leadingIcon = { Icon(Symbols.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                     shape = MenuDefaults.itemShape(itemIndex, itemCount).shape
                                 )
@@ -803,7 +803,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     ) {
                         if (!titleFitsInBar) {
                             SettingsPageTitleBelowBar(
-                                "Widget Customization",
+                                "Widget customization",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Normal
                             )
@@ -852,7 +852,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                 ) {
                     if (!titleFitsInBar) {
                         SettingsPageTitleBelowBar(
-                            "Widget Customization",
+                            "Widget customization",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Normal
                         )
@@ -874,7 +874,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (!titleFitsInBar) {
                         SettingsPageTitleBelowBar(
-                            "Widget Customization",
+                            "Widget customization",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Normal
                         )
@@ -1258,7 +1258,7 @@ private fun WidgetLivePreviewCard(
             modifier = Modifier.fillMaxWidth()
         ) { option, isSel ->
             OneLineLabel(
-                if (option == "System Default") "System Design" else "Material Design",
+                if (option == "System Default") "System design" else "Material Design",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal
             )
@@ -1448,8 +1448,8 @@ internal fun shortcutDisplayName(key: String): String = when (key) {
     "Discover Page" -> "Discover"
     // Stored, shared in setup codes and read by the widget under their old names; shown as TalkBack says them.
     "Live" -> "Assistant"
-    "Translate (text)" -> "Translate Text"
-    "Translate (camera)" -> "Translate with Camera"
+    "Translate (text)" -> "Translate text"
+    "Translate (camera)" -> "Translate with camera"
     else -> key
 }
 
@@ -1462,15 +1462,15 @@ internal fun SaveBeforePinDialog(onSaveAndAdd: () -> Unit, onDismiss: () -> Unit
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
-        title = { Text("Save and Add to Home Screen?") },
+        title = { Text("Save and add to home screen?") },
         text = {
             Text(
                 "The widget is added with the design in the preview, so your unsaved changes are saved first. " +
-                    "Search bar widgets already on your Home screen change to it too.",
+                    "Search bar widgets already on your home screen change to it too.",
                 modifier = Modifier.verticalScroll(rememberScrollState())
             )
         },
-        confirmButton = { TextButton(onClick = onSaveAndAdd) { Text("Save and Add") } },
+        confirmButton = { TextButton(onClick = onSaveAndAdd) { Text("Save and add") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

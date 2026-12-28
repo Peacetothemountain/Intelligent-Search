@@ -32,7 +32,7 @@ import javax.inject.Singleton
 enum class AiProblem(val message: String, val settingsPage: String? = null, val retryable: Boolean = false) {
     OFF("AI Answers is off.", settingsPage = "ai_answers"),
     TOR("AI Answers is off while Tor is your search engine.", settingsPage = "web_search"),
-    WEB_OFF("AI Answers needs Web on in Search Sources.", settingsPage = "search_sources"),
+    WEB_OFF("AI Answers needs Web on in Results.", settingsPage = "search_sources"),
     NO_KEY("Add your API key in AI Answers to ask.", settingsPage = "ai_answers"),
     BAD_KEY("The API key was refused. Check it in AI Answers.", settingsPage = "ai_answers"),
     QUOTA("Your key's rate limit or quota is used up. Try again later."),

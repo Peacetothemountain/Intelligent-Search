@@ -90,8 +90,8 @@ fun ManageHiddenAppsScreen(
     val iconCache = remember(iconPx) { android.util.LruCache<String, ImageBitmap>(96) }
 
     val isAuthenticated = rememberProtectedPageUnlock(
-        title = "Unlock Hidden Apps",
-        subtitle = "Confirm It's You to See Your Hidden Apps.",
+        title = "Unlock hidden apps",
+        subtitle = "Confirm it's you to see your hidden apps",
         onBack = onBack
     )
 
@@ -133,7 +133,7 @@ fun ManageHiddenAppsScreen(
 
     if (isAuthenticated && showUnsavedChangesCard) {
         WarningCard(
-            title = "Discard Unsaved Changes?",
+            title = "Discard unsaved changes?",
             message = "You changed which apps are hidden. If you leave now, none of your changes will be applied.",
             acceptLabel = "Save",
             onAccept = {
@@ -184,14 +184,14 @@ fun ManageHiddenAppsScreen(
                             if (isSearching) searchField.clearText()
                             isSearching = !isSearching
                         })
-                        // As on Application Search: switches edit a draft, Reset puts back the apps last saved and Save
+                        // As on the quick app panel: switches edit a draft, Reset puts back the apps last saved and Save
                         // applies the draft.
                         SavedStateActions(
                             onReset = { hiddenApps = savedHiddenApps },
                             onSave = ::save,
                             resetMessage = "Hidden apps reset to their saved state.",
                             saveMessage = "Hidden apps saved.",
-                            saveDescription = "Save Hidden Apps"
+                            saveDescription = "Save hidden apps"
                         )
                     }
                 }
@@ -203,7 +203,7 @@ fun ManageHiddenAppsScreen(
                 modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp)
             ) {
                 Text(
-                    "Manage Hidden Apps",
+                    "Manage hidden apps",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     // Under the bar it no longer takes the bar's content color.
@@ -213,7 +213,7 @@ fun ManageHiddenAppsScreen(
                     // The page's heading and pane title, as SettingsPageTitle makes the other pages'.
                     modifier = Modifier.weight(1f, fill = false).semantics {
                         heading()
-                        paneTitle = "Manage Hidden Apps"
+                        paneTitle = "Manage hidden apps"
                     }
                 )
                 // Enable All hides every app in the list; checked again, it shows them all.
@@ -251,14 +251,14 @@ fun ManageHiddenAppsScreen(
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        "Unlock to See Hidden Apps",
+                        "Unlock to see hidden apps",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "Use Fingerprint, Face Unlock or Your Screen Lock to See and Change Which Apps Are Hidden.",
+                        "Use fingerprint, face unlock or your screen lock to see and change which apps are hidden",
                         style = MaterialTheme.typography.bodyMedium,
                         fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -327,7 +327,7 @@ fun ManageHiddenAppsScreen(
         BottomSearchPill(
             open = isSearching && isAuthenticated,
             query = searchField,
-            placeholder = "Search Apps",
+            placeholder = "Search apps",
             modifier = Modifier.align(Alignment.BottomCenter)
         )
         }
@@ -361,6 +361,6 @@ private fun EnableAllToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit
             modifier = Modifier.size(18.dp)
         )
         Spacer(modifier = Modifier.width(4.dp))
-        Text("Hide All", style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1)
+        Text("Hide all", style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1)
     }
 }

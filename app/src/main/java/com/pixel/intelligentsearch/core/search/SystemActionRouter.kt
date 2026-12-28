@@ -137,9 +137,9 @@ class SystemActionRouter @Inject constructor(
         val kind = KEYWORD_DISPATCH[q] ?: return null
 
         return when (kind) {
-            ActionKind.MEDIA_VOLUME -> volumeSlider(AudioManager.STREAM_MUSIC, "Media Volume", fallbackMax = 15)
-            ActionKind.RING_VOLUME -> volumeSlider(AudioManager.STREAM_RING, "Ringtone Volume", fallbackMax = 7)
-            ActionKind.ALARM_VOLUME -> volumeSlider(AudioManager.STREAM_ALARM, "Alarm Volume", fallbackMax = 7)
+            ActionKind.MEDIA_VOLUME -> volumeSlider(AudioManager.STREAM_MUSIC, "Media volume", fallbackMax = 15)
+            ActionKind.RING_VOLUME -> volumeSlider(AudioManager.STREAM_RING, "Ringtone volume", fallbackMax = 7)
+            ActionKind.ALARM_VOLUME -> volumeSlider(AudioManager.STREAM_ALARM, "Alarm volume", fallbackMax = 7)
 
             ActionKind.TORCH -> {
                 val isTorch = systemToggleManager.isTorchEnabled()
@@ -200,7 +200,7 @@ class SystemActionRouter @Inject constructor(
                 ActionResult.Toggle(
                     SystemToggleUiState(
                         id = "hotspot",
-                        title = "Hotspot & Tethering",
+                        title = "Hotspot & tethering",
                         subtitle = systemToggleManager.getHotspotStatusText(),
                         iconType = "hotspot",
                         isEnabled = false,
@@ -251,7 +251,7 @@ class SystemActionRouter @Inject constructor(
                 ActionResult.Toggle(
                     SystemToggleUiState(
                         id = "airplane",
-                        title = "Airplane Mode",
+                        title = "Airplane mode",
                         subtitle = systemToggleManager.getAirplaneModeStatusText(isAir),
                         iconType = "airplane",
                         isEnabled = isAir,
@@ -271,7 +271,7 @@ class SystemActionRouter @Inject constructor(
                 ActionResult.Toggle(
                     SystemToggleUiState(
                         id = "autorotate",
-                        title = "Auto-Rotate",
+                        title = "Auto-rotate",
                         subtitle = systemToggleManager.getAutoRotateStatusText(isRotate),
                         iconType = "autorotate",
                         isEnabled = isRotate,
@@ -290,7 +290,7 @@ class SystemActionRouter @Inject constructor(
                 ActionResult.Toggle(
                     SystemToggleUiState(
                         id = "darkmode",
-                        title = "Dark Theme",
+                        title = "Dark theme",
                         subtitle = systemToggleManager.getDarkModeStatusText(isDark),
                         iconType = "darkmode",
                         isEnabled = isDark,
@@ -337,7 +337,7 @@ class SystemActionRouter @Inject constructor(
                 ActionResult.Toggle(
                     SystemToggleUiState(
                         id = "cast",
-                        title = "Screen Cast",
+                        title = "Screen cast",
                         subtitle = "Show your screen on a TV or display",
                         iconType = "cast",
                         isEnabled = false,
@@ -352,7 +352,7 @@ class SystemActionRouter @Inject constructor(
                 ActionResult.Toggle(
                     SystemToggleUiState(
                         id = "brightness",
-                        title = "Display Brightness",
+                        title = "Display brightness",
                         subtitle = "Screen & adaptive brightness",
                         iconType = "brightness",
                         isEnabled = false,
@@ -367,7 +367,7 @@ class SystemActionRouter @Inject constructor(
                 ActionResult.Toggle(
                     SystemToggleUiState(
                         id = "privacy",
-                        title = "Privacy & Sensors",
+                        title = "Privacy & sensors",
                         subtitle = "Microphone and camera access",
                         iconType = "privacy",
                         isEnabled = true,

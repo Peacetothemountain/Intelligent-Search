@@ -131,7 +131,7 @@ internal fun WorldClockOverlapCard(
     val targetZone = remember(data.targetZoneId, localZone) {
         runCatching { ZoneId.of(data.targetZoneId) }.getOrDefault(localZone)
     }
-    val sourceTitle = data.sourceLabel ?: "Your Time"
+    val sourceTitle = data.sourceLabel ?: "Your time"
 
     val baseInstant = remember(data.sourceZoneId, data.targetZoneId, data.initialEpochMillis) {
         data.initialEpochMillis?.let(Instant::ofEpochMilli) ?: Instant.now()
@@ -389,7 +389,7 @@ internal fun WorldClockOverlapCard(
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             DialPillButton(
-                label = "Schedule Meeting",
+                label = "Schedule meeting",
                 icon = Symbols.Filled.Event,
                 emphasized = true
             ) {
@@ -638,13 +638,13 @@ internal fun TipSplitInstrumentCard(
                     toggledOn = tipPercent == pct
                 ) { tipPercent = pct }
             }
-            val copyLabel = if (splitWays > 1) "Copy Each" else "Copy Total"
+            val copyLabel = if (splitWays > 1) "Copy each" else "Copy total"
             DialPillButton(
                 label = if (copiedFeedback) "Copied" else copyLabel,
                 icon = if (copiedFeedback) Symbols.Filled.Check else Symbols.Filled.ContentCopy
             ) {
                 val value = String.format(Locale.US, "%.2f", if (splitWays > 1) perPerson else totalAmount)
-                if (copyAnswerText(context, value, if (splitWays > 1) "Per Person Total" else "Bill Total")) {
+                if (copyAnswerText(context, value, if (splitWays > 1) "Per person total" else "Bill total")) {
                     onCopiedText(value)
                     copiedFeedback = true
                 }
@@ -927,7 +927,7 @@ internal fun CurrencyStepperCard(
                 label = if (copiedFeedback) "Copied" else "Copy",
                 icon = if (copiedFeedback) Symbols.Filled.Check else Symbols.Filled.ContentCopy
             ) {
-                if (copyAnswerText(context, resultText, "Currency Conversion")) {
+                if (copyAnswerText(context, resultText, "Currency conversion")) {
                     onCopiedText(resultText)
                     copiedFeedback = true
                 }
@@ -1097,14 +1097,14 @@ internal fun ColorStudioCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             WcagBadgeTile(
-                surfaceLabel = "On Light",
+                surfaceLabel = "On light",
                 surfaceBg = Color.White,
                 surfaceFg = Color(0xFF191C22),
                 ratio = contrastLight,
                 modifier = Modifier.weight(1f)
             )
             WcagBadgeTile(
-                surfaceLabel = "On Dark",
+                surfaceLabel = "On dark",
                 surfaceBg = Color(0xFF121216),
                 surfaceFg = Color(0xFFF0EFF4),
                 ratio = contrastDark,
@@ -1170,7 +1170,7 @@ internal fun ColorStudioCard(
                 icon = if (copiedTag == "HEX") Symbols.Filled.Check else Symbols.Filled.ContentCopy,
                 emphasized = true
             ) {
-                if (copyAnswerText(context, hexStr, "Hex Color")) {
+                if (copyAnswerText(context, hexStr, "Hex color")) {
                     onCopiedText(hexStr)
                     copiedTag = "HEX"
                 }
@@ -1179,7 +1179,7 @@ internal fun ColorStudioCard(
                 label = if (copiedTag == "RGB") "Copied RGB" else "Copy RGB",
                 icon = if (copiedTag == "RGB") Symbols.Filled.Check else Symbols.Filled.ContentCopy
             ) {
-                if (copyAnswerText(context, rgbStr, "RGB Color")) {
+                if (copyAnswerText(context, rgbStr, "RGB color")) {
                     onCopiedText(rgbStr)
                     copiedTag = "RGB"
                 }
@@ -1188,7 +1188,7 @@ internal fun ColorStudioCard(
                 label = if (copiedTag == "HSL") "Copied HSL" else "Copy HSL",
                 icon = if (copiedTag == "HSL") Symbols.Filled.Check else Symbols.Filled.ContentCopy
             ) {
-                if (copyAnswerText(context, hslStr, "HSL Color")) {
+                if (copyAnswerText(context, hslStr, "HSL color")) {
                     onCopiedText(hslStr)
                     copiedTag = "HSL"
                 }

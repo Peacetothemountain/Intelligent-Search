@@ -250,16 +250,15 @@ private fun ResultRows(s: OverlayScope) {
 
     // These are plain values from the scope, not snapshot state, so they are keyed rather than derived: a
     // derivedStateOf over them would compute once and never again.
-    val settingsStrongMatch = uiState.androidSettings.any { it.isStrongMatch }
     // With the one result the query asks for on top, the web is one line at the end.
     val clearMatch = remember(uiState, bestMatch, appWeight, webWeight, contactWeight, fileWeight) { hasClearMatch(s) }
-    val sortedResultSections = remember(appWeight, webWeight, contactWeight, fileWeight, settingsStrongMatch, clearMatch) {
-        overlaySectionOrder(appWeight, webWeight, contactWeight, fileWeight, settingsStrongMatch)
-            .let { if (clearMatch) calmSections(it) else it }
+    val sortedResultSections = remember(uiState, clearMatch, filteredFiles, settingsState.searchFiles, appWeight, webWeight, contactWeight, fileWeight) {
+        shownSections(s)
     }
+    val webRows = webRowLimit(s)
     // Past searches first, then the engine's suggestions, as Google lists them.
-    val allDisplaySuggestions = remember(uiState.query, uiState.recentSearches, settingsState.searchPreviousSearches, uiState.webSuggestions, settingsState.webResultsCount, clearMatch) {
-        if (clearMatch) emptyList() else displayedSuggestions(uiState.query, uiState.recentSearches, settingsState.searchPreviousSearches, uiState.webSuggestions, settingsState.webResultsCount)
+    val allDisplaySuggestions = remember(uiState.query, uiState.recentSearches, settingsState.searchPreviousSearches, uiState.webSuggestions, webRows, clearMatch) {
+        if (clearMatch) emptyList() else displayedSuggestions(uiState.query, uiState.recentSearches, settingsState.searchPreviousSearches, uiState.webSuggestions, webRows)
     }
     val recentSearchesLower = remember(uiState.recentSearches) {
         if (uiState.recentSearches.isEmpty()) emptySet()
@@ -694,7 +693,7 @@ private fun ResultRows(s: OverlayScope) {
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = "Clear All",
+                                    text = "Clear all",
                                     color = MaterialTheme.colorScheme.error,
                                     fontSize = 12.sp,
                                     fontFamily = GoogleSansFlex,
@@ -901,7 +900,7 @@ private fun ResultRows(s: OverlayScope) {
                                         suggestion = suggestion,
                                         typed = uiState.query,
                                         isRecent = isRecent,
-                                        // Pictures of people, songs and videos always show: File Search's Show
+                                        // Pictures of people, songs and videos always show: Files' Show
                                         // Thumbnails switch is about the user's own files only.
                                         showThumbnail = true,
                                         shape = shape,
@@ -1282,7 +1281,7 @@ private fun UnconfirmedQueryBanner(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = "On-Device Results Only",
+                    text = "On-device results only",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = scheme.onSecondaryContainer
@@ -1319,7 +1318,7 @@ private fun UnconfirmedQueryBanner(
                     if (canLookUpOnline) {
                         AssistChip(
                             onClick = onConfirmOnline,
-                            label = { Text("Look Up Online", fontFamily = GoogleSansFlex, fontWeight = FontWeight.Medium) },
+                            label = { Text("Look up online", fontFamily = GoogleSansFlex, fontWeight = FontWeight.Medium) },
                             leadingIcon = { Icon(Symbols.Outlined.TravelExplore, contentDescription = null, modifier = Modifier.size(16.dp)) },
                             colors = AssistChipDefaults.assistChipColors(
                                 containerColor = scheme.surfaceContainerHighest,
@@ -1495,7 +1494,7 @@ private fun OverlayEmptyResultsCard(
                 text = if (webSearchEnabled) {
                     "Try a different spelling or enable more search sources."
                 } else {
-                    "Web search is off. Enable more sources in Search Sources."
+                    "Web search is off. Turn on more sources in Results."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,
@@ -1504,7 +1503,7 @@ private fun OverlayEmptyResultsCard(
             Spacer(modifier = Modifier.height(12.dp))
             AssistChip(
                 onClick = onOpenSearchSources,
-                label = { Text("Open Search Sources", fontFamily = GoogleSansFlex, fontWeight = FontWeight.Medium) },
+                label = { Text("Open Results", fontFamily = GoogleSansFlex, fontWeight = FontWeight.Medium) },
                 leadingIcon = { Icon(Symbols.Outlined.Settings, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 colors = AssistChipDefaults.assistChipColors(
                     containerColor = scheme.primaryContainer,
@@ -1548,7 +1547,7 @@ internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer)
                     conversionText = instantAnswer.title,
                     ratesLabel = instantAnswer.subtitle,
                     header = "CURRENCY CONVERSION",
-                    clipLabel = "Currency Conversion"
+                    clipLabel = "Currency conversion"
                 )
             }
         }

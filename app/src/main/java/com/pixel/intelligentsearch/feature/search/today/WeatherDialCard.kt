@@ -1035,7 +1035,7 @@ internal fun WeatherDialCard(
         val kind = if (slot.snow > slot.precip) "Snow" else "Rain"
         ", $kind ${slot.precipPct} percent"
     } else ""
-    val a11ySummary = "$pillText, ${timeline.placeName}, $spokenTemp degrees, $skyDesc$a11yPrecip, High ${timeline.high}, Low ${timeline.low}"
+    val a11ySummary = "$pillText, ${timeline.placeName}, $spokenTemp degrees, $skyDesc$a11yPrecip, high ${timeline.high}, low ${timeline.low}"
 
     Column(
         modifier = modifier

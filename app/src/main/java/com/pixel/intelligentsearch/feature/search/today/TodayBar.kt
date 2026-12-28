@@ -181,10 +181,10 @@ internal fun TodayBar(
                 .padding(start = BAR_BUTTON_INSET)
                 .size(BAR_BUTTON)
         ) {
-            Icon(Symbols.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Search", tint = onPill)
+            Icon(Symbols.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to search", tint = onPill)
         }
         Text(
-            "Back to Search",
+            "Back to search",
             color = onPill,
             fontSize = PILL_TEXT,
             fontFamily = GoogleSansFlex,

@@ -79,13 +79,13 @@ class ApproximateLocationRequestTest {
         askWith(allow = true)
         assertEquals(1, granted)
         assertEquals(0, asked)
-        compose.onNodeWithText("Allow Approximate Location?").assertDoesNotExist()
+        compose.onNodeWithText("Allow approximate location?").assertDoesNotExist()
     }
 
     @Test
     fun otherwiseItExplainsFirstThenAsksAndroid() {
         askWith(allow = true)
-        compose.onNodeWithText("Not Now").assertExists()
+        compose.onNodeWithText("Not now").assertExists()
         assertEquals("answered without asking", 0, granted)
         compose.onNodeWithText("Allow").performClick()
         compose.waitForIdle()
@@ -107,7 +107,7 @@ class ApproximateLocationRequestTest {
         compose.onNodeWithText("Allow").performClick()
         compose.waitForIdle()
         assertEquals(0, granted)
-        compose.onNodeWithText("Location Access Is Off").assertExists()
+        compose.onNodeWithText("Location access is off").assertExists()
     }
 
     @Test
@@ -119,7 +119,7 @@ class ApproximateLocationRequestTest {
         }
         compose.onNodeWithText("Allow").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Location Access Is Off").assertExists()
+        compose.onNodeWithText("Location access is off").assertExists()
     }
 
     @Test
@@ -131,7 +131,7 @@ class ApproximateLocationRequestTest {
         compose.onNodeWithText("Allow").performClick()
         compose.waitForIdle()
         assertEquals(1, asked)
-        compose.onNodeWithText("Location Access Is Off").assertDoesNotExist()
+        compose.onNodeWithText("Location access is off").assertDoesNotExist()
     }
 
     @Test
@@ -140,13 +140,13 @@ class ApproximateLocationRequestTest {
         askWith(allow = false)
         compose.onNodeWithText("Allow").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Location Access Is Off").assertDoesNotExist()
+        compose.onNodeWithText("Location access is off").assertDoesNotExist()
     }
 
     @Test
     fun notNowAsksNothing() {
         askWith(allow = true)
-        compose.onNodeWithText("Not Now").performClick()
+        compose.onNodeWithText("Not now").performClick()
         compose.waitForIdle()
         assertEquals(0, asked)
         assertEquals(0, granted)

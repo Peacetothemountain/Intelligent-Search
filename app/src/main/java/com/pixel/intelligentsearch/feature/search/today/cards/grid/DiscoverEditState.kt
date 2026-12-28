@@ -35,7 +35,7 @@ import com.pixel.intelligentsearch.feature.search.today.cards.CardMode
 import com.pixel.intelligentsearch.feature.search.today.cards.CardSpec
 import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayout
 import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayoutPreset
-import com.pixel.intelligentsearch.feature.search.today.cards.ledBy
+import com.pixel.intelligentsearch.feature.search.today.cards.DayPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,6 +47,9 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+/** The narrowest (dp) a card that holds one small fact still reads well at. */
+internal const val SMALL_CARD_DP = 160
 
 /*
  * Discover's edit mode: what is selected, the card being moved or pinched, which sheet is open, session undo/redo,
@@ -289,8 +292,15 @@ internal class DiscoverEditState(
     private val redoStack = ArrayDeque<DiscoverLayout>()
 
     internal var onLayoutChange: (DiscoverLayout) -> Unit = {}
-    /** The card that leads the default arrangement now (DayLead). */
-    internal var lead: CardKind? = null
+    /** How the default arrangement is shown now. */
+    internal var dayPage: DayPage by mutableStateOf(DayPage())
+
+    /** The narrowest (dp) [spec]'s full design reads well at: a card with one small fact now fits half a phone's width. */
+    internal fun minCardDp(spec: CardSpec): Int =
+        if (spec.kind in dayPage.small) SMALL_CARD_DP else spec.kind.minCardDp
+
+    /** The one card drawn in the accent color, so the page has a place to start reading. */
+    internal var accent: CardKind? by mutableStateOf(null)
     internal var onEditingChanged: (Boolean) -> Unit = {}
     internal var onHoldWidget: (Int) -> Unit = {}
     internal var onReleaseWidget: (Int) -> Unit = {}
@@ -968,7 +978,7 @@ internal class DiscoverEditState(
     internal fun canBeHalf(spec: CardSpec): Boolean {
         val pagePx = page.toFloat().takeIf { it > 0f } ?: return true
         val halfDp = dp(pagePx * 0.5f - gap)
-        val switchToShape = spec.mode == CardMode.NATURAL && spec.kind.shaped && halfDp < spec.kind.minCardDp
+        val switchToShape = spec.mode == CardMode.NATURAL && spec.kind.shaped && halfDp < minCardDp(spec)
         val minFraction = leastWidth(spec, if (switchToShape) CardMode.SHAPED else spec.mode) / pagePx
         return minFraction < 0.75f
     }
@@ -1265,7 +1275,7 @@ internal class DiscoverEditState(
             val widthPx = live.width.roundToInt().coerceIn(1, page)
             landed = card.id to live.topLeft
             val drawnDp = dp((widthPx - gap).toFloat())
-            val autoShape = spec.mode == CardMode.NATURAL && spec.kind.shaped && drawnDp < spec.kind.minCardDp
+            val autoShape = spec.mode == CardMode.NATURAL && spec.kind.shaped && drawnDp < minCardDp(spec)
             if (autoShape) {
                 fullFrames[spec.id] = spec.frame
             }
@@ -1300,7 +1310,7 @@ internal class DiscoverEditState(
         val rect = resolved?.rects?.get(card.id) ?: return
         landed = card.id to card.rect.topLeft
         val drawnDp = dp((rect.width - gap).toFloat())
-        val autoShape = spec.mode == CardMode.NATURAL && spec.kind.shaped && drawnDp < spec.kind.minCardDp
+        val autoShape = spec.mode == CardMode.NATURAL && spec.kind.shaped && drawnDp < minCardDp(spec)
         if (autoShape) {
             fullFrames[spec.id] = spec.frame
         }
@@ -1411,7 +1421,7 @@ internal class DiscoverEditState(
         if (currentlyWide) {
             val halfWidth = 0.5f
             val halfDp = pagePx?.let { dp(it * halfWidth - gap) } ?: 180f
-            val switchToShape = spec.mode == CardMode.NATURAL && spec.kind.shaped && halfDp < spec.kind.minCardDp
+            val switchToShape = spec.mode == CardMode.NATURAL && spec.kind.shaped && halfDp < minCardDp(spec)
             val minFraction = pagePx?.let { leastWidth(spec, if (switchToShape) CardMode.SHAPED else spec.mode) / it } ?: 0.5f
             if (minFraction >= 0.75f) {
                 haptic(EditHaptic.REJECT)
@@ -1534,7 +1544,7 @@ internal class DiscoverEditState(
     internal fun applyPreset(preset: DiscoverLayoutPreset) {
         val previous = layout
         val arranged = DiscoverLayout.applyPreset(previous, preset)
-            .let { if (preset == DiscoverLayoutPreset.CLASSIC) it.ledBy(lead) else it }
+            .let { if (preset == DiscoverLayoutPreset.CLASSIC) dayPage.show(it) else it }
         val next = arranged.copy(
             cards = arranged.cards.map { card ->
                 val wasPrivate = previous.cards.none { it.kind == card.kind } && hiddenBuiltIns[card.kind]?.private == true
@@ -1577,7 +1587,7 @@ internal class DiscoverEditState(
             spec.mode == CardMode.NATURAL &&
             spec.kind.shaped &&
             drawnDp != null &&
-            drawnDp < spec.kind.minCardDp
+            drawnDp < minCardDp(spec)
         if (autoShape) fullFrames[id] = spec.frame
         reframe(id) { card ->
             val frame = card.frame.copy(x = card.frame.x.coerceIn(0f, 1f - width), width = width)
@@ -1781,7 +1791,7 @@ internal class DiscoverEditState(
             out += CardAction("Fit height to content", EditIcons.FitHeight, true) { fitHeight(id) }
         }
         out += CardAction(
-            if (spec.private) "Turn off Private" else "Make private",
+            if (spec.private) "Turn off private" else "Make private",
             Symbols.Filled.Lock,
             true
         ) { togglePrivate(id) }

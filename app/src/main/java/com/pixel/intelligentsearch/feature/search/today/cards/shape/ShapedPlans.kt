@@ -39,7 +39,7 @@ internal fun Stage.agenda(c: ShapedContent.Agenda) {
         scope.drawCircle(dim(if (k == 0) colors.acc else colors.amber, a), 5f, at)
     }
     content {
-        text(if (c.count == 1) "THING LEFT" else "THINGS LEFT", MID, MID - 24f, 10f, colors.sub, weight = W_SEMIBOLD, spacing = 1.4f)
+        text(if (c.count == 1) "Thing left" else "Things left", MID, MID - 24f, 11f, colors.sub, weight = W_SEMIBOLD)
         text("${c.count}", MID, MID + 16f, 44f, colors.on, maxWidth = 120f, main = true)
         text("Next ${c.next}", MID, MID + 34f, 11.5f, colors.sub, maxWidth = 112f)
         curved(c.nextTitle, 11.5f, colors.acc, top = false, inset = 0.74f, weight = W_MEDIUM)

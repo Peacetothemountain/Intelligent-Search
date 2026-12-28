@@ -98,12 +98,12 @@ class DirectActionFallbackTest {
     @Test
     fun anActionNoAppCanDoSaysWhichAppIsMissing() {
         // No clock app: the tap used to do nothing at all.
-        val timer = DirectAction("Set Timer", "Timer 5 min", "timer", NaturalLanguageIntentParser.timerIntent(300))
+        val timer = DirectAction("Set timer", "Timer 5 min", "timer", NaturalLanguageIntentParser.timerIntent(300))
         assertFalse(openDirectAction(context, timer))
         assertEquals("Install a clock app to set timers.", ShadowToast.getTextOfLatestToast())
 
         val reminder = NaturalLanguageIntentParser.parse("remind me to stretch in 1 hour") as ParsedIntent.Reminder
-        assertFalse(openDirectAction(context, DirectAction("Set Reminder", reminder.task, "calendar", reminder.intent)))
+        assertFalse(openDirectAction(context, DirectAction("Set reminder", reminder.task, "calendar", reminder.intent)))
         assertEquals("Install a calendar app to add events and reminders.", ShadowToast.getTextOfLatestToast())
     }
 
@@ -112,7 +112,7 @@ class DirectActionFallbackTest {
         // No Google app and no browser: the chip's search fell back to the system web search, which only this app
         // answers, and the search reopened with the copied text.
         val launch = webSearchLaunch(context, "DuckDuckGo", "", "cats") as SafeWebLaunch.Launch.Open
-        val chip = DirectAction("Search Copied Text", "cats", "search", launch.intent)
+        val chip = DirectAction("Search copied text", "cats", "search", launch.intent)
         assertFalse(openDirectAction(context, chip))
         assertNull(shadowOf(context).nextStartedActivity)
         assertEquals("No app available to search the web.", ShadowToast.getTextOfLatestToast())
@@ -126,7 +126,7 @@ class DirectActionFallbackTest {
             addIntentFilterForActivity(other, IntentFilter(Intent.ACTION_WEB_SEARCH).apply { addCategory(Intent.CATEGORY_DEFAULT) })
         }
         val launch = webSearchLaunch(context, "DuckDuckGo", "", "cats") as SafeWebLaunch.Launch.Open
-        assertTrue(openDirectAction(context, DirectAction("Search Copied Text", "cats", "search", launch.intent)))
+        assertTrue(openDirectAction(context, DirectAction("Search copied text", "cats", "search", launch.intent)))
         val started = shadowOf(context).nextStartedActivity
         assertEquals(other, started.component)
         assertEquals("cats", started.getStringExtra(android.app.SearchManager.QUERY))
@@ -137,7 +137,7 @@ class DirectActionFallbackTest {
     fun anActionThatOpensShowsNoToast() {
         val timerIntent = NaturalLanguageIntentParser.timerIntent(300)
         installHandlerFor(timerIntent)
-        assertTrue(openDirectAction(context, DirectAction("Set Timer", "Timer 5 min", "timer", timerIntent)))
+        assertTrue(openDirectAction(context, DirectAction("Set timer", "Timer 5 min", "timer", timerIntent)))
         assertEquals(0, ShadowToast.shownToastCount())
         assertEquals(android.provider.AlarmClock.ACTION_SET_TIMER, shadowOf(context).nextStartedActivity.action)
     }

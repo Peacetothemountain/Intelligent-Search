@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -55,6 +56,7 @@ import com.pixel.intelligentsearch.core.glance.GlanceItem
 import com.pixel.intelligentsearch.core.glance.GlanceTimer
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
 import com.pixel.intelligentsearch.core.system.openPendingOrApp
+import com.pixel.intelligentsearch.core.theme.onTonalCard
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.feature.search.LocalGlanceClock
 import com.pixel.intelligentsearch.feature.search.rememberGlanceNow
@@ -294,6 +296,24 @@ internal fun QuietCardsHost(
 }
 
 /**
+ * [content] in the accent color and at the page's largest size when [accented]: the cards take both from the theme, so
+ * they need no other design.
+ */
+@Composable
+private fun AccentCard(accented: Boolean, content: @Composable () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = remember(scheme, accented) {
+        if (accented) scheme.onTonalCard().copy(surfaceContainer = scheme.primaryContainer) else scheme
+    }
+    val type = MaterialTheme.typography
+    val large = accented && LocalConfiguration.current.fontScale <= 1.3f
+    val typography = remember(type, large) {
+        if (large) type.copy(headlineMedium = type.displaySmall, titleLarge = type.headlineMedium, bodyLarge = type.titleLarge) else type
+    }
+    MaterialTheme(colorScheme = colors, typography = typography, content = content)
+}
+
+/**
  * Renders one individual card slot, reading ONLY the reactive slice of [state] needed by [spec] so updates in other
  * cards (e.g. a notification or media progress tick) never recompose unrelated cards.
  */
@@ -331,17 +351,19 @@ internal fun TodayCardSlot(
                 modifier = if (covered) own.bouncyClickable(shape = CardShape) { onReveal(spec) } else own,
                 editTitle = editTitle
             ) {
-                NaturalCardBody(
-                    spec = spec,
-                    state = state,
-                    idleTime = idleTime,
-                    onSearch = onSearch,
-                    onRetryWeather = onRetryWeather,
-                    onAskLocation = onAskLocation,
-                    editing = editState.editing || covered,
-                    covered = covered,
-                    onEditDiscover = { editState.enter(spec.id) }
-                )
+                AccentCard(accented = editState.accent == spec.kind) {
+                    NaturalCardBody(
+                        spec = spec,
+                        state = state,
+                        idleTime = idleTime,
+                        onSearch = onSearch,
+                        onRetryWeather = onRetryWeather,
+                        onAskLocation = onAskLocation,
+                        editing = editState.editing || covered,
+                        covered = covered,
+                        onEditDiscover = { editState.enter(spec.id) }
+                    )
+                }
             }
         }
         CardMode.SHAPED -> {
@@ -687,6 +709,7 @@ internal fun NaturalCardBody(
     onEditDiscover: (() -> Unit)? = null
 ) {
     val kind = spec.kind
+    val narrow = spec.frame.width < 0.6f
     if ((kind == CardKind.WEATHER || kind == CardKind.WEATHER_DIAL) && state.weatherFailed && state.weather == null) {
         WeatherRetryCard(onRetry = onRetryWeather)
         return
@@ -743,12 +766,13 @@ internal fun NaturalCardBody(
             active = state.active,
             refreshToken = state.refreshToken,
             preloadedBattery = state.batteryState.value,
-            usePreloadedBattery = true
+            usePreloadedBattery = true,
+            narrow = narrow
         )
         CardKind.LEFT_OFF -> LeftOff(remember(state.recentSearches) { state.recentSearches.take(6) }, onSearch)
         CardKind.WORD -> WordOfTheDay(state.word, onSearch, onNextWord = { state.wordOffset++ })
-        CardKind.YEAR -> state.countdown?.let { CountdownCard(it) }
-        CardKind.TOMORROW -> Tomorrow(state.today.plusDays(1), state.alarmTomorrow?.triggerAt, state.tomorrowWeather, state.tomorrowEvent)
+        CardKind.YEAR -> state.countdown?.let { CountdownCard(it, narrow) }
+        CardKind.TOMORROW -> Tomorrow(state.today.plusDays(1), state.alarmTomorrow?.triggerAt, state.tomorrowWeather, state.tomorrowEvent, narrow)
         CardKind.SEARCH -> spec.query?.let { SavedSearchCard(it, state.sources, state.active, state.readNow, onSearch) }
         CardKind.APP, CardKind.SITE -> Unit
     }

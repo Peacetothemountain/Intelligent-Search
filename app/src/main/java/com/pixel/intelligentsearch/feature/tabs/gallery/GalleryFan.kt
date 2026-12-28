@@ -47,7 +47,7 @@ internal val FAN_GROUPS: List<FanGroup> by lazy {
     listOf(
         // Yours Now (the search bar as it is set, GalleryLive.now) stands where Classic stood. Classic is still a look
         // (BUILT_IN_LOOKS): a saved copy, a look of the week or a kept look that names it resolves as before.
-        FanGroup("colors", "Your Colors", Symbols.PaletteFilled, listOf(GalleryLive.NOW_ID, "square", "tide", "clay", "meadow")),
+        FanGroup("colors", "Your colors", Symbols.PaletteFilled, listOf(GalleryLive.NOW_ID, "square", "tide", "clay", "meadow")),
         FanGroup("light", "Light", Symbols.LightModeFilled, listOf("paper", "pastel", "linen", "sky", "peach", "mint")),
         FanGroup("dark", "Dark", Symbols.DarkModeFilled, listOf("ink", "neon", "midnight", "ember", "forest", "carbon")),
         FanGroup("glass", "Glass", Symbols.BlurOn, listOf("glass", "sunset", "lagoon", "rose", "smoke")),

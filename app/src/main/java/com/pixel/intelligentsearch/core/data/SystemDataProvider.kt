@@ -1537,41 +1537,41 @@ object SystemDataProvider {
             "com.coloros.alarm",
             "com.oneplus.deskclock",
             "com.motorola.blur.alarmclock" -> listOf(
-                AppAction("Set Alarm", android.provider.AlarmClock.ACTION_SET_ALARM),
-                AppAction("Start Timer", android.provider.AlarmClock.ACTION_SET_TIMER)
+                AppAction("Set alarm", android.provider.AlarmClock.ACTION_SET_ALARM),
+                AppAction("Start timer", android.provider.AlarmClock.ACTION_SET_TIMER)
             )
             "com.android.vending" -> listOf(
-                AppAction("My Apps", "com.google.android.finsky.VIEW_MY_DOWNLOADS")
+                AppAction("My apps", "com.google.android.finsky.VIEW_MY_DOWNLOADS")
             )
             "com.google.android.youtube" -> listOf(
                 AppAction("Search", Intent.ACTION_SEARCH)
             )
             "com.google.android.apps.maps" -> listOf(
-                AppAction("Navigate Home", Intent.ACTION_VIEW, "google.navigation:q=Home")
+                AppAction("Navigate home", Intent.ACTION_VIEW, "google.navigation:q=Home")
             )
             "com.google.android.calendar",
             "com.samsung.android.calendar" -> listOf(
-                AppAction("New Event", Intent.ACTION_INSERT, "content://com.android.calendar/events")
+                AppAction("New event", Intent.ACTION_INSERT, "content://com.android.calendar/events")
             )
             "com.google.android.GoogleCamera",
             "com.android.camera",
             "com.android.camera2",
             "com.sec.android.app.camera",
             "com.oplus.camera" -> listOf(
-                AppAction("Take Photo", android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
-                AppAction("Record Video", android.provider.MediaStore.INTENT_ACTION_VIDEO_CAMERA)
+                AppAction("Take photo", android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
+                AppAction("Record video", android.provider.MediaStore.INTENT_ACTION_VIDEO_CAMERA)
             )
             "com.google.android.contacts",
             "com.android.contacts",
             "com.samsung.android.app.contacts" -> listOf(
                 AppAction(
-                    title = "New Contact",
+                    title = "New contact",
                     action = ContactsContract.Intents.Insert.ACTION,
                     mimeType = ContactsContract.RawContacts.CONTENT_TYPE
                 )
             )
             "com.google.android.gm" -> listOf(
-                AppAction("Compose Email", Intent.ACTION_SENDTO, "mailto:")
+                AppAction("Compose email", Intent.ACTION_SENDTO, "mailto:")
             )
             else -> emptyList()
         }

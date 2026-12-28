@@ -328,12 +328,12 @@ private fun DiscoverMiniPage(seconds: () -> Float, hour: Float, animate: Boolean
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MiniCard(0, seconds, scheme.primaryContainer, Modifier.weight(1f)) {
-                CardLabel("UP NEXT", scheme.onPrimaryContainer)
+                CardLabel("Up next", scheme.onPrimaryContainer)
                 Spacer(Modifier.height(4.dp))
                 Words("Dentist · 3:30 PM", 12f, scheme.onPrimaryContainer, weight = FontWeight.Medium)
             }
             MiniCard(1, seconds, scheme.surfaceContainer, Modifier.weight(1f)) {
-                CardLabel("WEATHER", scheme.onSurfaceVariant)
+                CardLabel("Weather", scheme.onSurfaceVariant)
                 Spacer(Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.Bottom) {
                     Words(if (fahrenheit) "68°" else "20°", 15f, scheme.onSurface, weight = FontWeight.Medium)
@@ -345,12 +345,12 @@ private fun DiscoverMiniPage(seconds: () -> Float, hour: Float, animate: Boolean
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MiniCard(2, seconds, scheme.surfaceContainer, Modifier.weight(1f)) {
-                CardLabel("QUICK CONTROLS", scheme.onSurfaceVariant)
+                CardLabel("Quick controls", scheme.onSurfaceVariant)
                 Spacer(Modifier.height(6.dp))
                 QuickControls(seconds)
             }
             MiniCard(3, seconds, scheme.surfaceContainer, Modifier.weight(1f)) {
-                CardLabel("WORD OF THE DAY", scheme.onSurfaceVariant)
+                CardLabel("Word of the day", scheme.onSurfaceVariant)
                 Spacer(Modifier.height(2.dp))
                 Words("perennial", 14f, scheme.primary)
             }
@@ -502,7 +502,7 @@ private fun TimerAnswer() {
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Words("Set Timer", 13f, scheme.onPrimaryContainer, weight = FontWeight.Bold)
+            Words("Set timer", 13f, scheme.onPrimaryContainer, weight = FontWeight.Bold)
             Words("Timer 10 min", 10.5f, scheme.onPrimaryContainer.copy(alpha = 0.85f))
         }
         Icon(
@@ -577,7 +577,7 @@ private fun WeatherAnswer() {
             AnswerTile(Symbols.Filled.WbSunny)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                AnswerLabel("WEATHER · NOW")
+                AnswerLabel("Weather · now")
                 Words("Paris", 14f, scheme.onSurface, weight = FontWeight.Bold)
                 Words(if (fahrenheit) "Clear · H 66° L 52°" else "Clear · H 19° L 11°", 10.5f, scheme.onSurfaceVariant)
             }

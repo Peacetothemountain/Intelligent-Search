@@ -81,9 +81,9 @@ class ActionsAndAnswersGoldenTest(private val dark: Boolean) {
         compose.setContent {
             IntelligentSearchTheme(darkTheme = dark) {
                 Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(vertical = 12.dp)) {
-                    DirectActionRow("Start 15 min Timer", "Clock Timer", Symbols.Filled.Timer) {}
-                    DirectActionRow("Set Alarm for 7:30 AM", "Tomorrow, 7:30 AM · Clock Alarm", Symbols.Filled.Alarm) {}
-                    DirectActionRow("Remind: Laundry", "Today, 4:12 PM · Calendar Reminder", Symbols.Filled.Event) {}
+                    DirectActionRow("Start 15 min timer", "Clock timer", Symbols.Filled.Timer) {}
+                    DirectActionRow("Set alarm for 7:30 AM", "Tomorrow, 7:30 AM · Clock alarm", Symbols.Filled.Alarm) {}
+                    DirectActionRow("Remind: Laundry", "Today, 4:12 PM · Calendar reminder", Symbols.Filled.Event) {}
                     AskAiRow(AiProvider.ANTHROPIC, "how tall is everest?") {}
                 }
             }

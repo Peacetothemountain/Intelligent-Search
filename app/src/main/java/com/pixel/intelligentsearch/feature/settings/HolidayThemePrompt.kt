@@ -65,7 +65,7 @@ import java.time.Instant
 internal object HolidayThemePrompt {
 
     /** Exact setting row title highlighted on [Route.Appearance]. */
-    internal const val APP_THEME_TITLE = "App Theme"
+    internal const val APP_THEME_TITLE = "App theme"
 
     /** Whether the seasonal discovery card should show right now. */
     fun isDue(
@@ -240,7 +240,7 @@ internal fun HolidayThemeSettingsCard(
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Christmas Themes Are Here",
+                        text = "Christmas themes are here",
                         style = MaterialTheme.typography.titleMedium,
                         fontFamily = GoogleSansFlex,
                         fontWeight = FontWeight.SemiBold,
@@ -248,7 +248,7 @@ internal fun HolidayThemeSettingsCard(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Try Festive or Tis the Season in Appearance until Jan 2.",
+                        text = "Try Festive or Tis the Season in Appearance until Jan 2",
                         style = MaterialTheme.typography.bodyMedium,
                         fontFamily = GoogleSansFlex,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -262,12 +262,12 @@ internal fun HolidayThemeSettingsCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(onClick = openSettings) {
-                    Text("Open App Theme")
+                    Text("Open App theme")
                 }
                 TextButton(
                     onClick = { HolidayThemePrompt.dismiss(context) }
                 ) {
-                    Text("Not Now")
+                    Text("Not now")
                 }
             }
         }

@@ -345,7 +345,7 @@ fun WellbeingScreen(
             },
             paneTitle = "Wellbeing"
         ) {
-            TopBarAction(Symbols.Info, "About These Numbers", { view.sheet = Sheet.About })
+            TopBarAction(Symbols.Info, "About these numbers", { view.sheet = Sheet.About })
         }
     }
 
@@ -597,8 +597,8 @@ fun WellbeingScreen(
             val c = MaterialTheme.colorScheme
             val chipShape = RoundedCornerShape(24.dp)
             val returnLabel = when (period?.range) {
-                Range.Week -> "This Week"
-                Range.Month -> "This Month"
+                Range.Week -> "This week"
+                Range.Month -> "This month"
                 else -> "Today"
             }
             Row(
@@ -756,7 +756,7 @@ internal fun LimitsCard(actions: WellbeingActions) {
     val openDigitalWellbeing = actions.openDigitalWellbeing ?: return
     Gap(12.dp)
     MatteCard(Modifier.fillMaxWidth()) {
-        CardTitle("Set Limits")
+        CardTitle("Set limits")
         Gap(4.dp)
         Text("App timers, Focus mode and Bedtime mode are set in Digital Wellbeing.", style = WbType.body14, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Gap(16.dp)
@@ -773,9 +773,9 @@ private fun Footer(view: ViewState) {
         Text("Worked out on your phone. Nothing leaves it.", style = WbType.body12, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-        PreviewButton("Daily Screen Time Goal", ButtonKind.Text, textStyle = WbType.label12, onClick = { view.sheet = Sheet.Goal })
-        PreviewButton("About These Numbers", ButtonKind.Text, textStyle = WbType.label12, onClick = { view.sheet = Sheet.About })
-        PreviewButton("Clear Wellbeing History", ButtonKind.Text, textStyle = WbType.label12, onClick = { view.sheet = Sheet.Clear })
+        PreviewButton("Daily screen time goal", ButtonKind.Text, textStyle = WbType.label12, onClick = { view.sheet = Sheet.Goal })
+        PreviewButton("About these numbers", ButtonKind.Text, textStyle = WbType.label12, onClick = { view.sheet = Sheet.About })
+        PreviewButton("Clear Wellbeing history", ButtonKind.Text, textStyle = WbType.label12, onClick = { view.sheet = Sheet.Clear })
     }
 }
 
@@ -789,7 +789,7 @@ private fun FirstRunCard(grant: () -> Unit) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             ShapeMark(Range.Day, 96.dp, c.primary, Symbols.HourglassTop, c.onPrimary, 40.dp)
             Gap(12.dp)
-            Text("See Where Your Time Goes", style = WbType.headline28, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+            Text("See where your time goes", style = WbType.headline28, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
             Gap(8.dp)
             Text("Turn on usage access to see your screen time, unlocks and AI use, worked out on your phone.", style = WbType.body16, textAlign = TextAlign.Center)
             Gap(12.dp)
@@ -798,7 +798,7 @@ private fun FirstRunCard(grant: () -> Unit) {
                 style = WbType.body14, textAlign = TextAlign.Center
             )
             Gap(20.dp)
-            PreviewButton("Turn On Usage Access", ButtonKind.Filled, modifier = Modifier.fillMaxWidth(), tall = true, onClick = grant)
+            PreviewButton("Turn on usage access", ButtonKind.Filled, modifier = Modifier.fillMaxWidth(), tall = true, onClick = grant)
             Gap(8.dp)
             Text("On the next screen, choose $name and switch it on.", style = WbType.body12, textAlign = TextAlign.Center)
         }
@@ -812,7 +812,7 @@ private fun LoadingCard(load: Load.Loading) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             ShapeMark(Range.Day, 96.dp, c.primary, Symbols.History, c.onPrimary, 40.dp)
             Gap(12.dp)
-            Text("Catching Up", style = WbType.headline28, textAlign = TextAlign.Center)
+            Text("Catching up", style = WbType.headline28, textAlign = TextAlign.Center)
             Gap(8.dp)
             Text(
                 if (load.total > 2) "Reading the days your phone has kept. This takes about a second, once." else "Reading today so far.",
@@ -851,15 +851,15 @@ private fun SheetLayer(view: ViewState, model: WellbeingModel?, actions: Wellbei
         onDismiss = { view.sheet = null },
         paneTitle = {
             when (it) {
-                Sheet.About -> "About These Numbers"
-                Sheet.Goal -> "Daily Screen Time Goal"
-                Sheet.Clear -> "Clear Wellbeing History"
+                Sheet.About -> "About these numbers"
+                Sheet.Goal -> "Daily screen time goal"
+                Sheet.Clear -> "Clear Wellbeing history"
             }
         }
     ) { s ->
         when (s) {
             Sheet.About -> {
-                SheetTitle("About These Numbers")
+                SheetTitle("About these numbers")
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     ABOUT.forEach { (name, line) ->
                         Text(
@@ -886,7 +886,7 @@ private fun SheetLayer(view: ViewState, model: WellbeingModel?, actions: Wellbei
                 }
                 val existing = model?.h?.dailyGoalMin ?: storedGoal
                 var draftMin by remember(existing) { mutableIntStateOf(existing ?: WellbeingPrefs.DEFAULT_DAILY_GOAL_MIN) }
-                SheetTitle("Daily Screen Time Goal")
+                SheetTitle("Daily screen time goal")
                 SheetText(
                     "Set an optional on-device daily target. It appears on your gauge, Week bars, Month heatmap, and Weekly Recap.",
                     Modifier.padding(bottom = 14.dp)
@@ -961,25 +961,25 @@ private fun SheetLayer(view: ViewState, model: WellbeingModel?, actions: Wellbei
                 SheetButtonGroup {
                     PreviewButton("Cancel", ButtonKind.Text, onClick = { view.sheet = null })
                     if (existing != null) {
-                        PreviewButton("Remove Goal", ButtonKind.Text) {
+                        PreviewButton("Remove goal", ButtonKind.Text) {
                             view.sheet = null
                             actions.setDailyGoal(null)
                         }
                     }
-                    PreviewButton("Save Goal", ButtonKind.Filled) {
+                    PreviewButton("Save goal", ButtonKind.Filled) {
                         view.sheet = null
                         actions.setDailyGoal(draftMin)
                     }
                 }
             }
             Sheet.Clear -> {
-                SheetTitle("Clear Wellbeing History?")
+                SheetTitle("Clear Wellbeing history?")
                 SheetText(
                     "This deletes your Wellbeing history from this phone. About the last 10 days come back from your phone's own records. Older days are gone for good."
                 )
                 SheetButtons {
                     PreviewButton("Cancel", ButtonKind.Text, onClick = { view.sheet = null })
-                    PreviewButton("Clear History", ButtonKind.Filled, onClick = { view.sheet = null; actions.clearHistory() })
+                    PreviewButton("Clear history", ButtonKind.Filled, onClick = { view.sheet = null; actions.clearHistory() })
                 }
             }
         }

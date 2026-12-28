@@ -69,7 +69,7 @@ import java.util.UUID
  * NG Designs
  */
 
-/** What a saved search shows: its newest [files], how many files are [new] since the user last opened it, or that File Search is off. */
+/** What a saved search shows: its newest [files], how many files are [new] since the user last opened it, or that Files is off. */
 @Immutable
 data class SavedSearchFiles(val files: List<FileItem>, val new: Set<String> = emptySet(), val filesOff: Boolean = false)
 
@@ -209,7 +209,7 @@ internal fun SavedSearchCard(query: String, sources: TodaySources, active: Boole
         )
         if (found != null && found.files.isEmpty()) {
             Text(
-                if (found.filesOff) "Turn on Files in Search Sources to see your files here." else "No matching files. New ones show up here.",
+                if (found.filesOff) "Turn on Files in Results to see your files here." else "No matching files. New ones show up here.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 4.dp)
@@ -253,6 +253,6 @@ internal fun SavedSearchCard(query: String, sources: TodaySources, active: Boole
             modifier = Modifier
                 .align(Alignment.End)
                 .padding(top = 6.dp)
-        ) { Text("Open Search") }
+        ) { Text("Open search") }
     }
 }

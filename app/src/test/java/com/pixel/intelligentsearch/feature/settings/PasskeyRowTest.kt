@@ -116,10 +116,10 @@ class PasskeyRowTest {
         }
         compose.settle(steps = 3)
 
-        compose.onNodeWithText("Create Passkey").assertExists()
-        compose.onNodeWithText("Use Existing").assertExists()
+        compose.onNodeWithText("Create passkey").assertExists()
+        compose.onNodeWithText("Use existing").assertExists()
 
-        compose.onNodeWithText("Use Existing").performClick()
+        compose.onNodeWithText("Use existing").performClick()
         advance()
 
         assertEquals(0, prf.created)
@@ -127,7 +127,7 @@ class PasskeyRowTest {
         assertEquals(emptyList<String>(), prf.lastCredentialIds)
         assertTrue(passkey.isSetUp)
         assertTrue(setUpState)
-        compose.onNodeWithText("Passkey On").assertExists()
+        compose.onNodeWithText("Passkey on").assertExists()
     }
 
     @Test
@@ -158,22 +158,22 @@ class PasskeyRowTest {
         advance()
 
         // Confirmation dialog appears; passkey has NOT been removed yet.
-        compose.onNodeWithText("Remove Passkey from This Phone?").assertExists()
-        compose.onNodeWithText("Remove Passkey").assertExists()
+        compose.onNodeWithText("Remove passkey from this phone?").assertExists()
+        compose.onNodeWithText("Remove passkey").assertExists()
         assertTrue(passkey.isSetUp)
         assertTrue(setUpState)
 
         // Cancelling keeps passkey intact.
         compose.onNodeWithText("Cancel").performClick()
         advance()
-        compose.onNodeWithText("Remove Passkey from This Phone?").assertDoesNotExist()
+        compose.onNodeWithText("Remove passkey from this phone?").assertDoesNotExist()
         assertTrue(passkey.isSetUp)
         assertTrue(setUpState)
 
         // Confirming removes passkey.
         compose.onNodeWithText("Remove").performClick()
         advance()
-        compose.onNodeWithText("Remove Passkey").performClick()
+        compose.onNodeWithText("Remove passkey").performClick()
         advance()
         assertFalse(passkey.isSetUp)
         assertFalse(setUpState)
@@ -211,13 +211,13 @@ class PasskeyRowTest {
         compose.onNodeWithText("Remove").performClick()
         advance()
 
-        compose.onNodeWithText("Remove Passkey from This Phone?").assertExists()
+        compose.onNodeWithText("Remove passkey from this phone?").assertExists()
         compose.onNodeWithText("Weekly automatic backups currently rely on this passkey", substring = true).assertExists()
-        compose.onNodeWithText("Remove and Turn Off").assertExists()
+        compose.onNodeWithText("Remove and turn off").assertExists()
         // AutoBackup is still enabled before confirmation.
         assertTrue(autoPrefs.getBoolean("enabled", false))
 
-        compose.onNodeWithText("Remove and Turn Off").performClick()
+        compose.onNodeWithText("Remove and turn off").performClick()
         advance()
 
         assertFalse(passkey.isSetUp)

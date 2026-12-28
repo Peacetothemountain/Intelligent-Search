@@ -21,7 +21,7 @@ import com.pixel.intelligentsearch.feature.search.today.cards.CardKind
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore
 
 /**
- * Search Behavior's Discover Overlay card: the switch for the button in the search bar that opens the
+ * Discover's own card: the switch for the button in the search bar that opens the
  * Discover Overlay (the Today page), then, while it is on, one switch per part of the page. Switches stay in sync
  * with Discover Edit Mode's hidden cards so turning a hidden card back on in Settings works in a single tap.
  */
@@ -44,8 +44,8 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
             }
             val visibleInLayout = kinds.any { it !in layout.hidden } || hasAlternateOnPage
             SettingsRowToggle(
-                title = "Up Next and Rest of Your Day",
-                subtitle = "Your Next Event, Directions to It and What Follows. Uses Calendar Access.",
+                title = "Up next and rest of your day",
+                subtitle = "Your next event, directions to it and what follows. Uses calendar access.",
                 icon = Symbols.Outlined.Event,
                 isChecked = upNext && calendarAllowed && visibleInLayout,
                 onCheckedChange = { on ->
@@ -68,9 +68,9 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
             var leaveBy by rememberSetting(SettingsManager.TODAY_LEAVE_BY)
             val locationAllowed = rememberPermissionState { com.pixel.intelligentsearch.core.answers.AndroidDeviceLocation(it).permitted() }
             val locationRequest = rememberTodayLocationRequest { leaveBy = true }
-            val baseSubtitle = "When to Leave for Your Next Event and About How Long It Takes. Uses Approximate Location and Web Search."
+            val baseSubtitle = "When to leave for your next event and about how long it takes. Uses approximate location and needs Web on in Results."
             SettingsRowToggle(
-                title = "Leave-By Time",
+                title = "Leave-by time",
                 subtitle = if (leaveByBlock != null) {
                     com.pixel.intelligentsearch.core.security.NetworkPolicy.blockSubtitle(leaveByBlock)
                 } else {
@@ -104,7 +104,7 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
                 if (weatherBlock != null) {
                     com.pixel.intelligentsearch.core.security.NetworkPolicy.blockSubtitle(weatherBlock)
                 } else {
-                    "Weather Now, the Next Hours and Tomorrow. Needs Web Suggestions On."
+                    "Weather now, the next hours and tomorrow. Needs Web suggestions on."
                 },
                 Symbols.Filled.WbSunny,
                 kinds = setOf(CardKind.WEATHER),
@@ -129,8 +129,8 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
             }
             NotificationAccessDialog(notificationsRequest)
             SettingsRowToggle(
-                title = "Catch Up",
-                subtitle = "Missed Calls, Messages, Emails and Packages on Their Way. Uses Notification Access.",
+                title = "Catch up",
+                subtitle = "Missed calls, messages, emails and packages on their way. Uses notification access.",
                 icon = Symbols.Outlined.Notifications,
                 isChecked = catchUp && notificationsAllowed && CardKind.CATCH_UP !in layout.hidden,
                 onCheckedChange = { on ->
@@ -149,8 +149,8 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
         item {
             PartRow(
                 SettingsManager.TODAY_CONTROLS,
-                "Quick Controls",
-                "The Switches You Choose, from Do Not Disturb and Internet to Auto-Rotate.",
+                "Quick controls",
+                "The switches you choose, from Do Not Disturb and internet to auto-rotate",
                 Symbols.Outlined.Tune,
                 kinds = setOf(CardKind.CONTROLS),
                 last = true
@@ -159,8 +159,8 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
         item {
             PartRow(
                 SettingsManager.TODAY_PHONE,
-                "Your Phone Today",
-                "Battery and Screen Time.",
+                "Your phone today",
+                "Battery and screen time",
                 Symbols.Outlined.Speed,
                 kinds = setOf(CardKind.PHONE),
                 last = true
@@ -169,8 +169,8 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
         item {
             PartRow(
                 SettingsManager.TODAY_LEFT_OFF,
-                "Pick Up Where You Left Off",
-                "Your Last Searches, One Tap to Search Again.",
+                "Pick up where you left off",
+                "Your last searches, one tap to search again",
                 Symbols.Outlined.History,
                 kinds = setOf(CardKind.LEFT_OFF),
                 last = true
@@ -179,8 +179,8 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
         item {
             PartRow(
                 SettingsManager.TODAY_EXTRAS,
-                "Word of the Day and Countdown",
-                "A New Word Each Day and the Days Until the Next Holiday.",
+                "Word of the day and countdown",
+                "A new word each day and the days until the next holiday",
                 Symbols.Outlined.Spellcheck,
                 kinds = setOf(CardKind.WORD, CardKind.YEAR),
                 last = true
@@ -198,8 +198,8 @@ internal fun DiscoverOverlaySwitchRow(showDivider: Boolean) {
     var button by rememberSetting(SettingsManager.TODAY_BUTTON)
     val scheme = MaterialTheme.colorScheme
     SettingsRowToggle(
-        title = "Discover Overlay",
-        subtitle = "Adds a Button to the Search Bar That Opens Your Day.",
+        title = "Discover overlay",
+        subtitle = "Adds a button to the search bar that opens your day",
         customIcon = {
             // A still afternoon sun: the row names the button, it needn't tell the time.
             TodayIcon(hour = 14.5f, color = scheme.onSurfaceVariant, modifier = Modifier.size(24.dp))

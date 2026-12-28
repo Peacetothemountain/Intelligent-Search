@@ -42,7 +42,7 @@ class SearchPageRowsTest {
 
     @Test
     fun appSearchHasNoAppAnimationsOrRecentShortcutsSwitch() {
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { AppSearchScreen(prefs, {}, {}) } }
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ResultsScreen(prefs, {}, {}) } }
         compose.waitForIdle()
         // Apps always grow out of their icon now: the App Animations switch is gone.
         compose.onAllNodesWithText("App Animations").assertCountEquals(0)
@@ -51,9 +51,9 @@ class SearchPageRowsTest {
 
     @Test
     fun contactSearchHasNoContactMenu() {
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ContactSearchScreen(prefs) {} } }
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ResultsScreen(prefs, {}) {} } }
         compose.waitForIdle()
-        compose.onNodeWithText("Direct Call").assertExists()
+        compose.onNodeWithText("Direct call").assertExists()
         compose.onAllNodesWithText("Contact Menu").assertCountEquals(0)
         compose.onAllNodesWithText("Opens Contact Picker.").assertCountEquals(0)
     }

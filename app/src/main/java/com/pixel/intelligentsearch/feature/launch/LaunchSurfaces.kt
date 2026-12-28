@@ -10,8 +10,8 @@ import com.pixel.intelligentsearch.core.data.settings.get
 import java.lang.ref.WeakReference
 
 /**
- * Launch Portal's always-there ways to open search: the Notification Shortcut and the floating button.
- * [start] runs at every app start (StartupSync, so also after a reboot) and from the Launch Portal page; from then on
+ * Widget and shortcuts' always-there ways to open search: the Notification Shortcut and the floating button.
+ * [start] runs at every app start (StartupSync, so also after a reboot) and from the Widget and shortcuts page; from then on
  * the surfaces follow their settings, whoever changes them (the page, a backup restore).
  */
 object LaunchSurfaces {

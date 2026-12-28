@@ -45,8 +45,8 @@ class SaveBeforePinDialogTest {
     @Test
     fun saveAndAddSavesThenAdds() {
         show()
-        compose.onNodeWithText("Save and Add to Home Screen?").assertExists()
-        compose.onNodeWithText("Save and Add").performClick()
+        compose.onNodeWithText("Save and add to home screen?").assertExists()
+        compose.onNodeWithText("Save and add").performClick()
         assertEquals(1, saved)
         assertEquals(0, dismissed)
     }

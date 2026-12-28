@@ -956,7 +956,7 @@ open class MainActivity :
                                         runCatching { startActivity(searchIntent) }
                                         closeWithoutAnimation()
                                     },
-                                    onOpenSettings = { openSettings("search_behavior") }
+                                    onOpenSettings = { openSettings("discover") }
                                 )
                             }
                         }

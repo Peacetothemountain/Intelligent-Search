@@ -82,7 +82,7 @@ internal fun Greeting(now: () -> Long, weather: WeatherReport?, sunset: Long?, b
         derivedStateOf { Instant.ofEpochMilli(now()).atZone(zone).toLocalDate() }
     }
     val date = remember(today, locale) {
-        today.format(DateTimeFormatter.ofPattern("EEEE, MMMM d", locale)).uppercase(locale)
+        today.format(DateTimeFormatter.ofPattern("EEEE, MMMM d", locale))
     }
     val greeting by remember(now, zone) {
         derivedStateOf { dayGreeting(Instant.ofEpochMilli(now()).atZone(zone).hour) }
@@ -98,7 +98,7 @@ internal fun Greeting(now: () -> Long, weather: WeatherReport?, sunset: Long?, b
     Column(Modifier.padding(start = 4.dp, end = 4.dp, top = topHeaderPad, bottom = 2.dp)) {
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
-                Text(date, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, color = scheme.onPage)
+                Text(date, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = scheme.onPage)
                 SettleText(
                     greeting,
                     style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Normal),

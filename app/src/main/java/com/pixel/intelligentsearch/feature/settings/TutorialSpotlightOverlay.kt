@@ -920,7 +920,7 @@ fun TutorialSpotlightOverlay(
 }
 
 /** The tutorial's last button, as its last step names it too. */
-internal const val TUTORIAL_FINISH_LABEL = "Got It"
+internal const val TUTORIAL_FINISH_LABEL = "Got it"
 
 /** Above the Welcome video: the step's number and title, and the room between them and the words under it. */
 private val WELCOME_HEADING_ROOM = 72.dp

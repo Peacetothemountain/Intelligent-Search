@@ -109,7 +109,7 @@ class SearchRoleCommandsTest {
             IntelligentSearchTheme(darkTheme = false) { SearchRoleInfoDialog(LocalContext.current) {} }
         }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Copy ADB Commands")
+        compose.onNodeWithContentDescription("Copy ADB commands")
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
     }
@@ -126,8 +126,8 @@ class SearchRoleCommandsTest {
         compose.waitForIdle()
         compose.onNodeWithText("Intelligent Search is your default search engine.").assertExists()
         compose.onNodeWithText("You're all set").assertExists()
-        compose.onAllNodes(androidx.compose.ui.test.hasText("Default Search Engine")).assertCountEquals(0)
-        compose.onAllNodes(androidx.compose.ui.test.hasText("Copy Commands")).assertCountEquals(0)
+        compose.onAllNodes(androidx.compose.ui.test.hasText("follow the three steps below from a computer", substring = true)).assertCountEquals(0)
+        compose.onAllNodes(androidx.compose.ui.test.hasText("Copy commands")).assertCountEquals(0)
     }
 
     @Test
@@ -141,7 +141,7 @@ class SearchRoleCommandsTest {
             IntelligentSearchTheme(darkTheme = false) { SearchRoleInfoDialog(LocalContext.current) {} }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("Copy Commands").performClick()
+        compose.onNodeWithText("Copy commands").performClick()
         compose.waitForIdle()
 
         val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)

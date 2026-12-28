@@ -631,7 +631,7 @@ class DiscoverWave5UxTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("WEATHER AHEAD", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Weather ahead", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("Rain", substring = true, useUnmergedTree = true).assertExists()
     }
 

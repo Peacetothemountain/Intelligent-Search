@@ -24,9 +24,9 @@ import com.pixel.intelligentsearch.core.glance.NotificationAccess
  */
 internal const val NOTIFICATION_ACCESS_RATIONALE =
     "Notification access lets you search your notifications and catch up on missed calls, messages and packages in " +
-        "the Discover Overlay. At a Glance can also show running timers and what's playing once you turn them on " +
+        "the Discover overlay. At a Glance can also show running timers and what's playing once you turn them on " +
         "there. Intelligent Search sees only what each notification shows, not the messages or emails behind it, " +
-        "and keeps it in memory while showing (and, with Recall Dismissed Notifications, on by default, for up to " +
+        "and keeps it in memory while showing (and, with Recall dismissed notifications, on by default, for up to " +
         "24 hours after you swipe it away). Nothing is stored and nothing leaves your phone. On the next screen, " +
         "allow notification access for Intelligent Search."
 
@@ -95,7 +95,7 @@ internal fun NotificationAccessDialog(request: NotificationAccessRequest) {
     if (!request.showRationale) return
     val context = LocalContext.current
     PermissionRationaleDialog(
-        title = "Allow Notification Access?",
+        title = "Allow notification access?",
         text = NOTIFICATION_ACCESS_RATIONALE,
         confirm = "Open Settings",
         onConfirm = {

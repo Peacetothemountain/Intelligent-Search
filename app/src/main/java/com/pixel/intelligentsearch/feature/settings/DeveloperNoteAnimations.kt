@@ -557,7 +557,7 @@ private fun openSetupStep(
         }
         1 -> {
             context.getSystemService(ClipboardManager::class.java)
-                ?.setPrimaryClip(ClipData.newPlainText("ADB Commands", SearchRoleManager.ADB_ACTIVATION_COMMANDS))
+                ?.setPrimaryClip(ClipData.newPlainText("ADB commands", SearchRoleManager.ADB_ACTIVATION_COMMANDS))
             Toast.makeText(context, "ADB commands copied to clipboard.", Toast.LENGTH_SHORT).show()
         }
         else -> {
@@ -850,8 +850,8 @@ private fun LoopResult(time: () -> Float, icon: ImageBitmap?, modifier: Modifier
             Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("BEST MATCH", color = scheme.primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = GoogleSansFlex)
-            Text("Press Enter to Open", color = scheme.onSurfaceVariant, fontSize = 13.sp, fontFamily = GoogleSansFlex)
+            Text("Best match", color = scheme.primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = GoogleSansFlex)
+            Text("Press Enter to open", color = scheme.onSurfaceVariant, fontSize = 13.sp, fontFamily = GoogleSansFlex)
         }
         Row(
             Modifier

@@ -372,7 +372,7 @@ internal fun NumberPicker(pick: Pop.Picker, phoneDark: Boolean, onClose: () -> U
                     style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.2).sp)
                 )
                 Spacer(Modifier.weight(1f))
-                PreviewButton("Go to Look", ButtonKind.Filled, Modifier.fillMaxWidth(), icon = Symbols.ArrowForward) { go(chosen) }
+                PreviewButton("Go to look", ButtonKind.Filled, Modifier.fillMaxWidth(), icon = Symbols.ArrowForward) { go(chosen) }
             }
         }
     }

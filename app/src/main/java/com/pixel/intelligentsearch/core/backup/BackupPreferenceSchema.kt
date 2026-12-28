@@ -121,7 +121,7 @@ internal object BackupPreferenceSchema {
         key.contains("blur") || key.contains("transparency") || key.endsWith("opacity") -> 0..100
         key == "tutorial_step" -> 0..20
         key == "active_app_search_profile" -> 1..SearchPillProfiles.PROFILE_COUNT
-        // Any other declared setting with a range (the Launch Portal positions) is held to it.
+        // Any other declared setting with a range (the Widget and shortcuts positions) is held to it.
         else -> (SettingsManager.keyFor(key) as? IntSetting)?.range
     }
 

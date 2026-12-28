@@ -139,10 +139,10 @@ class SecurityPostureCardTest {
     @Test
     fun itOpensOnTheTopFixWithAndroidsPageForIt() {
         show(posture(deviceSecure = false))
-        compose.onNodeWithText("To Improve").assertExists()
+        compose.onNodeWithText("To improve").assertExists()
         compose.onNodeWithText("+14%").assertExists()
         compose.onNodeWithText("There's no screen lock", substring = true).assertExists()
-        compose.onNodeWithText("Set Screen Lock").performClick()
+        compose.onNodeWithText("Set screen lock").performClick()
         compose.mainClock.advanceTimeByFrame()
         val opened = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
         assertEquals(Settings.ACTION_SECURITY_SETTINGS, opened?.action)

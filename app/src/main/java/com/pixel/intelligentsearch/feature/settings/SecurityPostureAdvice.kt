@@ -11,8 +11,8 @@ import com.pixel.intelligentsearch.core.security.SecurityPosture.Rating
  * user can change from the phone have one: the screen lock and the security update.
  */
 internal enum class PostureFix(val label: String) {
-    SetScreenLock("Set Screen Lock"),
-    CheckForUpdates("Check for Updates");
+    SetScreenLock("Set screen lock"),
+    CheckForUpdates("Check for updates");
 
     /** Android's pages for it, best first; the first one that opens is used. */
     fun intents(): List<Intent> = when (this) {

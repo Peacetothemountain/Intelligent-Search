@@ -61,9 +61,9 @@ internal fun WidgetShortcutsTab(
     }
 
     // TAB 2: WIDGET SHORTCUTS
-    SettingsSectionHeader("Widget Shortcuts")
+    SettingsSectionHeader("Widget shortcuts")
     // Inset like the section header above it.
-    Text("Drag the Handle to Reorder, Swipe to Remove and Tap to Change.", style = MaterialTheme.typography.bodyMedium, fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 20.dp, end = 16.dp, bottom = 4.dp))
+    Text("Drag the handle to reorder, swipe to remove and tap to change", style = MaterialTheme.typography.bodyMedium, fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 20.dp, end = 16.dp, bottom = 4.dp))
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -107,8 +107,8 @@ internal fun WidgetShortcutsTab(
                 // or for an empty one, what tapping it adds.
                 val cardTitle = "Slot ${currentPositionIndex + 1} · ${if (isEmpty) "Empty" else shortcutDisplayName(actionName)}"
                 val cardSubtext = when {
-                    isEmpty && isMic -> "Tap to Add Voice Search"
-                    isEmpty -> "Tap to Add a Shortcut"
+                    isEmpty && isMic -> "Tap to add voice search"
+                    isEmpty -> "Tap to add a shortcut"
                     isMic -> "Microphone"
                     else -> "Shortcut"
                 }
@@ -279,8 +279,8 @@ internal fun WidgetShortcutsTab(
                                     imageVector = cardIcon,
                                     // A filled slot's action is named in its title right beside the icon.
                                     contentDescription = when {
-                                        isEmpty && isMic -> "Add Voice Search"
-                                        isEmpty -> "Add Shortcut"
+                                        isEmpty && isMic -> "Add voice search"
+                                        isEmpty -> "Add shortcut"
                                         else -> null
                                     },
                                     modifier = Modifier.size(36.dp),

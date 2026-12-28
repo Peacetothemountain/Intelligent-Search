@@ -68,6 +68,7 @@ data class IntelligentSearchSettings(
     val fileResultsCount: Int = SettingsManager.FILE_RESULTS_COUNT.default,
     val shortcutResultsCount: Int = SettingsManager.SHORTCUT_RESULTS_COUNT.default,
     val contextAwareQuickApps: Boolean = SettingsManager.CONTEXT_AWARE_QUICK_APPS.default,
+    val suggestedApps: Boolean = SettingsManager.SUGGESTED_APPS.default,
     val smartClipboardSuggestions: Boolean = SettingsManager.SMART_CLIPBOARD_SUGGESTIONS.default,
     val activeIconPack: String = SettingsManager.ACTIVE_ICON_PACK.default,
     val customIconPills: String = SettingsManager.CUSTOM_ICON_PILLS.default,
@@ -169,7 +170,7 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         val APP_QUICK_LAUNCH = BooleanSetting("app_quick_launch", false)
         val CONTACT_DIRECT_CALL = BooleanSetting("contact_direct_call", false, "contact.direct.call")
         val APP_FUZZY_SEARCH = BooleanSetting("app.fuzzy.search", true, "app_fuzzy_search")
-        /** The overlay's quick-app panel; switched from Search Behavior and from App & Shortcut Search. */
+        /** The overlay's quick-app panel; switched in Results. */
         val QUICK_SEARCH_HORIZONTAL = BooleanSetting("quick_search_horizontal", false, "quick.search.horizontal")
         val WEB_RESULTS_COUNT = IntSetting("web_results_count", 5, 0..20)
         val CONTACT_RESULTS_COUNT = IntSetting("contact_results_count", 5, 0..20)
@@ -184,6 +185,8 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         val SEARCH_WEIGHT_FILES = IntSetting("search_weight_files", 50, 0..100)
         val SEARCH_WEIGHT_WEB = IntSetting("search_weight_web", 50, 0..100)
         val CONTEXT_AWARE_QUICK_APPS = BooleanSetting("context_aware_quick_apps", false)
+        /** Shows the apps most likely to be opened next while the search is empty and the Quick App Panel is off. */
+        val SUGGESTED_APPS = BooleanSetting("suggested_apps", true)
         val SMART_CLIPBOARD_SUGGESTIONS = BooleanSetting("smart_clipboard_suggestions", false)
         /** The assistant gesture starts listening; off, it opens search with the keyboard ready instead. */
         val ASSISTANT_STARTS_WITH_VOICE = BooleanSetting("assistant_starts_with_voice", false)
@@ -323,7 +326,7 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         val WIDGET_PROFILE_SAVED_DESIGNS: List<StringSetting> =
             (1..WidgetProfiles.PROFILE_COUNT).map { StringSetting("widget_profile_${it}_saved", "") }
         /**
-         * Launch Portal's extra ways to open search. Each is off by default and works only with its permission
+         * Widget and shortcuts' extra ways to open search. Each is off by default and works only with its permission
          * (notifications; display over other apps), so a restore never switches one on.
          */
         val NOTIFICATION_SHORTCUT = BooleanSetting("launch.search_notification", false)
@@ -362,7 +365,7 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
             APP_QUICK_LAUNCH, CONTACT_DIRECT_CALL, APP_FUZZY_SEARCH,
             QUICK_SEARCH_HORIZONTAL, WEB_RESULTS_COUNT, CONTACT_RESULTS_COUNT, FILE_RESULTS_COUNT,
             SHORTCUT_RESULTS_COUNT, SEARCH_WEIGHT_APPS, SEARCH_WEIGHT_CONTACTS, SEARCH_WEIGHT_FILES,
-            SEARCH_WEIGHT_WEB, CONTEXT_AWARE_QUICK_APPS, SMART_CLIPBOARD_SUGGESTIONS, ASSISTANT_STARTS_WITH_VOICE,
+            SEARCH_WEIGHT_WEB, CONTEXT_AWARE_QUICK_APPS, SUGGESTED_APPS, SMART_CLIPBOARD_SUGGESTIONS, ASSISTANT_STARTS_WITH_VOICE,
             RATING_ASK_DONE, HOLIDAY_THEME_PROMPT_DISMISSED_YEAR, ACTIVE_ICON_PACK,
             SEARCH_OVERLAY_ENABLED, CUSTOM_ICON_PILLS, NEVER_SHOW_ICON_PACK_WARNING, CUSTOM_BANGS_JSON,
             WEB_SHORTCUT_TRIGGER_SYMBOL, SEARCH_QUICK_SHORTCUTS, SHOW_AVAILABLE_DIRECT_SHORTCUTS,
@@ -391,7 +394,7 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         /** The declared setting stored under [storedName] (canonical or legacy spelling), if any. */
         fun keyFor(storedName: String): SettingKey<*>? = BY_STORED_NAME[storedName]
 
-        /** Stored names (canonical + legacy) of the 36 keys read by [snapshotOf]. */
+        /** Stored names (canonical + legacy) of the keys read by [snapshotOf]. */
         private val SNAPSHOT_STORED_NAMES: Set<String> = listOf<SettingKey<*>>(
             THEME, SEARCH_APPS, SEARCH_CONTACTS, SEARCH_FILES, SEARCH_WEB, SEARCH_CALCULATOR,
             BACKGROUND_BLUR, SHOW_WALLPAPER, BACKGROUND_TRANSPARENCY, PILL_OPACITY, SEARCH_ENGINE,
@@ -399,7 +402,7 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
             BOTTOM_SEARCH_RESULT, SEARCH_PILLS, WIDGET_THEME_STYLE, HIDDEN_APPS, APP_QUICK_LAUNCH,
             CONTACT_DIRECT_CALL, APP_FUZZY_SEARCH, QUICK_SEARCH_HORIZONTAL, WEB_RESULTS_COUNT,
             CONTACT_RESULTS_COUNT, FILE_RESULTS_COUNT, SHORTCUT_RESULTS_COUNT,
-            CONTEXT_AWARE_QUICK_APPS, SMART_CLIPBOARD_SUGGESTIONS, ACTIVE_ICON_PACK,
+            CONTEXT_AWARE_QUICK_APPS, SUGGESTED_APPS, SMART_CLIPBOARD_SUGGESTIONS, ACTIVE_ICON_PACK,
             CUSTOM_ICON_PILLS, SEARCH_PREVIOUS_SEARCHES, CUSTOM_BANGS_JSON,
             WEB_SHORTCUT_TRIGGER_SYMBOL, MATRIX_ANIMATION_ENABLED, DISABLED_WEB_SHORTCUTS,
             RECALL_DISMISSED_NOTIFICATIONS
@@ -430,7 +433,7 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         val REMOVED_NAMES: Set<String> = setOf(
             "search_from_selected_text", "glance.codes", "on_device_translation", "saved_links_json",
             WidgetProfiles.SAVED_THEMES_KEY,
-            // Launch Portal's Edge Swipe, removed.
+            // Widget and shortcuts' Edge Swipe, removed.
             "launch.edge_swipe", "launch.edge_swipe_edge", "launch.edge_swipe_position", "launch.edge_swipe_height",
             // The widgets' favourite apps and media rows, removed.
             "widget_system_favourite_apps", "widget_material_favourite_apps",
@@ -689,6 +692,7 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         fileResultsCount = sp[FILE_RESULTS_COUNT],
         shortcutResultsCount = sp[SHORTCUT_RESULTS_COUNT],
         contextAwareQuickApps = sp[CONTEXT_AWARE_QUICK_APPS],
+        suggestedApps = sp[SUGGESTED_APPS],
         smartClipboardSuggestions = sp[SMART_CLIPBOARD_SUGGESTIONS],
         activeIconPack = sp[ACTIVE_ICON_PACK],
         customIconPills = sp[CUSTOM_ICON_PILLS],

@@ -235,14 +235,13 @@ internal fun UpNextCard(event: CalendarEvent, now: () -> Long, trip: TodayTrip?,
             .background(scheme.primaryContainer)
             .sheen(active = onScreen)
             .bouncyClickable(shape = HeroShape) { launchSafeIntent(context, calendarEventIntent(event)) }
-            .padding(start = 16.dp, end = 16.dp, top = 15.dp, bottom = 14.dp)
+            .padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 18.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "UP NEXT",
-                style = MaterialTheme.typography.labelMedium,
+                "Up next",
+                style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.7.sp,
                 color = scheme.onPrimaryContainer,
                 modifier = Modifier.weight(1f)
             )
@@ -250,7 +249,7 @@ internal fun UpNextCard(event: CalendarEvent, now: () -> Long, trip: TodayTrip?,
         }
         Text(
             event.title,
-            style = MaterialTheme.typography.headlineSmall,
+            style = if (config.fontScale <= 1.3f) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall,
             color = scheme.onPrimaryContainer,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -282,7 +281,7 @@ internal fun UpNextCard(event: CalendarEvent, now: () -> Long, trip: TodayTrip?,
                     color = scheme.onPrimaryContainer,
                     modifier = Modifier.weight(1f)
                 )
-                PillButton("Allow Location", Symbols.Outlined.LocationOn, filled = false, onClick = askLocation)
+                PillButton("Allow location", Symbols.Outlined.LocationOn, filled = false, onClick = askLocation)
             }
         }
         FlowRow(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -298,7 +297,7 @@ internal fun UpNextCard(event: CalendarEvent, now: () -> Long, trip: TodayTrip?,
             }
             // With both Directions and Call there is no room for a third; the card itself opens the event.
             if (event.location.isBlank() || event.phone.isBlank()) {
-                PillButton("Open Event", Symbols.Outlined.Event, filled = event.location.isBlank() && event.phone.isBlank()) {
+                PillButton("Open event", Symbols.Outlined.Event, filled = event.location.isBlank() && event.phone.isBlank()) {
                     launchSafeIntent(context, calendarEventIntent(event))
                 }
             }
@@ -755,9 +754,14 @@ private fun RestOfDayTimeline(
 internal fun TimerAlarmTiles(timer: GlanceTimer?, alarm: GlanceItem.Alarm?, delivery: TodayDelivery?, now: () -> Long) {
     val tiles = listOfNotNull<@Composable (Modifier) -> Unit>(
         timer?.let { { m: Modifier -> TimerTile(it, m) } },
-        delivery?.let { { m: Modifier -> DeliveryTile(it, m) } },
-        alarm?.let { { m: Modifier -> AlarmTile(it, now, m) } }
+        alarm?.let { { m: Modifier -> AlarmTile(it, now, m) } },
+        // Last, so with all three its progress bar gets the full width.
+        delivery?.let { { m: Modifier -> DeliveryTile(it, m) } }
     )
+    if (tiles.size == 1) {
+        tiles.first()(Modifier.fillMaxWidth())
+        return
+    }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for (pair in tiles.chunked(2)) {
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -770,7 +774,6 @@ internal fun TimerAlarmTiles(timer: GlanceTimer?, alarm: GlanceItem.Alarm?, deli
 @Composable
 private fun Tile(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val locale = LocalConfiguration.current.locales[0]
     Column(
         modifier
             .heightIn(min = 108.dp)
@@ -782,7 +785,7 @@ private fun Tile(icon: ImageVector, label: String, onClick: () -> Unit, modifier
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text(label.uppercase(locale), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         content()
     }

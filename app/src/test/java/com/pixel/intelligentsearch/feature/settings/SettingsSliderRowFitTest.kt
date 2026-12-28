@@ -49,7 +49,7 @@ class SettingsSliderRowFitTest {
                     // The card's content width on a 360dp phone.
                     Box(Modifier.width(312.dp)) {
                         SettingsSliderRow(
-                            title = "Outline Thickness",
+                            title = "Outline thickness",
                             value = 0f,
                             onValueChange = {},
                             valueRange = 0f..12f,

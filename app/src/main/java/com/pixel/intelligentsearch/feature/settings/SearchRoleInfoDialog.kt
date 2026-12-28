@@ -65,7 +65,7 @@ internal fun SearchRoleInfoDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Developer Note",
+                        text = "Developer note",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f, fill = false),
@@ -111,7 +111,7 @@ internal fun SearchRoleInfoDialog(
                 ) {
                     if (onOpenDeviceHealth != null) {
                         TextButton(onClick = { onOpenDeviceHealth(DEVICE_HEALTH_TAB_DIAGNOSTICS) }) {
-                            Text("Device Health and Security")
+                            Text("Device health and security")
                         }
                     }
                     // Once it is the default search engine there is nothing left to run.
@@ -119,11 +119,11 @@ internal fun SearchRoleInfoDialog(
                         TextButton(onClick = {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                             // Every command: selecting the app alone fails while it isn't on the search engine list.
-                            val clip = android.content.ClipData.newPlainText("ADB Commands", com.pixel.intelligentsearch.core.system.SearchRoleManager.ADB_ACTIVATION_COMMANDS)
+                            val clip = android.content.ClipData.newPlainText("ADB commands", com.pixel.intelligentsearch.core.system.SearchRoleManager.ADB_ACTIVATION_COMMANDS)
                             clipboard?.setPrimaryClip(clip)
                             Toast.makeText(context, "ADB commands copied to clipboard.", Toast.LENGTH_SHORT).show()
                         }) {
-                            Text("Copy Commands")
+                            Text("Copy commands")
                         }
                     }
                 }
@@ -195,7 +195,7 @@ private fun DeveloperNoteCards(context: Context, scheme: androidx.compose.materi
         val roleHeld = setupState.roleHeld
         // Once it is the default, the card below says so and can change it.
         if (!roleHeld) {
-            DiagnosticsCard(icon = Symbols.Outlined.TravelExplore, title = "Default Search Engine", accent = scheme.primary) {
+            DiagnosticsCard(icon = Symbols.Outlined.TravelExplore, title = "Default search engine", accent = scheme.primary) {
                 Text(
                     text = DEFAULT_SEARCH_ENGINE_NOTE,
                     style = MaterialTheme.typography.bodyMedium,
@@ -264,20 +264,20 @@ private fun DeveloperNoteCards(context: Context, scheme: androidx.compose.materi
             val isListed = setupState.listed
             DiagnosticsCard(
                 icon = Symbols.Outlined.CheckCircle,
-                title = "Search Engine List",
+                title = "Search engine list",
                 accent = scheme.primary,
                 trailing = {
                     IconButton(
                         onClick = {
                             val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("ADB Commands", com.pixel.intelligentsearch.core.system.SearchRoleManager.ADB_ACTIVATION_COMMANDS))
+                            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("ADB commands", com.pixel.intelligentsearch.core.system.SearchRoleManager.ADB_ACTIVATION_COMMANDS))
                             Toast.makeText(context, "ADB commands copied to clipboard.", Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Symbols.Outlined.ContentCopy,
-                            contentDescription = "Copy ADB Commands",
+                            contentDescription = "Copy ADB commands",
                             tint = scheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
@@ -362,13 +362,13 @@ private fun DeveloperNoteCards(context: Context, scheme: androidx.compose.materi
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Set as Default Search Engine")
+                        Text("Set as default search engine")
                     }
                 }
             }
         }
 
-        DiagnosticsCard(icon = Symbols.Outlined.Info, title = "Compatibility Note", accent = scheme.primary) {
+        DiagnosticsCard(icon = Symbols.Outlined.Info, title = "Compatibility note", accent = scheme.primary) {
             Text(
                 text = "On Pixel phones, making Intelligent Search the Pixel Launcher's search bar removes the Sports and Finance cards from Google's At a Glance.",
                 style = MaterialTheme.typography.bodySmall,

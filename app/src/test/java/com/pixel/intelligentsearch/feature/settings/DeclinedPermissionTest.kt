@@ -139,7 +139,7 @@ class DeclinedPermissionTest {
         answer = false to {}
         tap("Ask Location")
         tap("Allow")
-        assertEquals("'Location Access Is Off' after only closing a prompt Android shows again", false, shown("Location Access Is Off"))
+        assertEquals("'Location Access Is Off' after only closing a prompt Android shows again", false, shown("Location access is off"))
     }
 
     @Test
@@ -159,7 +159,7 @@ class DeclinedPermissionTest {
         answer = false to {}
         tap("Ask Contacts")
         tap("Allow")
-        assertEquals(false, shown("Contacts Access Is Off"))
+        assertEquals(false, shown("Contacts access is off"))
     }
 
     @Test
@@ -167,9 +167,9 @@ class DeclinedPermissionTest {
         shadowOf(context).denyPermissions(Manifest.permission.READ_CONTACTS, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.READ_CALENDAR)
         showRequests()
         for ((ask, permission, off) in listOf(
-            Triple("Ask Contacts", Manifest.permission.READ_CONTACTS, "Contacts Access Is Off"),
-            Triple("Ask Location", Manifest.permission.ACCESS_COARSE_LOCATION, "Location Access Is Off"),
-            Triple("Ask Calendar", Manifest.permission.READ_CALENDAR, "Calendar Access Is Off"),
+            Triple("Ask Contacts", Manifest.permission.READ_CONTACTS, "Contacts access is off"),
+            Triple("Ask Location", Manifest.permission.ACCESS_COARSE_LOCATION, "Location access is off"),
+            Triple("Ask Calendar", Manifest.permission.READ_CALENDAR, "Calendar access is off"),
         )) {
             // Declined once before; this time the user picks Don't Allow, and Android stops showing its reason.
             androidShowsItsReason(permission, true)
@@ -194,8 +194,8 @@ class DeclinedPermissionTest {
         answer = false to { androidShowsItsReason(contacts, false) }
         tap("Ask Contacts")
         tap("Allow")
-        assertEquals("control: a decline for good says so", true, shown("Contacts Access Is Off"))
-        tap("Not Now")
+        assertEquals("control: a decline for good says so", true, shown("Contacts access is off"))
+        tap("Not now")
 
         // Allowed on App info, then Back to Settings.
         shadowOf(context).grantPermissions(contacts)
@@ -207,7 +207,7 @@ class DeclinedPermissionTest {
         answer = false to {}
         tap("Ask Contacts")
         tap("Allow")
-        assertEquals(false, shown("Contacts Access Is Off"))
+        assertEquals(false, shown("Contacts access is off"))
     }
 
     @Test
@@ -217,7 +217,7 @@ class DeclinedPermissionTest {
         show { SetupChecklistScreen(prefs, {}, {}) }
         tap("Contacts")
         tap("Allow")
-        assertEquals(false, shown("Contacts Access Is Off"))
+        assertEquals(false, shown("Contacts access is off"))
         assertNull("a closed prompt opened App info", shadowOf(context).nextStartedActivity)
         assertNull("a closed prompt said access was declined", ShadowToast.getTextOfLatestToast())
     }
@@ -231,7 +231,7 @@ class DeclinedPermissionTest {
         show { SetupChecklistScreen(prefs, {}, {}) }
         tap("Contacts")
         tap("Allow")
-        assertEquals(true, shown("Contacts Access Is Off"))
+        assertEquals(true, shown("Contacts access is off"))
         tap("Open Settings")
         assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, shadowOf(context).nextStartedActivity?.action)
     }
@@ -241,9 +241,9 @@ class DeclinedPermissionTest {
         shadowOf(context).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         androidShowsItsReason(Manifest.permission.POST_NOTIFICATIONS, false)
         show { LaunchPortalScreen(prefs) {} }
-        compose.onNode(isToggleable() and hasText("Notification Shortcut")).performScrollTo().performClick()
+        compose.onNode(isToggleable() and hasText("Notification shortcut")).performScrollTo().performClick()
         compose.waitForIdle()
         tap("Allow")
-        assertEquals(false, shown("Notifications Are Off"))
+        assertEquals(false, shown("Notifications are off"))
     }
 }

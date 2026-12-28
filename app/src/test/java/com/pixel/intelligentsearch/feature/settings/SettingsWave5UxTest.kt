@@ -157,7 +157,7 @@ class SettingsWave5UxTest {
     @Test
     fun searchIndexMatchesSynonymsMultiTokenAndGatesDebug() {
         val hapticsResults = SettingsSearchIndex.search("haptics")
-        assertTrue(hapticsResults.any { it.route == Route.Appearance && it.title == "System Vibration" })
+        assertTrue(hapticsResults.any { it.route == Route.Appearance && it.title == "System vibration" })
 
         val strongBoxResults = SettingsSearchIndex.search("strongbox")
         assertTrue(strongBoxResults.any { it.route == Route.DeviceHealth(DEVICE_HEALTH_TAB_SECURITY) })
@@ -197,11 +197,11 @@ class SettingsWave5UxTest {
         compose.onNodeWithTag("settings_search_input").performTextInput("haptics")
         compose.waitForIdle()
 
-        compose.onNodeWithText("System Vibration").assertExists().performClick()
+        compose.onNodeWithText("System vibration").assertExists().performClick()
         compose.waitForIdle()
 
         assertEquals(listOf<Route>(Route.Appearance), navigated)
-        assertEquals(listOf("System Vibration"), highlighted)
+        assertEquals(listOf("System vibration"), highlighted)
     }
 
     @Test
@@ -211,28 +211,35 @@ class SettingsWave5UxTest {
             .put(SettingsManager.SETUP_CHECKLIST_DISMISSED, true)
             .commit()
         val navigated = mutableListOf<Route>()
+        val aboutPage = androidx.compose.runtime.mutableStateOf(true)
         compose.setContent {
             IntelligentSearchTheme(darkTheme = false) {
-                MainSettingsScreen(
-                    prefs = prefs,
-                    onNavigate = { navigated.add(it) },
-                    onBack = {},
-                    context = context
-                )
+                if (aboutPage.value) {
+                    AboutScreen(prefs, {}, {})
+                } else {
+                    MainSettingsScreen(
+                        prefs = prefs,
+                        onNavigate = { navigated.add(it) },
+                        onBack = {},
+                        context = context
+                    )
+                }
             }
         }
         compose.waitForIdle()
-
         compose.onNodeWithText("Google Activity").assertExists()
-        compose.onNodeWithText("Device Health and Security").assertExists()
+        compose.onNodeWithText("Device health and security").assertExists()
+        aboutPage.value = false
+        compose.waitForIdle()
+
         compose.onAllNodesWithText("Setup and App Tour").assertCountEquals(0)
-        compose.onAllNodesWithText("Finish Setting Up").assertCountEquals(0)
+        compose.onAllNodesWithText("Finish setting up").assertCountEquals(0)
 
         compose.onNodeWithContentDescription("Search").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("settings_search_input").performTextInput("setup")
         compose.waitForIdle()
-        compose.onNodeWithText("Finish Setting Up").assertExists().performClick()
+        compose.onNodeWithText("Finish setting up").assertExists().performClick()
         compose.waitForIdle()
         assertEquals(Route.Setup, navigated.lastOrNull())
     }
@@ -242,17 +249,12 @@ class SettingsWave5UxTest {
         prefs.edit().put(SettingsManager.SEARCH_ENGINE, "DuckDuckGo").commit()
         compose.setContent {
             IntelligentSearchTheme(darkTheme = false) {
-                MainSettingsScreen(
-                    prefs = prefs,
-                    onNavigate = {},
-                    onBack = {},
-                    context = context
-                )
+                AboutScreen(prefs, {}, {})
             }
         }
         compose.waitForIdle()
         compose.onAllNodesWithText("Google Activity").assertCountEquals(0)
-        compose.onNodeWithText("Device Health and Security").assertExists()
+        compose.onNodeWithText("Device health and security").assertExists()
     }
 
     // -----------------------------------------------------------------------------------------
@@ -294,35 +296,34 @@ class SettingsWave5UxTest {
 
     @Test
     fun pausedSourceRowNavigatesDirectlyFromSearchSources() {
-        prefs.edit().put(SettingsManager.SEARCH_APPS, false).commit()
+        prefs.edit().put(SettingsManager.SEARCH_WEB, false).commit()
         val navigated = mutableListOf<Route>()
         compose.setContent {
             IntelligentSearchTheme(darkTheme = false) {
-                SearchSourcesScreen(onNavigate = { navigated.add(it) }, onBack = {})
+                ResultsScreen(prefs = prefs, onNavigate = { navigated.add(it) }, onBack = {})
             }
         }
         compose.waitForIdle()
 
-        compose.onNodeWithText("Apps").performClick()
+        compose.onNodeWithText("Web searches, suggestions and AI Answers").performClick()
         compose.waitForIdle()
-        assertEquals(listOf<Route>(Route.AppSearch), navigated)
+        assertEquals(listOf<Route>(Route.WebSearch), navigated)
     }
 
     @Test
-    fun pausedAppSearchScreenShowsInlinePausedBannerAndGatesContextAwareQuickApps() {
+    fun withThePanelOffResultsLeavesOutContextAwareQuickApps() {
         prefs.edit()
             .put(SettingsManager.SEARCH_APPS, false)
             .put(SettingsManager.QUICK_SEARCH_HORIZONTAL, false)
             .commit()
         compose.setContent {
             IntelligentSearchTheme(darkTheme = false) {
-                AppSearchScreen(prefs = prefs, onNavigate = {}, onBack = {})
+                ResultsScreen(prefs = prefs, onNavigate = {}, onBack = {})
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithTag("paused_source_banner_App").assertExists()
-        compose.onNodeWithText("App Search Is Off").assertExists()
-        compose.onAllNodesWithText("Context-Aware Quick Apps").assertCountEquals(0)
+        compose.onNodeWithText("Quick app panel").assertExists()
+        compose.onAllNodesWithText("Context-aware quick apps").assertCountEquals(0)
     }
 
     @Test
@@ -335,35 +336,30 @@ class SettingsWave5UxTest {
         }
         compose.waitForIdle()
         // Temperature and vibration are app-wide, so they sit with the theme, not under the overlay's navigation.
-        compose.onNodeWithText("System Vibration").assertExists()
+        compose.onNodeWithText("System vibration").assertExists()
         compose.onNodeWithText("Temperature").assertExists()
-        compose.onAllNodesWithText("Enable Search Overlay Page").assertCountEquals(0)
-        compose.onAllNodesWithText("Discover Overlay").assertCountEquals(0)
+        compose.onAllNodesWithText("Use search overlay").assertCountEquals(0)
+        compose.onAllNodesWithText("Discover overlay").assertCountEquals(0)
     }
 
     @Test
-    fun searchBehaviorHostsOverlayDiscoverCrossLinkAndGatesBottomResults() {
+    fun searchPageHoldsOnlySearchPageSettingsAndGatesBottomResults() {
         prefs.edit()
             .put(SettingsManager.MORPH_ANIMATION_ENABLED, false)
             .put(SettingsManager.BOTTOM_SEARCH, false)
             .commit()
-        val navigated = mutableListOf<Route>()
         compose.setContent {
             IntelligentSearchTheme(darkTheme = false) {
-                SearchBehaviorScreen(prefs = prefs, onBack = {}, onNavigate = { navigated.add(it) })
+                SearchPageScreen(prefs = prefs, onBack = {})
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("More Options").performScrollTo().performClick()
-        compose.waitForIdle()
-        compose.onNodeWithText("Overlay and Navigation").assertExists()
-        compose.onAllNodesWithText("System Vibration").assertCountEquals(0)
+        compose.onNodeWithText("Overlay and navigation").assertExists()
+        compose.onAllNodesWithText("System vibration").assertCountEquals(0)
         compose.onAllNodesWithText("Temperature").assertCountEquals(0)
-        compose.onAllNodesWithText("Discover Overlay").assertCountEquals(2)
-        compose.onAllNodesWithText("Bottom Search Results").assertCountEquals(0)
-        compose.onNodeWithText("Quick App Panel").performScrollTo().performClick()
-        compose.waitForIdle()
-        assertEquals(listOf<Route>(Route.AppSearch), navigated)
+        compose.onAllNodesWithText("Discover overlay").assertCountEquals(0)
+        compose.onAllNodesWithText("Bottom search results").assertCountEquals(0)
+        compose.onAllNodesWithText("Quick app panel").assertCountEquals(0)
     }
 
     // -----------------------------------------------------------------------------------------
@@ -391,8 +387,8 @@ class SettingsWave5UxTest {
             }
         }
         compose.settle(steps = 5)
-        compose.onNodeWithText("Device Health and Security").assertExists()
-        compose.onNodeWithText("Hardware Security").assertIsSelected()
+        compose.onNodeWithText("Device health and security").assertExists()
+        compose.onNodeWithText("Hardware security").assertIsSelected()
         compose.onNodeWithText("Diagnostics").performClick()
         compose.settle(steps = 5)
         compose.onNodeWithText("Diagnostics").assertIsSelected()
@@ -478,7 +474,7 @@ class SettingsWave5UxTest {
         compose.onNodeWithTag("widget_save_button").assertIsNotEnabled()
         compose.onNodeWithText("Colors", useUnmergedTree = true).performClick()
         advanceWindows()
-        compose.onNodeWithText("Bar Transparency").assertExists()
+        compose.onNodeWithText("Bar transparency").assertExists()
 
         // Editing enables Save.
         compose.onAllNodesWithText("Dark", useUnmergedTree = true)[0].performClick()
@@ -488,10 +484,10 @@ class SettingsWave5UxTest {
         // Overflow menu houses Share Setup Code & profile-state actions.
         compose.onNodeWithTag("widget_overflow_button").performClick()
         advanceWindows()
-        compose.onNodeWithText("Share Setup Code").assertExists()
-        compose.onNodeWithText("Save Profile State").assertExists()
-        compose.onNodeWithText("Reset to Saved State").assertExists()
-        compose.onNodeWithText("Reset to Saved State").performClick()
+        compose.onNodeWithText("Share setup code").assertExists()
+        compose.onNodeWithText("Save profile state").assertExists()
+        compose.onNodeWithText("Reset to saved state").assertExists()
+        compose.onNodeWithText("Reset to saved state").performClick()
         advanceWindows()
 
         // Editing an already-configured custom URL prefills the saved URL instead of blanking it.
@@ -501,7 +497,7 @@ class SettingsWave5UxTest {
         advanceWindows()
         compose.onAllNodesWithText("Weather", useUnmergedTree = true)[0].performClick()
         advanceWindows()
-        compose.onNodeWithText("Custom Website (URL)").performClick()
+        compose.onNodeWithText("Custom website (URL)").performClick()
         advanceWindows()
         compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog()) and hasText("https://wttr.in")).assertExists()
     }
@@ -523,19 +519,19 @@ class SettingsWave5UxTest {
         compose.settle(steps = 4)
 
         // While locked, a proper Scaffold with TopAppBar and lock prompt card renders instead of a blank screen.
-        compose.onNodeWithText("Encrypted Backup").assertExists()
+        compose.onNodeWithText("Backup").assertExists()
         compose.onNodeWithTag("backup_locked_state").assertExists()
-        compose.onNodeWithText("Unlock Encrypted Backup").assertExists()
+        compose.onNodeWithText("Unlock Backup").assertExists()
 
         // Unlocking reveals the full backup page, top-bar Hardware Security shield action, and AutoBackup inline passphrase prompt.
         HoldableBiometricGateShadow.approveHeld()
         compose.settle(steps = 6)
 
-        compose.onNodeWithContentDescription("Hardware Security").assertExists().performClick()
+        compose.onNodeWithContentDescription("Hardware security").assertExists().performClick()
         compose.settle(steps = 2)
         assertEquals(listOf<Route>(Route.DeviceHealth(DEVICE_HEALTH_TAB_SECURITY)), navigated)
 
-        compose.onNodeWithText("Choose Folder and Turn On").performClick()
+        compose.onNodeWithText("Choose folder and turn on").performClick()
         compose.settle(steps = 4)
         compose.onNodeWithTag("auto_backup_inline_passphrase_prompt").assertExists()
         compose.onNodeWithTag("auto_backup_inline_passphrase_field").assertExists()

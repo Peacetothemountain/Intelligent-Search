@@ -179,7 +179,7 @@ class WidgetSettingsSaveTest {
         switchToProfile("Profile 2")
         compose.onNodeWithContentDescription("Back").performClick()
         advanceWindows()
-        compose.onNodeWithText("Discard Unsaved Changes?").assertExists()
+        compose.onNodeWithText("Discard unsaved changes?").assertExists()
         compose.onNodeWithText("Discard").performClick()
         advanceWindows()
 

@@ -260,7 +260,7 @@ internal fun OverlayQuickLookSheet(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 DialPillButton(
-                    label = "Open in App",
+                    label = "Open in app",
                     icon = Symbols.AutoMirrored.Outlined.OpenInNew,
                     emphasized = true
                 ) {
@@ -282,13 +282,13 @@ internal fun OverlayQuickLookSheet(
                 val snippet = file.contentSnippet
                 if (!snippet.isNullOrBlank()) {
                     DialPillButton(
-                        label = if (copiedSnippet) "Copied" else "Copy Match",
+                        label = if (copiedSnippet) "Copied" else "Copy match",
                         icon = if (copiedSnippet) Symbols.Filled.Check else Symbols.Filled.ContentCopy
                     ) {
                         val plain = snippet
                             .replace(FileContentIndex.SNIPPET_MARK_START.toString(), "")
                             .replace(FileContentIndex.SNIPPET_MARK_END.toString(), "")
-                        if (copyAnswerText(context, plain, "Matched Passage")) {
+                        if (copyAnswerText(context, plain, "Matched passage")) {
                             onCopiedText(plain)
                             copiedSnippet = true
                         }
@@ -822,7 +822,7 @@ private fun TextQuickLookBody(
         val raw = text
         if (!raw.isNullOrBlank()) {
             DialPillButton(
-                label = if (copiedAll) "Copied Text" else "Copy Text",
+                label = if (copiedAll) "Copied text" else "Copy text",
                 icon = if (copiedAll) Symbols.Filled.Check else Symbols.Filled.ContentCopy
             ) {
                 val payload = raw.take(32_000)

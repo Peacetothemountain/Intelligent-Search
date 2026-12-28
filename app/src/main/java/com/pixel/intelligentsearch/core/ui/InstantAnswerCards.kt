@@ -420,12 +420,12 @@ fun DefinitionOneBox(
         AnswerChips {
             if (entry.senses.size > COLLAPSED_SENSES) {
                 AnswerChip(
-                    label = if (expanded) "Fewer Definitions" else "More Definitions",
+                    label = if (expanded) "Fewer definitions" else "More definitions",
                     icon = if (expanded) Symbols.Filled.ExpandLess else Symbols.Filled.ExpandMore,
                     onClick = { expanded = !expanded }
                 )
             }
-            AnswerChip(label = "Full Definition", icon = Symbols.AutoMirrored.Filled.OpenInNew, onClick = onOpenFullDefinition)
+            AnswerChip(label = "Full definition", icon = Symbols.AutoMirrored.Filled.OpenInNew, onClick = onOpenFullDefinition)
         }
     }
 }
@@ -539,7 +539,7 @@ fun WeatherOneBox(
         Text(text = "Weather data by Open-Meteo.com", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         AnswerChips {
             AnswerChip(label = "Open Weather", icon = Symbols.AutoMirrored.Filled.OpenInNew, onClick = onOpenWeather)
-            onChangeLocation?.let { AnswerChip(label = "Change Location", icon = Symbols.Filled.EditLocationAlt, onClick = it) }
+            onChangeLocation?.let { AnswerChip(label = "Change location", icon = Symbols.Filled.EditLocationAlt, onClick = it) }
         }
     }
 }
@@ -552,7 +552,7 @@ fun WeatherLocationOneBox(
     onSetLocation: () -> Unit
 ) {
     AnswerCard(modifier) {
-        AnswerHeader(icon = Symbols.Filled.WbSunny, label = "WEATHER", title = "Where Are You?", tone = AnswerTone.Tertiary)
+        AnswerHeader(icon = Symbols.Filled.WbSunny, label = "WEATHER", title = "Where are you?", tone = AnswerTone.Tertiary)
         Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = "Set a location for the weather, or use your phone's approximate location.",
@@ -560,8 +560,8 @@ fun WeatherLocationOneBox(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         AnswerChips {
-            AnswerChip(label = "Set Location", icon = Symbols.Filled.EditLocationAlt, emphasized = true, onClick = onSetLocation)
-            AnswerChip(label = "Use Approximate Location", icon = Symbols.Filled.MyLocation, onClick = onUseApproximateLocation)
+            AnswerChip(label = "Set location", icon = Symbols.Filled.EditLocationAlt, emphasized = true, onClick = onSetLocation)
+            AnswerChip(label = "Use approximate location", icon = Symbols.Filled.MyLocation, onClick = onUseApproximateLocation)
         }
     }
 }
@@ -660,15 +660,15 @@ fun ScreenTimeOneBox(
 ) {
     AnswerCard(modifier) {
         if (report == null) {
-            AnswerHeader(icon = Symbols.Filled.HourglassBottom, label = "SCREEN TIME", title = "See Your Screen Time", tone = AnswerTone.Secondary)
+            AnswerHeader(icon = Symbols.Filled.HourglassBottom, label = "SCREEN TIME", title = "See your screen time", tone = AnswerTone.Secondary)
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "Allow Usage Access to see today's screen time here. It's read on your phone and never leaves it.",
+                text = "Allow usage access to see today's screen time here. It's read on your phone and never leaves it.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             AnswerChips {
-                AnswerChip(label = "Allow Usage Access", icon = Symbols.Filled.HourglassBottom, emphasized = true, onClick = onAllowUsageAccess)
+                AnswerChip(label = "Allow usage access", icon = Symbols.Filled.HourglassBottom, emphasized = true, onClick = onAllowUsageAccess)
             }
             return@AnswerCard
         }

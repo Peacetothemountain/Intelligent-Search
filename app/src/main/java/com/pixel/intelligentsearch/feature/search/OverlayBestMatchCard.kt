@@ -1,27 +1,13 @@
 package com.pixel.intelligentsearch.feature.search
 
-import com.pixel.intelligentsearch.core.bangs.AiAssistants
-import com.pixel.intelligentsearch.core.data.SettingsManager
-import com.pixel.intelligentsearch.core.data.settings.rememberSetting
-import com.pixel.intelligentsearch.core.ui.rememberAppIcon
-import com.pixel.intelligentsearch.core.theme.raisedContainer
-import com.pixel.intelligentsearch.core.ui.AppIconImage
-import com.pixel.intelligentsearch.core.system.launchSafeIntent
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.pixel.intelligentsearch.feature.settings.bouncyClickable
-import com.pixel.intelligentsearch.core.data.FileItem
-import com.pixel.intelligentsearch.core.data.ContactItem
-import com.pixel.intelligentsearch.core.data.AppItem
 import android.content.Intent
 import android.content.res.Configuration
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,8 +24,21 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pixel.intelligentsearch.core.bangs.AiAssistants
+import com.pixel.intelligentsearch.core.data.AppItem
+import com.pixel.intelligentsearch.core.data.ContactItem
+import com.pixel.intelligentsearch.core.data.FileItem
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.search.ResultKeys
+import com.pixel.intelligentsearch.core.system.launchSafeIntent
+import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
+import com.pixel.intelligentsearch.core.theme.onTonalCard
+import com.pixel.intelligentsearch.core.ui.AppIconImage
+import com.pixel.intelligentsearch.core.ui.rememberAppIcon
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
+import com.pixel.intelligentsearch.feature.settings.bouncyClickable
 
 /** Action verb matching what tapping or pressing Enter on [bestMatch] actually does. */
 internal fun bestMatchActionLabel(bestMatch: Any, contactDirectCall: Boolean): String = when {
@@ -61,72 +60,47 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val place = remember { ResultPlace() }
+    val scheme = MaterialTheme.colorScheme
+    val cardScheme = remember(scheme) { scheme.onTonalCard() }
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .then(place.modifier)
-            .keyboardHighlight(s, ResultListKeys.BEST_MATCH, RoundedCornerShape(24.dp)),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.raisedContainer
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f))
+            .keyboardHighlight(s, ResultListKeys.BEST_MATCH, RoundedCornerShape(28.dp)),
+        shape = RoundedCornerShape(28.dp),
+        // The one colored card in the results, so the likeliest answer is seen first.
+        colors = CardDefaults.cardColors(containerColor = scheme.primaryContainer, contentColor = scheme.onPrimaryContainer)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            // Compact header: show the Enter cue only when a hardware keyboard is attached (never on touch-only phones),
-            // and keep it out of TalkBack so screen readers don't announce verbose keyboard boilerplate.
+        MaterialTheme(colorScheme = cardScheme) {
+        Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 16.dp)) {
+            // The Enter cue shows only with a hardware keyboard attached (never on touch-only phones), and stays out of
+            // TalkBack so screen readers don't announce verbose keyboard boilerplate.
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 itemVerticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .background(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(8.dp)
-                        )
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Icon(
-                        imageVector = Symbols.Filled.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "BEST MATCH",
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = GoogleSansFlex,
-                        letterSpacing = 0.5.sp
-                    )
-                }
+                Text(
+                    text = "Best match",
+                    color = cardScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
 
                 if (hasHardwareKeyboard) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    Text(
+                        text = "↵ $actionLabel",
+                        color = cardScheme.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = GoogleSansFlex,
                         modifier = Modifier
                             .clearAndSetSemantics {}
-                            .background(
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.70f),
-                                shape = RoundedCornerShape(8.dp)
-                            )
+                            .background(cardScheme.surfaceContainerHighest, RoundedCornerShape(8.dp))
                             .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "↵ $actionLabel",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            fontFamily = GoogleSansFlex
-                        )
-                    }
+                    )
                 }
             }
 
@@ -149,10 +123,10 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            ContactAvatar(match, 48.dp) {
+                            ContactAvatar(match, 60.dp) {
                                 Box(
                                     modifier = Modifier
-                                        .size(48.dp)
+                                        .size(60.dp)
                                         .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -169,7 +143,7 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                 Text(
                                     match.name,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 18.sp,
+                                    fontSize = 22.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     fontFamily = GoogleSansFlex,
                                     maxLines = 1,
@@ -252,7 +226,7 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                             }
                             .take(4)
                     }
-                    val iconPx = with(LocalDensity.current) { 52.dp.roundToPx() }
+                    val iconPx = with(LocalDensity.current) { 60.dp.roundToPx() }
                     val appIcon = rememberAppIcon(
                         match.packageName,
                         settingsState.activeIconPack,
@@ -273,13 +247,21 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                     .padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                AppIconImage(appIcon, Modifier.size(52.dp).launchIcon(launchIcons, LaunchIconKeys.BEST_MATCH))
+                                // A themed icon is a bare glyph, so it sits on a disc like the other pictures here.
+                                val glyph = appIcon.themed?.isMonochrome == true
+                                AppIconImage(
+                                    appIcon,
+                                    Modifier
+                                        .size(60.dp)
+                                        .then(if (glyph) Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape) else Modifier)
+                                        .launchIcon(launchIcons, LaunchIconKeys.BEST_MATCH)
+                                )
                                 Spacer(modifier = Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         match.name,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        fontSize = 20.sp,
+                                        fontSize = 24.sp,
                                         fontFamily = GoogleSansFlex,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -416,10 +398,10 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            FileResultPicture(s, match, size = 48.dp) {
+                            FileResultPicture(s, match, size = 60.dp) {
                                 Box(
                                     modifier = Modifier
-                                        .size(48.dp)
+                                        .size(60.dp)
                                         .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -435,10 +417,10 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                 Text(
                                     match.name,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 16.sp,
+                                    fontSize = 18.sp,
                                     fontFamily = GoogleSansFlex,
                                     fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 val locLabel = buildString {
@@ -514,6 +496,7 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                     }
                 }
             }
+        }
         }
     }
 }

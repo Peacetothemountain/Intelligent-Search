@@ -53,7 +53,7 @@ class BestMatchChipLaunchTest {
         @Provides
         @Singleton
         fun provideSources(): DeviceSearchSources = FakeDeviceSearchSources(
-            listOf(AppItem("Camera", "com.example.camera", ColorDrawable(0), actions = listOf(AppAction("Record Video", "android.media.action.VIDEO_CAPTURE"))))
+            listOf(AppItem("Camera", "com.example.camera", ColorDrawable(0), actions = listOf(AppAction("Record video", "android.media.action.VIDEO_CAPTURE"))))
         )
     }
 
@@ -80,7 +80,7 @@ class BestMatchChipLaunchTest {
             }
         }
         compose.settle()
-        compose.onNodeWithText("Record Video").performClick()
+        compose.onNodeWithText("Record video").performClick()
         compose.settle(steps = 3)
         val started = shadowOf(compose.activity).nextStartedActivityForResult
         assertEquals("android.media.action.VIDEO_CAPTURE", started?.intent?.action)

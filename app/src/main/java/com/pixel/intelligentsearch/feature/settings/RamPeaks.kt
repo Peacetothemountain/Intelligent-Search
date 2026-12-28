@@ -862,7 +862,7 @@ internal fun RamPeaksGraph(
         }
         // Kept in its own row under the plot so large text never crosses the curve or the 0 label.
         Text(
-            text = "RAM by Category",
+            text = "RAM by category",
             style = axisStyle,
             fontWeight = FontWeight.Medium,
             color = labelColor,

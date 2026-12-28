@@ -77,9 +77,9 @@ class SearchPillsScreenTest {
     }
 
     private fun openPicker() {
-        compose.onNodeWithContentDescription("Add Pill").performClick()
+        compose.onNodeWithContentDescription("Add app").performClick()
         compose.settle(steps = 5)
-        compose.onNodeWithText("Add Applications").assertExists()
+        compose.onNodeWithText("Add apps").assertExists()
     }
 
     private fun systemBack() {
@@ -98,7 +98,7 @@ class SearchPillsScreenTest {
         show()
         openPicker()
         systemBack()
-        compose.onNodeWithText("Quick Panel Apps").assertExists()
+        compose.onNodeWithText("Quick panel apps").assertExists()
         assertEquals(0, backCalls)
     }
 
@@ -112,7 +112,7 @@ class SearchPillsScreenTest {
         compose.onNodeWithText("1 Selected").assertExists()
 
         systemBack()
-        compose.onNodeWithText("Add Applications").assertExists()
+        compose.onNodeWithText("Add apps").assertExists()
         assertEquals(0, backCalls)
     }
 
@@ -130,7 +130,7 @@ class SearchPillsScreenTest {
 
         compose.onNodeWithContentDescription("Search").performClick()
         compose.settle(steps = 5)
-        val title = compose.onNodeWithText("Add Applications").getBoundsInRoot()
+        val title = compose.onNodeWithText("Add apps").getBoundsInRoot()
         val field = compose.onNode(hasSetTextAction()).assertIsFocused().getBoundsInRoot()
         assertTrue("the pill is at the bottom of the page, far below the title", field.top > title.bottom + 1000.dp)
         compose.onNode(hasSetTextAction()).performTextInput("brav")
@@ -139,7 +139,7 @@ class SearchPillsScreenTest {
         compose.onNodeWithText("Alpha Notes").assertDoesNotExist()
 
         systemBack()
-        compose.onNodeWithText("Add Applications").assertExists()
+        compose.onNodeWithText("Add apps").assertExists()
         compose.onNodeWithText("Alpha Notes").assertExists()
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
         assertEquals(0, backCalls)
@@ -299,7 +299,7 @@ class SearchPillsScreenTest {
         showAnimated()
         removeMidFlight("a.b")
 
-        compose.onNodeWithContentDescription("Reset to Saved State").performClick()
+        compose.onNodeWithContentDescription("Reset to saved state").performClick()
         compose.settle(steps = 10)
         assertEquals(listOf("a.b", "c.d"), SearchPillProfiles(prefs).pills())
         pill("a.b").assertExists()
@@ -313,7 +313,7 @@ class SearchPillsScreenTest {
         showAnimated()
         val restingLeft = pillLeft("c.d")
 
-        compose.onNodeWithContentDescription("Reset to Saved State").performClick()
+        compose.onNodeWithContentDescription("Reset to saved state").performClick()
         frames(4)
         assertTrue("the swiped-away pill arrives from the right", pillLeft("a.b") > restingLeft)
         assertEquals("the pill that was there stays put", restingLeft, pillLeft("c.d"), 0.5f)

@@ -102,7 +102,7 @@ class WidgetInnerPillPaletteTest {
     }
 
     private fun typeHex(hex: String) {
-        compose.onNodeWithContentDescription("Edit Inner Pill and Circle Hex").performClick()
+        compose.onNodeWithContentDescription("Edit inner pill and circle hex").performClick()
         advance()
         compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextReplacement(hex)
         advance()
@@ -120,15 +120,15 @@ class WidgetInnerPillPaletteTest {
             .commit()
         openEditor()
         tap("Colors")
-        compose.onNodeWithText("Search Bar Color Palette").assertExists()
-        compose.onNodeWithText("Inner Pill and Circle Color").assertDoesNotExist()
-        compose.onNodeWithText("Solid Inner Pill and Circle").assertDoesNotExist()
+        compose.onNodeWithText("Search bar color palette").assertExists()
+        compose.onNodeWithText("Inner pill and circle color").assertDoesNotExist()
+        compose.onNodeWithText("Solid inner pill and circle").assertDoesNotExist()
 
         tap("Material Design")
         tap("Colors")
-        compose.onNodeWithText("Search Bar Color Palette").assertExists()
-        compose.onNodeWithText("Inner Pill and Circle Color").assertExists()
-        compose.onNodeWithText("Solid Inner Pill and Circle").assertExists()
+        compose.onNodeWithText("Search bar color palette").assertExists()
+        compose.onNodeWithText("Inner pill and circle color").assertExists()
+        compose.onNodeWithText("Solid inner pill and circle").assertExists()
     }
 
     /** TalkBack reads the hex row, which opens an editor, as a button, not as an unchosen radio button. */
@@ -137,7 +137,7 @@ class WidgetInnerPillPaletteTest {
         materialCustom().commit()
         openEditor()
         tap("Colors")
-        val hexRow = compose.onNodeWithContentDescription("Edit Inner Pill and Circle Hex").fetchSemanticsNode()
+        val hexRow = compose.onNodeWithContentDescription("Edit inner pill and circle hex").fetchSemanticsNode()
         var node: androidx.compose.ui.semantics.SemanticsNode? = hexRow
         var role: androidx.compose.ui.semantics.Role? = null
         var selectable = false
@@ -189,7 +189,7 @@ class WidgetInnerPillPaletteTest {
         tap("Colors")
         compose.onNodeWithText("Default").assertExists()
 
-        tap("Solid Inner Pill and Circle")
+        tap("Solid inner pill and circle")
         compose.onNodeWithText("Default").assertDoesNotExist()
         compose.onNodeWithText("Save").performClick()
         advance()

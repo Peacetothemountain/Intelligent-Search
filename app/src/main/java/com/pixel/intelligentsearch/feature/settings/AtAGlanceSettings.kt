@@ -1,6 +1,5 @@
 package com.pixel.intelligentsearch.feature.settings
 
-import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -48,9 +47,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.glance.NotificationAccess
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.util.isRobolectricTest
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import com.pixel.intelligentsearch.feature.search.ClockFaceMotion
 import com.pixel.intelligentsearch.feature.search.GlanceClock
 import com.pixel.intelligentsearch.feature.search.GlanceClockFace
@@ -59,6 +57,8 @@ import com.pixel.intelligentsearch.feature.search.LocalGlanceClock
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Test tag of a Clock Style choice: the prefix and the style's stored value. */
 internal const val CLOCK_STYLE_TAG_PREFIX = "clock_style_"
@@ -81,13 +81,13 @@ internal data class GlancePrerequisites(
 }
 
 /**
- * Search Behavior's At a Glance card: the section's own switch, then one per item in the order they show, then Show
+ * Discover's At a Glance card: the section's own switch, then one per item in the order they show, then Show
  * Clock and, while the clock shows, its Clock Style. A switch shows as on only when its item can show
  * ([GlancePrerequisites]); Timers, Media Controls and Calendar Events ask for their permissions when turned on,
- * while Birthdays never requests broad Contacts access itself and reuses Contact Search only when already enabled.
+ * while Birthdays never requests broad Contacts access itself and reuses contact search only when already enabled.
  */
 @Composable
-internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
+internal fun AtAGlanceSettingsCard() {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext ?: context }
     val searchContacts by rememberSetting(SettingsManager.SEARCH_CONTACTS)
@@ -129,8 +129,7 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
     val ready = GlancePrerequisites(notificationAccess, contactsPermission, searchContacts, calendarPermission)
 
     var enabled by rememberSetting(SettingsManager.GLANCE_ENABLED)
-    if (part == SettingsPart.MORE && !enabled) return
-    SettingsSectionHeader(if (part == SettingsPart.MORE) "At a Glance Cards" else "At a Glance")
+    SettingsSectionHeader("At a Glance")
     var timers by rememberSetting(SettingsManager.GLANCE_TIMERS)
     var media by rememberSetting(SettingsManager.GLANCE_MEDIA)
     var showClock by rememberSetting(SettingsManager.GLANCE_CLOCK)
@@ -153,21 +152,21 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
     NotificationAccessDialog(mediaAccess)
 
     SegmentedSettingsCard {
-        if (part.everyday) item {
+        item {
             SettingsRowToggle(
                 title = "At a Glance",
-                subtitle = "Show Timely Cards Above the Empty Search.",
+                subtitle = "Show timely cards above empty search",
                 icon = Symbols.Outlined.Today,
                 isChecked = enabled,
                 onCheckedChange = { enabled = it },
                 showDivider = false
             )
         }
-        val cards: SettingsSegmentScope.() -> Unit = {
+        attached(visible = enabled) {
             item {
                 SettingsRowToggle(
-                    title = "Timers and Stopwatches",
-                    subtitle = "Show Running Timers and Stopwatches. Uses Notification Access.",
+                    title = "Timers and stopwatches",
+                    subtitle = "Show running timers and stopwatches. Uses notification access.",
                     icon = Symbols.Outlined.Timer,
                     isChecked = timers && ready.timers,
                     onCheckedChange = { on ->
@@ -183,8 +182,8 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
             item {
                 var alarm by rememberSetting(SettingsManager.GLANCE_ALARM)
                 SettingsRowToggle(
-                    title = "Next Alarm",
-                    subtitle = "Show Your Next Alarm Within 12 Hours.",
+                    title = "Next alarm",
+                    subtitle = "Show your next alarm within 12 hours",
                     icon = Symbols.Outlined.Alarm,
                     isChecked = alarm,
                     onCheckedChange = { alarm = it },
@@ -193,8 +192,8 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
             }
             item {
                 SettingsRowToggle(
-                    title = "Media Controls",
-                    subtitle = "Play, Pause and Skip What's Playing. Uses Notification Access.",
+                    title = "Media controls",
+                    subtitle = "Play, pause and skip what's playing. Uses notification access.",
                     icon = Symbols.Outlined.LibraryMusic,
                     isChecked = media && ready.media,
                     onCheckedChange = { on ->
@@ -216,8 +215,8 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
                     calendar = true
                 }
                 SettingsRowToggle(
-                    title = "Calendar Events",
-                    subtitle = "Show Your Calendar Events for the Next 24 Hours.",
+                    title = "Calendar events",
+                    subtitle = "Show your calendar events for the next 24 hours",
                     icon = Symbols.Outlined.CalendarMonth,
                     isChecked = calendar && ready.calendar,
                     onCheckedChange = { on ->
@@ -236,20 +235,20 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
                 if (showContactsNeeded) {
                     AlertDialog(
                         onDismissRequest = { showContactsNeeded = false },
-                        title = { Text("Turn On Contact Search First") },
+                        title = { Text("Turn on Contacts first") },
                         text = {
                             Text(
-                                "Birthdays uses your contacts from Contact Search. Turn on Contacts in Settings \u2192 Search Sources first to show birthdays in At a Glance."
+                                "Birthdays uses your contacts. Turn on Contacts in Settings \u2192 Results first to show birthdays in At a Glance."
                             )
                         },
                         confirmButton = {
-                            TextButton(onClick = { showContactsNeeded = false }) { Text("Got It") }
+                            TextButton(onClick = { showContactsNeeded = false }) { Text("Got it") }
                         }
                     )
                 }
                 SettingsRowToggle(
                     title = "Birthdays",
-                    subtitle = "Show Contacts' Birthdays This Week. Uses Contact Search.",
+                    subtitle = "Show contacts' birthdays this week. Uses Contacts in Results.",
                     icon = Symbols.Outlined.Cake,
                     isChecked = birthdays && ready.birthdays,
                     onCheckedChange = { on ->
@@ -264,8 +263,8 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
             }
             item {
                 SettingsRowToggle(
-                    title = "Show Clock",
-                    subtitle = "Show a Clock in the Corner of At a Glance.",
+                    title = "Show clock",
+                    subtitle = "Show a clock in the corner of At a Glance",
                     icon = Symbols.Outlined.Schedule,
                     isChecked = showClock,
                     onCheckedChange = { showClock = it },
@@ -282,8 +281,6 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
                 }
             }
         }
-        // Under More Options there is no switch above them to come out of.
-        if (part == SettingsPart.MORE) cards() else if (part.more) attached(visible = enabled, cards)
     }
 }
 
@@ -304,7 +301,7 @@ internal fun ClockStylePicker(selected: GlanceClockStyle, onSelect: (GlanceClock
     val taps = remember { mutableStateMapOf<GlanceClockStyle, Int>() }
     Column(modifier = modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)) {
         Text(
-            text = "Clock Style",
+            text = "Clock style",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Medium,
             color = scheme.onSurfaceVariant,

@@ -1047,7 +1047,8 @@ internal fun PhoneToday(
     active: Boolean,
     refreshToken: Int = 0,
     preloadedBattery: TodayBattery? = null,
-    usePreloadedBattery: Boolean = false
+    usePreloadedBattery: Boolean = false,
+    narrow: Boolean = false
 ) {
     val context = LocalContext.current
     val phoneSeen = remember { mutableStateOf(false) }
@@ -1073,14 +1074,15 @@ internal fun PhoneToday(
     val screenTime = usage.report
     val showSplitSkeleton = usage.loading && usage.allowed && screenTime == null
     if (battery == null && screenTime == null && !showSplitSkeleton) return
-    Column(Modifier.onFirstSeen { phoneSeen.value = true }) {
+    // At the height the page gives it, when it shares a row.
+    Box(Modifier.onFirstSeen { phoneSeen.value = true }, propagateMinConstraints = true) {
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (battery != null) {
                 BatteryTile(
                     battery = battery,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     seen = phoneSeen.value,
-                    compact = !usage.allowed && !usage.loading
+                    compact = !narrow && !usage.allowed && !usage.loading
                 )
             }
             if (screenTime != null) {
@@ -1132,17 +1134,16 @@ private fun TileLabel(icon: ImageVector, label: String) = CardLabel(icon, label)
 internal fun CardLabel(icon: ImageVector, label: String, modifier: Modifier = Modifier, detail: String? = null, spokenDetail: String? = detail) {
     val scheme = MaterialTheme.colorScheme
     val configuration = LocalConfiguration.current
-    // Whether the name was cut on its one line beside the detail ("SHOW ..." at the largest text on a narrow card).
+    // Whether the name was cut on its one line beside the detail ("Pick up ..." at the largest text on a narrow card).
     // Only then does the layout change: the name gets the card's width and a second line, the detail goes under it.
     // Wherever the name fits, the label is drawn exactly as it always was.
     val windowWidth = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
     var cut by remember(label, detail, windowWidth, configuration.fontScale) { mutableStateOf(false) }
     val name: @Composable (Modifier) -> Unit = { nameModifier ->
         Text(
-            label.uppercase(configuration.locales[0]),
-            style = MaterialTheme.typography.labelMedium,
+            label,
+            style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.6.sp,
             color = scheme.onSurfaceVariant,
             maxLines = if (cut) 2 else 1,
             overflow = TextOverflow.Ellipsis,
@@ -1232,8 +1233,10 @@ private fun BatteryTile(battery: TodayBattery, modifier: Modifier, seen: Boolean
             val strokePx = with(density) { 6.dp.toPx() }
             val trackStroke = remember(strokePx) { Stroke(strokePx) }
             val fillStroke = remember(strokePx) { Stroke(strokePx, cap = StrokeCap.Round) }
-            Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(56.dp)) {
+            // The ring grows a little with the text, so "100%" stays inside it.
+            val ring = 56.dp * density.fontScale.coerceIn(1f, 1.3f)
+            Box(Modifier.size(ring), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(ring)) {
                     val inset = strokePx / 2
                     val arc = Size(size.width - strokePx, size.height - strokePx)
                     drawArc(track, 0f, 360f, false, Offset(inset, inset), arc, style = trackStroke)
@@ -1314,14 +1317,15 @@ internal fun LeftOff(searches: List<String>, onSearch: (String) -> Unit) {
         overlayLock.registerHorizontalRegion(region)
         onDispose { overlayLock.unregisterHorizontalRegion(region) }
     }
-    Card(padding = 0) {
-        CardLabel(Symbols.Filled.History, "Pick up where you left off", modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp))
+    // Straight on the page: the searches are cards of their own.
+    Column(Modifier.fillMaxWidth()) {
+        CardLabel(Symbols.Filled.History, "Pick up where you left off", modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 10.dp))
         Row(
             Modifier
                 .onGloballyPositioned { coordsRef[0] = it }
                 .horizontalScroll(scrollState)
-                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             for (query in searches) {
                 Column(
@@ -1537,10 +1541,9 @@ internal fun WordOfTheDay(
                     Icon(Symbols.AutoMirrored.Filled.MenuBook, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "WORD OF THE DAY",
-                        style = MaterialTheme.typography.labelMedium,
+                        "Word of the day",
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.6.sp,
                         color = scheme.onSurfaceVariant
                     )
                 }
@@ -1706,7 +1709,7 @@ internal fun AccessCard(asks: List<PartStatus>) {
 
 /** Days until the next holiday or day to look forward to, counting up as it comes into view; a tap throws confetti. */
 @Composable
-internal fun CountdownCard(countdown: TodayCountdown) {
+internal fun CountdownCard(countdown: TodayCountdown, narrow: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
     var seen by remember { mutableStateOf(false) }
     val shown = rememberDrawIn(300, 1100, seen)
@@ -1723,7 +1726,16 @@ internal fun CountdownCard(countdown: TodayCountdown) {
             .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
         TileLabel(Symbols.Filled.Event, "Countdown")
-        Row(Modifier.padding(top = 2.dp)) {
+        if (narrow) {
+            CountUp(countdown.days, shown, Modifier.padding(top = 4.dp))
+            Text(
+                if (countdown.days == 1) "day until ${countdown.name}" else "days until ${countdown.name}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        } else Row(Modifier.padding(top = 2.dp)) {
             CountUp(countdown.days, shown, Modifier.alignByBaseline())
             Text(
                 if (countdown.days == 1) "day until ${countdown.name}" else "days until ${countdown.name}",
@@ -1754,21 +1766,21 @@ private fun CountUp(days: Int, shown: () -> Float, modifier: Modifier = Modifier
 
 /** Tomorrow: the alarm, the forecast and the first event, those it has. */
 @Composable
-internal fun Tomorrow(date: LocalDate, alarmAt: Long?, weather: WeatherReport?, firstEvent: CalendarEvent?) {
+internal fun Tomorrow(date: LocalDate, alarmAt: Long?, weather: WeatherReport?, firstEvent: CalendarEvent?, narrow: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val config = LocalConfiguration.current
     val locale = config.locales[0]
     val is24 = rememberIs24HourFormat()
     val timeFormat = remember(context, config, is24) { android.text.format.DateFormat.getTimeFormat(context) }
-    val dateFormatter = remember(locale) { DateTimeFormatter.ofPattern("EEEE, MMMM d", locale) }
+    val dateFormatter = remember(locale, narrow) { DateTimeFormatter.ofPattern(if (narrow) "EEEE" else "EEEE, MMMM d", locale) }
     val dateText = remember(date, dateFormatter) { date.format(dateFormatter) }
     Column(
         Modifier
             .fillMaxWidth()
             .clip(CardShape)
             .background(scheme.surfaceContainer.copy(alpha = CARD_ALPHA))
-            .padding(14.dp)
+            .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
         CardLabel(Symbols.Outlined.CalendarMonth, "Tomorrow")
         Text(
@@ -1777,12 +1789,13 @@ internal fun Tomorrow(date: LocalDate, alarmAt: Long?, weather: WeatherReport?, 
             color = scheme.onSurface,
             modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
         )
-        if (alarmAt != null) TomorrowRow(Symbols.Filled.Alarm, "Alarm", timeFormat.format(java.util.Date(alarmAt)))
+        // Beside another card there is room for two: the day's first event says more than its alarm.
+        if (alarmAt != null && !(narrow && weather != null && firstEvent != null)) TomorrowRow(Symbols.Filled.Alarm, "Alarm", timeFormat.format(java.util.Date(alarmAt)))
         if (weather != null) {
             val kind = WeatherCodes.describe(weather.code).lowercase(locale)
             TomorrowRow(
                 weatherIcon(weather.code, true),
-                "${HighLow.drawn(weather.high, weather.low)}, $kind",
+                if (narrow) HighLow.drawn(weather.high, weather.low) else "${HighLow.drawn(weather.high, weather.low)}, $kind",
                 null,
                 // Read aloud, "H 53°  L 43°" would be read as letters.
                 spoken = "${HighLow.spoken(weather.high, weather.low)}, $kind"

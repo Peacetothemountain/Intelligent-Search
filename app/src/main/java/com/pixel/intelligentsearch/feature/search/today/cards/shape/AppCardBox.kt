@@ -127,12 +127,11 @@ internal fun AppCardBox(
 @Composable
 private fun Head(data: AppCardData, icon: ImageBitmap?, accent: Color, note: String?) {
     val colors = rememberShapedColors()
-    val locale = LocalConfiguration.current.locales[0]
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             AppIcon(icon, accent, 16.dp)
             Spacer(Modifier.width(6.dp))
-            Text(data.appLabel.uppercase(locale), style = labelStyle(), color = colors.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(data.appLabel, style = labelStyle(), color = colors.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (note != null) {
             Icon(Symbols.Filled.History, contentDescription = null, tint = colors.amber, modifier = Modifier.padding(start = 6.dp).size(13.dp))

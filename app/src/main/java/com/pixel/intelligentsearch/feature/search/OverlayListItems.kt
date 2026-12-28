@@ -71,10 +71,10 @@ fun AppGridItem(
 
 /** What kind of app this is under its name in the Best Match card and detail pane. */
 internal fun AppItem.profileKindLabel(): String = when {
-    inPrivateSpace -> "Private App"
-    profileType == ProfileType.WORK -> "Work App"
-    profileType == ProfileType.CLONE -> "Clone App"
-    isOtherProfile() -> "Work App"
+    inPrivateSpace -> "Private app"
+    profileType == ProfileType.WORK -> "Work app"
+    profileType == ProfileType.CLONE -> "Clone app"
+    isOtherProfile() -> "Work app"
     else -> "App"
 }
 

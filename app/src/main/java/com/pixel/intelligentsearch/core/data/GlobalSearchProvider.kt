@@ -105,7 +105,7 @@ class GlobalSearchProvider : ContentProvider() {
         val corpusIndexManager = entryPoint?.corpusIndexManager()
         val multiProfileManager = entryPoint?.multiProfileManager()
         val prefs = safeCtx.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
-        // The overlay's Search Sources switches apply here too.
+        // The overlay's Results switches apply here too.
         val appsOn = prefs?.get(SettingsManager.SEARCH_APPS) ?: true
         val contactsOn = prefs?.get(SettingsManager.SEARCH_CONTACTS) ?: false
         if (corpusIndexManager != null &&

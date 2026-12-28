@@ -40,7 +40,7 @@ class SearchFromSelectedTextSettingTest {
     @Test
     fun launchPortalHasNoSelectedTextSwitch() {
         compose.setContent { IntelligentSearchTheme(darkTheme = false) { LaunchPortalScreen(prefs) {} } }
-        compose.onNodeWithText("Home Screen Shortcut").assertIsDisplayed()
+        compose.onNodeWithText("Home screen shortcut").assertIsDisplayed()
         compose.onAllNodesWithText("Search from Selected Text").assertCountEquals(0)
     }
 }

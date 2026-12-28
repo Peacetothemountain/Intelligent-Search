@@ -149,7 +149,6 @@ import com.pixel.intelligentsearch.feature.search.today.cards.site.SiteAddressRe
 import com.pixel.intelligentsearch.feature.search.today.cards.site.SiteRefusal
 import com.pixel.intelligentsearch.feature.search.today.cards.site.domainAccent
 import com.pixel.intelligentsearch.feature.search.today.cards.site.normalizeSiteAddress
-import com.pixel.intelligentsearch.feature.search.today.cards.withoutLead
 import com.pixel.intelligentsearch.feature.settings.Button
 import com.pixel.intelligentsearch.feature.settings.IconButton
 import com.pixel.intelligentsearch.feature.settings.OutlinedButton
@@ -982,7 +981,7 @@ private fun LayoutsSheet(
     close: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val activePreset = remember(layout, state.lead) { DiscoverLayout.matchingPreset(layout.withoutLead(state.lead)) }
+    val activePreset = remember(layout, state.dayPage) { DiscoverLayout.matchingPreset(state.dayPage.plain(layout) ?: layout) }
     Column(
         modifier = Modifier
             .fillMaxWidth()

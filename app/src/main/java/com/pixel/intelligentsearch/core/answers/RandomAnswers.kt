@@ -20,8 +20,8 @@ class RandomAnswers(private val random: Random = Random.Default, private val loc
 
     /** What kind of chance draw a query asks for, and the label for its inline re-roll action. */
     enum class Kind(val actionLabel: String) {
-        COIN("Flip Again"),
-        DICE("Roll Again"),
+        COIN("Flip again"),
+        DICE("Roll again"),
         NUMBER("Re-Roll")
     }
 

@@ -14,6 +14,8 @@ sealed class Route : NavKey {
     @Serializable @SerialName("appearance") data object Appearance : Route() { override val key: String get() = "appearance" }
     @Serializable @SerialName("search_sources") data object SearchSources : Route() { override val key: String get() = "search_sources" }
     @Serializable @SerialName("search_behavior") data object SearchBehavior : Route() { override val key: String get() = "search_behavior" }
+    @Serializable @SerialName("discover") data object Discover : Route() { override val key: String get() = "discover" }
+    @Serializable @SerialName("about") data object About : Route() { override val key: String get() = "about" }
     @Serializable @SerialName("launch_portal") data object LaunchPortal : Route() { override val key: String get() = "launch_portal" }
     @Serializable @SerialName("app_search") data object AppSearch : Route() { override val key: String get() = "app_search" }
     @Serializable @SerialName("search_pills") data object SearchPills : Route() { override val key: String get() = "search_pills" }
@@ -43,6 +45,8 @@ sealed class Route : NavKey {
                 "appearance" -> Appearance
                 "search_sources" -> SearchSources
                 "search_behavior" -> SearchBehavior
+                "discover" -> Discover
+                "about" -> About
                 "launch_portal" -> LaunchPortal
                 "app_search" -> AppSearch
                 "search_pills" -> SearchPills

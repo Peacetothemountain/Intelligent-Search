@@ -1,8 +1,5 @@
 package com.pixel.intelligentsearch.feature.settings
 
-import com.pixel.intelligentsearch.core.ui.symbols.Symbols
-import com.pixel.intelligentsearch.core.data.settings.rememberSetting
-import com.pixel.intelligentsearch.core.data.SettingsManager
 import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Context
@@ -31,6 +28,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.MainActivity
 import com.pixel.intelligentsearch.R
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.settings.rememberSetting
+import com.pixel.intelligentsearch.core.navigation.Route
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.feature.widget.SearchTileService
 
 private const val ADD_TILE_YOURSELF = "You can add it yourself: open Quick Settings, tap the pencil and drag Intelligent Search in."
@@ -79,14 +80,14 @@ internal fun requestSearchShortcut(context: Context): Boolean {
 }
 
 @Composable
-fun LaunchPortalScreen(prefs: SharedPreferences, onBack: () -> Unit) {
+fun LaunchPortalScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit = {}, onBack: () -> Unit) {
     val context = LocalContext.current
     Box(modifier = Modifier.fillMaxSize()) {
         val morphAnimationEnabled by rememberSetting(SettingsManager.MORPH_ANIMATION_ENABLED) {}
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
-                SettingsTopBar("Launch Portal", onBack)
+                SettingsTopBar("Widget and shortcuts", onBack)
             }
         ) { padding ->
             CardsAboveMorphAnimation(
@@ -107,12 +108,23 @@ fun LaunchPortalScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         .fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    SettingsSectionHeader("Add to Your Phone")
                     SegmentedSettingsCard {
                         item {
                             SettingsRow(
-                                title = "Search Tile",
-                                subtitle = "Add a Search Tile to Quick Settings.",
+                                title = "Widget customization",
+                                subtitle = "Colors, icons, shortcuts and profiles for the search bar widget",
+                                icon = Symbols.Outlined.Widgets,
+                                onClick = { onNavigate(Route.WidgetCustomization) },
+                                showDivider = false
+                            )
+                        }
+                    }
+                    SettingsSectionHeader("Add to your phone")
+                    SegmentedSettingsCard {
+                        item {
+                            SettingsRow(
+                                title = "Search tile",
+                                subtitle = "Add a search tile to Quick Settings",
                                 icon = Symbols.Outlined.ViewAgenda,
                                 onClick = {
                                     if (Build.VERSION.SDK_INT >= 33) {
@@ -142,8 +154,8 @@ fun LaunchPortalScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         }
                         item {
                             SettingsRow(
-                                title = "Home Screen Shortcut",
-                                subtitle = "Add a Search Shortcut to Your Home Screen.",
+                                title = "Home screen shortcut",
+                                subtitle = "Add a search shortcut to your home screen",
                                 icon = Symbols.Outlined.AddHome,
                                 onClick = {
                                     if (!requestSearchShortcut(context)) {
@@ -155,7 +167,7 @@ fun LaunchPortalScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         }
                     }
 
-                    // A header and its card, spaced like Web Search's sections.
+                    // A header and its card, spaced like Web and AI Answers' sections.
                     AlwaysWithinReachSection()
                 }
                 }

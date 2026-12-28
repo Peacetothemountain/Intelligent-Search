@@ -98,7 +98,7 @@ class ShortWindowResultsTest {
     @Config(qualifiers = "w915dp-h411dp-land-xhdpi")
     fun onAPhoneOnItsSideTheBestMatchOpensInView() {
         search("camera")
-        compose.onNodeWithText("BEST MATCH", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Best match", useUnmergedTree = true).assertIsDisplayed()
         val lens = compose.onAllNodesWithText("Search with Google Lens", useUnmergedTree = true).fetchSemanticsNodes()
         assertTrue("query-ignoring Lens row is not inserted in active-query results", lens.isEmpty())
     }
@@ -107,7 +107,7 @@ class ShortWindowResultsTest {
     @Config(qualifiers = "w412dp-h915dp-xhdpi")
     fun uprightActiveQueryOpensStraightToBestMatchWithoutInlineShortcuts() {
         search("camera")
-        compose.onNodeWithText("BEST MATCH", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Best match", useUnmergedTree = true).assertIsDisplayed()
         val lens = compose.onAllNodesWithText("Search with Google Lens", useUnmergedTree = true).fetchSemanticsNodes()
         assertTrue("query-ignoring Lens row is not inserted in active-query results", lens.isEmpty())
     }

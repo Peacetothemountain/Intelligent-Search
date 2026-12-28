@@ -46,14 +46,14 @@ class AndroidSettingsSearchTest {
     fun everyCatalogueQueryFindsItsPageFirst() {
         val search = everyPageResolves()
         val expected = mapOf(
-            "battery" to "Battery", "hotspot" to "Network & Internet", "dark mode" to "Display", "wifi" to "Wi-Fi",
+            "battery" to "Battery", "hotspot" to "Network & internet", "dark mode" to "Display", "wifi" to "Wi-Fi",
             "wi-fi" to "Wi-Fi", "bluetooth" to "Bluetooth", "display" to "Display", "brightness" to "Display",
-            "storage" to "Storage", "notifications" to "App Notifications", "location" to "Location",
-            "privacy" to "Privacy", "accessibility" to "Accessibility", "sound" to "Sound & Vibration",
-            "vibration" to "Sound & Vibration", "date and time" to "Date & Time", "language" to "Languages",
-            "keyboard" to "On-Screen Keyboard", "developer options" to "Developer Options", "about phone" to "About Phone",
-            "default apps" to "Default Apps", "data usage" to "Data Usage", "nfc" to "NFC", "cast" to "Cast",
-            "airplane mode" to "Airplane Mode", "do not disturb" to "Do Not Disturb", "dnd" to "Do Not Disturb",
+            "storage" to "Storage", "notifications" to "App notifications", "location" to "Location",
+            "privacy" to "Privacy", "accessibility" to "Accessibility", "sound" to "Sound & vibration",
+            "vibration" to "Sound & vibration", "date and time" to "Date & time", "language" to "Languages",
+            "keyboard" to "On-screen keyboard", "developer options" to "Developer options", "about phone" to "About phone",
+            "default apps" to "Default apps", "data usage" to "Data usage", "nfc" to "NFC", "cast" to "Cast",
+            "airplane mode" to "Airplane mode", "do not disturb" to "Do Not Disturb", "dnd" to "Do Not Disturb",
             "bt" to "Bluetooth", "vpn" to "VPN"
         )
         for ((query, title) in expected) {
@@ -64,9 +64,9 @@ class AndroidSettingsSearchTest {
     @Test
     fun synonymsAndPartialWordsFindThePage() {
         val search = everyPageResolves()
-        assertEquals("Network & Internet", titles(search, "tethering").first())
+        assertEquals("Network & internet", titles(search, "tethering").first())
         assertEquals("Security", titles(search, "fingerprint").first())
-        assertEquals("About Phone", titles(search, "build number").first())
+        assertEquals("About phone", titles(search, "build number").first())
         assertEquals("Battery", titles(search, "batt").first())
         assertTrue("Night Light" in titles(search, "blue light"))
     }
@@ -78,7 +78,7 @@ class AndroidSettingsSearchTest {
             "blue light filter" to "Night Light", "turn on bluetooth" to "Bluetooth", "screen timeout" to "Display",
             "dark mode" to "Display", "power saving mode" to "Battery Saver", "wifi password" to "Wi-Fi",
             "app permissions" to "Privacy", "turn off wifi" to "Wi-Fi", "enable dark mode" to "Display",
-            "bluetooth on" to "Bluetooth", "night light off" to "Night Light", "switch on airplane mode" to "Airplane Mode"
+            "bluetooth on" to "Bluetooth", "night light off" to "Night Light", "switch on airplane mode" to "Airplane mode"
         )
         for ((query, title) in expected) {
             assertEquals("first result for \"$query\"", title, titles(search, query).firstOrNull())
@@ -95,7 +95,7 @@ class AndroidSettingsSearchTest {
         val search = everyPageResolves()
         assertEquals("Bluetooth", titles(search, "turn bluetooth off").firstOrNull())
         assertEquals("Wi-Fi", titles(search, "turn wifi on").firstOrNull())
-        assertEquals("Airplane Mode", titles(search, "switch airplane mode on").firstOrNull())
+        assertEquals("Airplane mode", titles(search, "switch airplane mode on").firstOrNull())
         assertTrue(titles(search, "turn power off").none { it == "Battery" })
     }
 
@@ -113,8 +113,8 @@ class AndroidSettingsSearchTest {
         assertEquals("Battery", titles(search, "batery").first())
         assertEquals("Bluetooth", titles(search, "blutooth").first())
         assertEquals("Accessibility", titles(search, "acessibility").first())
-        assertEquals("Network & Internet", titles(search, "hotpsot").first())
-        assertEquals("Developer Options", titles(search, "devloper options").first())
+        assertEquals("Network & internet", titles(search, "hotpsot").first())
+        assertEquals("Developer options", titles(search, "devloper options").first())
     }
 
     @Test
@@ -175,9 +175,9 @@ class AndroidSettingsSearchTest {
         val chrome = app("Chrome", "com.android.chrome")
         val findApps: (String) -> List<AppItem> = { name -> listOf(chrome).filter { it.name.startsWith(name, ignoreCase = true) } }
 
-        for (query in listOf("app info chrome", "App Info for Chrome", "chrome app info", "app settings chr")) {
+        for (query in listOf("app info chrome", "App info for Chrome", "chrome app info", "app settings chr")) {
             val result = search.search(query, findApps).firstOrNull()
-            assertEquals("result for \"$query\"", "Chrome App Info", result?.title)
+            assertEquals("result for \"$query\"", "Chrome app info", result?.title)
             assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, result!!.intent.action)
             assertEquals("package:com.android.chrome", result.intent.dataString)
             assertEquals("App info for Chrome", result.spokenLabel)
@@ -212,8 +212,8 @@ class AndroidSettingsSearchTest {
         )
         coordinator.bulkIndexApps(listOf(app("Chrome", "com.android.chrome"), app("Google Maps", "com.google.android.apps.maps")))
         val results = search.search("app info maps") { coordinator.searchApps(it, limit = 3) }
-        assertEquals(listOf("Google Maps App Info"), results.filter { it.app != null }.map { it.title })
-        assertEquals("Google Maps App Info", results.first().title)
+        assertEquals(listOf("Google Maps app info"), results.filter { it.app != null }.map { it.title })
+        assertEquals("Google Maps app info", results.first().title)
     }
 
     @Test
@@ -288,7 +288,7 @@ class AndroidSettingsSearchTest {
         fun results(query: String) = search.search(query, people, findPixelApps).map { it.title }
         // A query that is an app's name is that app's, which the apps already show: no App Info row (only asked
         // for, as in "chrome settings"), and no page that merely shares a word with it.
-        assertEquals(listOf("Chrome App Info"), results("chrome settings"))
+        assertEquals(listOf("Chrome app info"), results("chrome settings"))
         for (query in listOf("chrome", "camera", "phone", "google", "files", "clock", "wallet", "home", "patreon")) {
             assertEquals("results for \"$query\"", emptyList<String>(), results(query))
         }
@@ -302,25 +302,25 @@ class AndroidSettingsSearchTest {
             assertEquals("results for \"$query\" alone", emptyList<String>(), titles(search, query))
         }
         // "model" is About Phone's (it shows the model), as a weak match, and no longer Do Not Disturb's "modes".
-        assertEquals(listOf("About Phone"), titles(search, "model"))
+        assertEquals(listOf("About phone"), titles(search, "model"))
         assertTrue(search.search("model").none { it.isStrongMatch })
         // "phone" is no longer a Default Apps keyword.
-        assertEquals(listOf("About Phone"), titles(search, "phone"))
+        assertEquals(listOf("About phone"), titles(search, "phone"))
     }
 
     @Test
     fun multiWordQueriesMatchWordForWord() {
         val search = everyPageResolves()
-        assertEquals(listOf("System Update"), titles(search, "system update"))
+        assertEquals(listOf("System update"), titles(search, "system update"))
         assertEquals(emptyList<String>(), titles(search, "screen recorder"))
-        assertEquals(listOf("Network & Internet"), titles(search, "mobile hotspot"))
-        assertEquals(listOf("Network & Internet"), titles(search, "internet"))
+        assertEquals(listOf("Network & internet"), titles(search, "mobile hotspot"))
+        assertEquals(listOf("Network & internet"), titles(search, "internet"))
         // Digital Wellbeing has no public Settings action, and Display's "screen timeout" is not it.
         assertEquals(emptyList<String>(), titles(search, "screen time"))
         assertEquals("Display", titles(search, "screen tim").first())
         assertEquals("Display", titles(search, "text size").first())
         // A slip inside one word still counts.
-        assertEquals("Developer Options", titles(search, "devloper opt").first())
+        assertEquals("Developer options", titles(search, "devloper opt").first())
     }
 
     @Test
@@ -328,10 +328,10 @@ class AndroidSettingsSearchTest {
         val search = everyPageResolves()
         val expected = mapOf(
             "wi-fi" to "Wi-Fi", "wifi" to "Wi-Fi", "dnd" to "Do Not Disturb", "screen timeout" to "Display",
-            "font size" to "Display", "ringtone" to "Sound & Vibration", "data saver" to "Network & Internet", "vpn" to "VPN",
-            "bluetooth" to "Bluetooth", "airplane" to "Airplane Mode", "lock screen" to "Security",
-            "hotspot" to "Network & Internet", "dark mode" to "Display", "battery" to "Battery", "storage" to "Storage",
-            "display" to "Display", "sound" to "Sound & Vibration", "wallpaper" to "Wallpaper & Style"
+            "font size" to "Display", "ringtone" to "Sound & vibration", "data saver" to "Network & internet", "vpn" to "VPN",
+            "bluetooth" to "Bluetooth", "airplane" to "Airplane mode", "lock screen" to "Security",
+            "hotspot" to "Network & internet", "dark mode" to "Display", "battery" to "Battery", "storage" to "Storage",
+            "display" to "Display", "sound" to "Sound & vibration", "wallpaper" to "Wallpaper & style"
         )
         for ((query, title) in expected) {
             val first = search.search(query, people, findPixelApps).firstOrNull()
@@ -345,10 +345,10 @@ class AndroidSettingsSearchTest {
         val search = everyPageResolves()
         for (query in listOf("text to speech", "text-to-speech", "tts")) {
             val results = search.search(query)
-            assertEquals("results for \"$query\"", listOf("Text-to-Speech Output"), results.map { it.title })
+            assertEquals("results for \"$query\"", listOf("Text-to-speech output"), results.map { it.title })
             assertEquals("com.android.settings.TTS_SETTINGS", results.first().intent.action)
         }
-        assertEquals("Voice Input", titles(search, "voice input").first())
+        assertEquals("Voice input", titles(search, "voice input").first())
     }
 
     @Test
@@ -364,7 +364,7 @@ class AndroidSettingsSearchTest {
         val search = everyPageResolves()
         assertEquals("android.settings.SYSTEM_UPDATE_SETTINGS", search.search("software update").first().intent.action)
         assertEquals(Intent.ACTION_SET_WALLPAPER, search.search("wallpaper").first().intent.action)
-        assertEquals("Device & App Notifications", titles(search, "notification access").first())
+        assertEquals("Device & app notifications", titles(search, "notification access").first())
     }
 
     @Test
@@ -397,11 +397,11 @@ class AndroidSettingsSearchTest {
         for (query in listOf("app info maps", "maps app info", "maps settings", "settings maps", "app settings maps",
             "app details maps", "application info maps", "maps app details", "app info for maps")) {
             val first = results(query).firstOrNull()
-            assertEquals("first result for \"$query\"", "Maps App Info", first?.title)
-            assertTrue("\"$query\" asks for App Info", first!!.isStrongMatch)
+            assertEquals("first result for \"$query\"", "Maps app info", first?.title)
+            assertTrue("\"$query\" asks for app info", first!!.isStrongMatch)
         }
-        assertEquals("YouTube App Info", results("youtube settings").first().title)
-        assertEquals("Gmail App Info", results("gmail app info").first().title)
+        assertEquals("YouTube app info", results("youtube settings").first().title)
+        assertEquals("Gmail app info", results("gmail app info").first().title)
     }
 
     @Test
@@ -426,11 +426,11 @@ class AndroidSettingsSearchTest {
     fun settingsWordsAndTitlesStayStrongMatches() {
         val search = everyPageResolves()
         val expected = mapOf(
-            "battery" to "Battery", "wifi" to "Wi-Fi", "bluetooth" to "Bluetooth", "hotspot" to "Network & Internet",
+            "battery" to "Battery", "wifi" to "Wi-Fi", "bluetooth" to "Bluetooth", "hotspot" to "Network & internet",
             "dnd" to "Do Not Disturb", "vpn" to "VPN", "storage" to "Storage", "display" to "Display",
-            "sound" to "Sound & Vibration", "wallpaper" to "Wallpaper & Style", "dark mode" to "Display",
-            "brightness" to "Display", "ringtone" to "Sound & Vibration", "nfc" to "NFC", "airplane" to "Airplane Mode",
-            "location" to "Location", "printing" to "Printing", "date and time" to "Date & Time"
+            "sound" to "Sound & vibration", "wallpaper" to "Wallpaper & style", "dark mode" to "Display",
+            "brightness" to "Display", "ringtone" to "Sound & vibration", "nfc" to "NFC", "airplane" to "Airplane mode",
+            "location" to "Location", "printing" to "Printing", "date and time" to "Date & time"
         )
         for ((query, title) in expected) {
             val first = search.search(query, emptyList(), findEverydayApps).firstOrNull()
@@ -448,8 +448,8 @@ class AndroidSettingsSearchTest {
         assertEquals(emptyList<String>(), titles(search, "mode"))
         assertEquals(emptyList<String>(), titles(search, "data"))
         // With more to go on they find their page.
-        assertEquals("Airplane Mode", titles(search, "airplane mode").first())
-        assertEquals("Data Usage", titles(search, "data usage").first())
+        assertEquals("Airplane mode", titles(search, "airplane mode").first())
+        assertEquals("Data usage", titles(search, "data usage").first())
         assertEquals("Do Not Disturb", titles(search, "modes").first())
     }
 
@@ -457,8 +457,8 @@ class AndroidSettingsSearchTest {
     fun restoredKeywordsAndSpellingVariantsFindTheirPage() {
         val search = everyPageResolves()
         val strong = mapOf(
-            "tap to pay" to "Contactless Payments", "phone number" to "About Phone", "ring tone" to "Sound & Vibration",
-            "hot spot" to "Network & Internet", "air plane mode" to "Airplane Mode", "screen brightness" to "Display",
+            "tap to pay" to "Contactless payments", "phone number" to "About phone", "ring tone" to "Sound & vibration",
+            "hot spot" to "Network & internet", "air plane mode" to "Airplane mode", "screen brightness" to "Display",
             "silent mode" to "Do Not Disturb", "do not disturb mode" to "Do Not Disturb"
         )
         for ((query, title) in strong) {
@@ -474,15 +474,15 @@ class AndroidSettingsSearchTest {
         }
         // "pay" and "phone" alone still don't reach for them.
         assertEquals(emptyList<String>(), titles(search, "pay"))
-        assertTrue("Contactless Payments" !in titles(search, "phone"))
+        assertTrue("Contactless payments" !in titles(search, "phone"))
     }
 
     @Test
     fun theAppsOwnSettingsPagesAreFoundAndOpenInTheApp() {
         val search = everyPageResolves()
         for ((query, title) in mapOf(
-            "hidden apps" to "Manage Hidden Apps", "icon pack" to "Custom Icons", "api key" to "AI Answers",
-            "appearance" to "Appearance", "widget customization" to "Widget Customization", "backup" to "Encrypted Backup"
+            "hidden apps" to "Manage hidden apps", "icon pack" to "Custom icons", "api key" to "AI Answers",
+            "appearance" to "Appearance", "widget customization" to "Widget customization", "backup" to "Backup"
         )) {
             val result = search.search(query).firstOrNull { it.title == title }
             requireNotNull(result) { "\"$query\" didn't offer $title" }
@@ -533,10 +533,10 @@ class AndroidSettingsSearchTest {
             "lock screen" to "Security",
             "lock-screen" to "Security",
             "display lock" to "Security",
-            "vibration and sound" to "Sound & Vibration",
-            "sound and vibration" to "Sound & Vibration",
+            "vibration and sound" to "Sound & vibration",
+            "sound and vibration" to "Sound & vibration",
             "saver battery" to "Battery Saver",
-            "optimization battery" to "Battery Optimization"
+            "optimization battery" to "Battery optimization"
         )
         for ((query, expectedTitle) in strongExpected) {
             val first = search.search(query).firstOrNull()
@@ -550,7 +550,7 @@ class AndroidSettingsSearchTest {
             "bt devices" to "Bluetooth",
             "bluetooth device" to "Bluetooth",
             "pair bluetooth" to "Bluetooth",
-            "audio vibration" to "Sound & Vibration",
+            "audio vibration" to "Sound & vibration",
             "mode power saving" to "Battery Saver"
         )
         for ((query, expectedTitle) in crossTermExpected) {
@@ -564,12 +564,12 @@ class AndroidSettingsSearchTest {
 
     /** The page title each route's screen shows. */
     private fun titleOf(route: Route): String = when (route) {
-        Route.ManageHiddenApps -> "Manage Hidden Apps"
-        Route.CustomIcons -> "Custom Icons"
+        Route.ManageHiddenApps -> "Manage hidden apps"
+        Route.CustomIcons -> "Custom icons"
         Route.AiAnswers -> "AI Answers"
         Route.Appearance -> "Appearance"
-        Route.WidgetCustomization -> "Widget Customization"
-        Route.BackupRestore -> "Encrypted Backup"
+        Route.WidgetCustomization -> "Widget customization"
+        Route.BackupRestore -> "Backup"
         else -> route.toString()
     }
 }

@@ -242,7 +242,7 @@ internal fun SquigglySeekBar(
                 .height(if (progress.canSeek) 48.dp else 24.dp)
                 .testTag(GLANCE_SEEK_BAR_TAG)
                 .semantics {
-                    contentDescription = "Playback Position"
+                    contentDescription = "Playback position"
                     val frac = currentFraction()
                     val shownMs = (frac * currentProgress.durationMs).toLong()
                     stateDescription = "${mediaTimeLabel(shownMs)} of ${mediaTimeLabel(currentProgress.durationMs)}"
@@ -329,7 +329,7 @@ private fun TransportPill(media: GlanceMedia, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = { media.controls.previous() }, shapes = IconButtonDefaults.shapes()) {
-            Icon(Symbols.Filled.SkipPrevious, contentDescription = "Previous Track", tint = scheme.onSurfaceVariant)
+            Icon(Symbols.Filled.SkipPrevious, contentDescription = "Previous track", tint = scheme.onSurfaceVariant)
         }
         IconButton(
             onClick = { if (media.isPlaying) media.controls.pause() else media.controls.play() },
@@ -343,7 +343,7 @@ private fun TransportPill(media: GlanceMedia, modifier: Modifier = Modifier) {
             )
         }
         IconButton(onClick = { media.controls.next() }, shapes = IconButtonDefaults.shapes()) {
-            Icon(Symbols.Filled.SkipNext, contentDescription = "Next Track", tint = scheme.onSurfaceVariant)
+            Icon(Symbols.Filled.SkipNext, contentDescription = "Next track", tint = scheme.onSurfaceVariant)
         }
     }
 }

@@ -204,7 +204,7 @@ internal fun DiscoverFoldableTwoPaneBody(
                     fun RenderHalfTile(spec: CardSpec) {
                         androidx.compose.runtime.key(spec.id) {
                             val useCompact = spec.mode == CardMode.SHAPED ||
-                                com.pixel.intelligentsearch.feature.search.today.cards.grid.shouldUseCompactForm(spec, tileWidth.value)
+                                com.pixel.intelligentsearch.feature.search.today.cards.grid.shouldUseCompactForm(spec, tileWidth.value, editState.minCardDp(spec))
                             val baseMod = when {
                                 useCompact -> Modifier.size(tileWidth)
                                 spec.mode == CardMode.BOX -> {

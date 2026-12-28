@@ -59,7 +59,7 @@ private data class AutoBackupUiState(
     val lastFailure: String? = null
 )
 
-/** Cached AutoBackup handle and last-known status per application context so opening Encrypted Backup does no SharedPrefs IPC on Main. */
+/** Cached AutoBackup handle and last-known status per application context so opening Backup does no SharedPrefs IPC on Main. */
 @Volatile
 private var cachedAutoBackup: Pair<java.lang.ref.WeakReference<android.content.Context>, AutoBackup>? = null
 
@@ -71,7 +71,7 @@ private fun resolveAutoBackup(appContext: android.content.Context): AutoBackup =
         ?: AutoBackup(appContext).also { cachedAutoBackup = java.lang.ref.WeakReference(appContext) to it }
 
 /**
- * The Automatic Backup card of the Encrypted Backup page. Turning it on asks for a folder and uses the backup passkey
+ * The Automatic Backup card of the Backup page. Turning it on asks for a folder and uses the backup passkey
  * when one is set up ([passkeySetUp]) and the passphrase typed above when there is one, so the weekly backups restore on
  * any phone with either.
  */
@@ -196,12 +196,12 @@ internal fun AutoBackupCard(
     }
 
     SettingsCard(modifier = Modifier.testTag("backup_card_auto")) {
-        BackupCardTitle("Automatic Backup")
+        BackupCardTitle("Automatic backup")
         BackupCardDescription(
             if (passkeySetUp) {
-                "Weekly to a Folder You Choose, Encrypted with Your Passkey (and Passphrase, If Given). Keeps the Latest ${AutoBackup.KEEP}."
+                "Weekly to a folder you choose, encrypted with your passkey (and passphrase, if given). Keeps the latest ${AutoBackup.KEEP}."
             } else {
-                "Weekly to a Folder You Choose, Encrypted with Your Passphrase. Keeps the Latest ${AutoBackup.KEEP}."
+                "Weekly to a folder you choose, encrypted with your passphrase. Keeps the latest ${AutoBackup.KEEP}."
             }
         )
         cardNotice?.let { notice ->
@@ -224,7 +224,7 @@ internal fun AutoBackupCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Enter a Passphrase (at Least ${AutoBackup.MIN_PASSPHRASE_LENGTH} Characters) to Encrypt Weekly Backups.",
+                        text = "Enter a passphrase (at least ${AutoBackup.MIN_PASSPHRASE_LENGTH} characters) to encrypt weekly backups",
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = GoogleSansFlex,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -233,7 +233,7 @@ internal fun AutoBackupCard(
                         state = inlinePassphraseField,
                         placeholder = {
                             Text(
-                                "Enter Weekly Backup Passphrase",
+                                "Enter weekly backup passphrase",
                                 fontFamily = GoogleSansFlex,
                                 fontSize = 14.sp
                             )
@@ -292,7 +292,7 @@ internal fun AutoBackupCard(
                         ) {
                             Icon(Symbols.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (enabling) "Turning On…" else "Continue to Folder", fontFamily = GoogleSansFlex)
+                            Text(if (enabling) "Turning on…" else "Continue to folder", fontFamily = GoogleSansFlex)
                         }
                         TextButton(
                             onClick = {
@@ -333,7 +333,7 @@ internal fun AutoBackupCard(
                 ) {
                     Icon(Symbols.Outlined.FolderOpen, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (enabling) "Turning On…" else "Choose Folder and Turn On", fontFamily = GoogleSansFlex)
+                    Text(if (enabling) "Turning on…" else "Choose folder and turn on", fontFamily = GoogleSansFlex)
                 }
             }
         } else {
@@ -390,7 +390,7 @@ internal fun AutoBackupCard(
                 ) {
                     Icon(Symbols.Outlined.Backup, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (isRunning) "Backing Up…" else "Back Up Now", fontFamily = GoogleSansFlex)
+                    Text(if (isRunning) "Backing up…" else "Back up now", fontFamily = GoogleSansFlex)
                 }
                 TextButton(
                     onClick = {
@@ -408,7 +408,7 @@ internal fun AutoBackupCard(
                     },
                     enabled = !isRunning && !enabling
                 ) {
-                    Text("Turn Off", fontFamily = GoogleSansFlex)
+                    Text("Turn off", fontFamily = GoogleSansFlex)
                 }
             }
         }

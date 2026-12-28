@@ -101,7 +101,7 @@ internal data class BackupBannerNotice(
     val isWarning: Boolean = false
 )
 
-/** Cached hardware security metadata per application context so Encrypted Backup avoids main-thread IPC on open. */
+/** Cached hardware security metadata per application context so Backup avoids main-thread IPC on open. */
 @Volatile
 private var cachedBackupHardwareInfo: Pair<java.lang.ref.WeakReference<android.content.Context>, com.pixel.intelligentsearch.core.security.SecurityHardwareInfo>? = null
 
@@ -187,8 +187,8 @@ internal fun BackupRestoreScreen(
     // A backup carries every setting (export reveals them, restore replaces them), so the page always asks for the
     // same unlock as Manage Hidden Apps, even before any app is hidden or a passphrase saved.
     val isScreenUnlocked = rememberProtectedPageUnlock(
-        title = "Unlock Encrypted Backup",
-        subtitle = "Verify It’s You to Back Up or Restore Your Settings.",
+        title = "Unlock Backup",
+        subtitle = "Verify it’s you to back up or restore your settings",
         onBack = onBack,
         faceFirst = true
     )
@@ -368,8 +368,8 @@ internal fun BackupRestoreScreen(
                         activeAuthSignal?.cancel()
                         activeAuthSignal = context.appEntryPoint.biometricSearchGate().authenticate(
                             activity = activity,
-                            title = "Verify It’s You",
-                            subtitle = "To Use the Passphrase Saved to $keyHolder.",
+                            title = "Verify it’s you",
+                            subtitle = "To use the passphrase saved to $keyHolder",
                             onSuccess = {
                                 activeAuthSignal = null
                                 load(afterPrompt = true)
@@ -481,7 +481,7 @@ internal fun BackupRestoreScreen(
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
-                SettingsTopBar("Encrypted Backup", onBack)
+                SettingsTopBar("Backup", onBack)
             }
         ) { padding ->
             Column(
@@ -514,14 +514,14 @@ internal fun BackupRestoreScreen(
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = "Unlock Encrypted Backup",
+                            text = "Unlock Backup",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Use Fingerprint, Face Unlock or Your Screen Lock to Export, Restore or Configure Encrypted Backups.",
+                            text = "Use fingerprint, face unlock or your screen lock to back up, restore or change backup settings",
                             style = MaterialTheme.typography.bodyMedium,
                             fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -569,7 +569,7 @@ internal fun BackupRestoreScreen(
             title = {
                 ProtectedDialogWindowEffect(alwaysProtect = true)
                 Text(
-                    "No Passphrase Set",
+                    "No passphrase set",
                     fontWeight = FontWeight.Bold,
                     fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex
                 )
@@ -595,7 +595,7 @@ internal fun BackupRestoreScreen(
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {
-                    Text("Export Anyway", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
+                    Text("Export anyway", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
                 }
             },
             dismissButton = {
@@ -605,7 +605,7 @@ internal fun BackupRestoreScreen(
                     },
                     shape = RoundedCornerShape(16.dp)
                 ) {
-                    Text("Set Passphrase", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
+                    Text("Set passphrase", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
                 }
             }
         )
@@ -615,7 +615,7 @@ internal fun BackupRestoreScreen(
         containerColor = Color.Transparent,
         topBar = {
             SettingsTopBar(
-                title = "Encrypted Backup",
+                title = "Backup",
                 onBack = onBack,
                 actions = {
                     IconButton(
@@ -624,7 +624,7 @@ internal fun BackupRestoreScreen(
                     ) {
                         Icon(
                             imageVector = Symbols.Outlined.VerifiedUser,
-                            contentDescription = "Hardware Security",
+                            contentDescription = "Hardware security",
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -689,8 +689,8 @@ internal fun BackupRestoreScreen(
 
             val backupActionsBlock: @Composable () -> Unit = {
                 SettingsCard(modifier = Modifier.testTag("backup_card_export")) {
-                    BackupCardTitle("Export Configuration")
-                    BackupCardDescription("Settings, Widgets, Hidden Apps, Shortcuts and History.")
+                    BackupCardTitle("Export backup")
+                    BackupCardDescription("Settings, widgets, hidden apps, shortcuts and history")
                     Spacer(modifier = Modifier.height(4.dp))
                     Button(
                         onClick = {
@@ -721,13 +721,13 @@ internal fun BackupRestoreScreen(
                     ) {
                         Icon(Symbols.Filled.FileDownload, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (exporting) "Exporting…" else "Export Encrypted Backup", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
+                        Text(if (exporting) "Exporting…" else "Export encrypted backup", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
                     }
                 }
 
                 SettingsCard(modifier = Modifier.testTag("backup_card_restore")) {
-                    BackupCardTitle("Restore from Backup")
-                    BackupCardDescription("Checked Before Anything Is Restored.")
+                    BackupCardTitle("Restore from backup")
+                    BackupCardDescription("Checked before anything is restored")
                     Spacer(modifier = Modifier.height(4.dp))
                     OutlinedButton(
                         onClick = {
@@ -742,7 +742,7 @@ internal fun BackupRestoreScreen(
                     ) {
                         Icon(Symbols.Filled.FileUpload, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (restoring) "Restoring…" else "Select Backup to Restore", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
+                        Text(if (restoring) "Restoring…" else "Select backup to restore", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
                     }
                 }
 
@@ -872,7 +872,7 @@ private fun PassphraseCard(
                 ) {
                     Icon(Symbols.Outlined.Key, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Create Passkey")
+                    Text("Create passkey")
                 }
             }
         }
@@ -883,7 +883,7 @@ private fun PassphraseCard(
                 state = passphraseField,
                 placeholder = {
                     Text(
-                        if (isPassphraseSavedOnChip) "Saved to $keyHolder · Type to Replace" else "Enter Passphrase (Optional)",
+                        if (isPassphraseSavedOnChip) "Saved to $keyHolder · type to replace" else "Enter passphrase (optional)",
                         fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                         fontSize = 14.sp
                     )
@@ -941,7 +941,7 @@ private fun PassphraseCard(
         // the button below stays off.
         val passphraseLongEnough = passphrase.isNotBlank() && passphrase.length >= AutoBackup.MIN_PASSPHRASE_LENGTH
         if (passphrase.isNotEmpty() && !passphraseLongEnough) {
-            BackupCardDescription("Use a Passphrase of at Least ${AutoBackup.MIN_PASSPHRASE_LENGTH} Characters.")
+            BackupCardDescription("Use a passphrase of at least ${AutoBackup.MIN_PASSPHRASE_LENGTH} characters")
         }
 
         Row(
@@ -1003,8 +1003,8 @@ private fun PassphraseCard(
                                                 saveAuthSignal?.cancel()
                                                 saveAuthSignal = context.appEntryPoint.biometricSearchGate().authenticate(
                                                     activity = currentActivity,
-                                                    title = "Verify It’s You",
-                                                    subtitle = "To Save the Passphrase to $keyHolder.",
+                                                    title = "Verify it’s you",
+                                                    subtitle = "To save the passphrase to $keyHolder",
                                                     onSuccess = {
                                                         saveAuthSignal = null
                                                         save(afterPrompt = true)
@@ -1092,7 +1092,7 @@ private fun PassphraseCard(
                 val info = hardwareInfo
                 Text(
                     if (info != null) "Secured with ${info.keyHolderName} (${info.deviceDisplayName})"
-                    else "Secured with Hardware Security",
+                    else "Secured with hardware security",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
@@ -1127,7 +1127,7 @@ private fun RestorePassphraseDialog(
         title = {
             ProtectedDialogWindowEffect(alwaysProtect = true)
             Text(
-                "Enter Backup Passphrase",
+                "Enter backup passphrase",
                 fontWeight = FontWeight.Bold,
                 fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex
             )
@@ -1156,7 +1156,7 @@ private fun RestorePassphraseDialog(
                                 )
                                 if (!env.hardwareChip.isNullOrBlank()) {
                                     Text(
-                                        "Security Chip: ${env.hardwareChip.take(60)}",
+                                        "Security chip: ${env.hardwareChip.take(60)}",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.primary
@@ -1187,7 +1187,7 @@ private fun RestorePassphraseDialog(
                     OutlinedSecureTextField(
                         state = dialogPassphraseField,
                         inputTransformation = clearErrorTransformation,
-                        placeholder = { Text("Enter Passphrase", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex, fontSize = 14.sp) },
+                        placeholder = { Text("Enter passphrase", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex, fontSize = 14.sp) },
                         leadingIcon = {
                             Icon(
                                 imageVector = Symbols.Outlined.Lock,
@@ -1335,14 +1335,14 @@ internal fun shouldAskForPassphrase(envelope: EncryptedBackupEnvelope?, error: S
 
 /** What the Encryption card says: how backups made now can be restored. */
 internal fun encryptionCardDescription(passkeySupported: Boolean, passkeySetUp: Boolean, keyHolder: String): String = when {
-    passkeySetUp -> "Backups Open with Your Passkey on Any Phone Signed In to Your Password Manager. A Passphrase Adds a Second Way In."
-    passkeySupported -> "Restore on Any Phone with a Passkey or Passphrase. Without Either, Backups Open Only on This Phone."
-    else -> "Set a Passphrase to Restore Your Backup on Any Phone. If Left Blank, the Backup Is Encrypted with a Key in This Phone's $keyHolder and Can Only Be Restored on This Phone."
+    passkeySetUp -> "Backups open with your passkey on any phone signed in to your password manager. A passphrase adds a second way in."
+    passkeySupported -> "Restore on any phone with a passkey or passphrase. Without either, backups open only on this phone."
+    else -> "Set a passphrase to restore your backup on any phone. If left blank, the backup is encrypted with a key in this phone's $keyHolder and can only be restored on this phone."
 }
 
 /**
  * The title of a card on this page, in the style every card's own title uses ([SettingsCard]'s title: primary, bold
- * titleMedium), so Encrypted Backup reads as part of the same app as Widget Customization. A heading, so TalkBack can
+ * titleMedium), so Backup reads as part of the same app as Widget Customization. A heading, so TalkBack can
  * jump from card to card. It sits 2dp above its [BackupCardDescription] (whose own 2dp makes a 4dp pair), which keeps
  * the four cards and the whole bugdroid on one Pixel Pro XL screen with titleMedium's taller line.
  */
@@ -1412,9 +1412,9 @@ private fun EncryptedBackupVaultHeader(
     }
     val statusLabel = when {
         exporting -> "Sealing AES-256"
-        inspecting -> "Verifying Archive"
-        restoring -> "Restoring Vault"
-        passkeySetUp -> "Passkey Protected"
+        inspecting -> "Verifying archive"
+        restoring -> "Restoring vault"
+        passkeySetUp -> "Passkey protected"
         isPassphraseSavedOnChip -> "$keyHolder Protected"
         else -> "AES-256-GCM"
     }

@@ -4,13 +4,12 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.runtime.SideEffect
-import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -88,8 +88,6 @@ import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.SystemDataProvider
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.glance.AndroidGlanceSource
-import com.pixel.intelligentsearch.feature.search.today.cards.DayModesState
-import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverDayMode
 import com.pixel.intelligentsearch.core.glance.GlanceSnapshot
 import com.pixel.intelligentsearch.core.glance.GlanceToggles
 import com.pixel.intelligentsearch.core.glance.IndexedNotification
@@ -99,8 +97,8 @@ import com.pixel.intelligentsearch.core.theme.LocalThemeMode
 import com.pixel.intelligentsearch.core.ui.FestiveNordicCabinDiorama
 import com.pixel.intelligentsearch.core.ui.FestiveSnowfallOverlay
 import com.pixel.intelligentsearch.core.ui.FestiveStringLights
-import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.di.appEntryPoint
 import com.pixel.intelligentsearch.feature.search.LocalGlanceClock
 import com.pixel.intelligentsearch.feature.search.LocalGlanceSource
@@ -111,12 +109,10 @@ import com.pixel.intelligentsearch.feature.search.today.cards.CardForm
 import com.pixel.intelligentsearch.feature.search.today.cards.CardKind
 import com.pixel.intelligentsearch.feature.search.today.cards.CardMode
 import com.pixel.intelligentsearch.feature.search.today.cards.CardSpec
+import com.pixel.intelligentsearch.feature.search.today.cards.DayModesState
+import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverDayMode
 import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayout
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.CardAccess
-import com.pixel.intelligentsearch.feature.search.today.cards.isDefaultArrangement
-import com.pixel.intelligentsearch.feature.search.today.cards.leadCard
-import com.pixel.intelligentsearch.feature.search.today.cards.ledBy
-import com.pixel.intelligentsearch.feature.search.today.cards.withoutLead
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.DiscoverEditChrome
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.DiscoverEditState
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.DiscoverGrid
@@ -124,6 +120,8 @@ import com.pixel.intelligentsearch.feature.search.today.cards.grid.EditSheet
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.PartStatus
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.rememberDiscoverEditState
+import com.pixel.intelligentsearch.feature.search.today.cards.isDefaultArrangement
+import com.pixel.intelligentsearch.feature.search.today.cards.leadCard
 import com.pixel.intelligentsearch.feature.search.today.cards.shape.ProvideAmbientBudget
 import com.pixel.intelligentsearch.feature.search.today.cards.site.siteCards
 import com.pixel.intelligentsearch.feature.search.today.cards.widget.androidWidgetCards
@@ -131,6 +129,9 @@ import com.pixel.intelligentsearch.feature.search.today.cards.widget.appCardIcon
 import com.pixel.intelligentsearch.feature.search.today.cards.widget.rememberWidgetAdder
 import com.pixel.intelligentsearch.feature.search.today.cards.widget.rememberWidgetSetup
 import com.pixel.intelligentsearch.feature.search.today.cards.widget.widgetCards
+import com.pixel.intelligentsearch.feature.search.today.cards.DayPage
+import com.pixel.intelligentsearch.feature.search.today.cards.grid.SMALL_CARD_DP
+import androidx.compose.ui.platform.LocalWindowInfo
 import com.pixel.intelligentsearch.feature.settings.NotificationAccessDialog
 import com.pixel.intelligentsearch.feature.settings.bouncyClickable
 import com.pixel.intelligentsearch.feature.settings.rememberCalendarRequest
@@ -148,6 +149,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Test tags for the Today page and quiet-cards collapse pill. */
 internal const val TODAY_PAGE_TAG = "today_page"
@@ -194,6 +196,10 @@ internal const val REFRESH_MS = 15 * 60_000L
 /** How long after Discover opens its lead card may still change, and how near an event always leads. */
 internal const val LEAD_SETTLES_MS = 3_000L
 internal const val LEAD_EVENT_MS = 60 * 60_000L
+
+/** The height (dp) of the small cards that share a row, and the largest text they still read well at. */
+private const val SMALL_CARD_HEIGHT = 136f
+private const val SMALL_FONT_MOST = 1.3f
 
 /** The page's look: Up Next on the primary container, other cards on the container colors, round 24 to 28 dp corners. */
 internal val CardShape = RoundedCornerShape(24.dp)
@@ -455,11 +461,11 @@ internal fun TodayPage(
         calendarOk, notificationsOk, locationOk, upNextOn, weatherOn, catchUpOn,
         controlsOn, phoneOn, leftOffOn, extrasOn, weatherBlock, homePlace.isBlank(), weatherFailed
     ) {
-        fun turnOn(on: () -> Unit) = PartStatus("Turned off", "Tap to turn on", "Turn On", on)
+        fun turnOn(on: () -> Unit) = PartStatus("Turned off", "Tap to turn on", "Turn on", on)
         fun askNotifications(kind: CardKind) = PartStatus(
             "Needs notification access",
             "Tap to allow",
-            "Allow Notification Access",
+            "Allow notification access",
             access = CardAccess.NOTIFICATIONS,
             fix = {
                 notificationsFor = kind.key
@@ -469,7 +475,7 @@ internal fun TodayPage(
         val calendarNeeded = PartStatus(
             "Needs calendar access",
             "Tap to allow",
-            "Allow Calendar Access",
+            "Allow calendar access",
             access = CardAccess.CALENDAR,
             fix = { calendarRequest.request() }
         )
@@ -496,14 +502,14 @@ internal fun TodayPage(
                     weatherBlock != null -> PartStatus(
                         when (weatherBlock) {
                             NetworkPolicy.Block.TOR -> "Off while Tor is your search engine"
-                            NetworkPolicy.Block.WEB_OFF -> "Needs Web on in Search Sources"
-                            NetworkPolicy.Block.WEB_SUGGESTIONS_OFF -> "Needs Web Suggestions on in Web Search"
+                            NetworkPolicy.Block.WEB_OFF -> "Needs Web on in Results"
+                            NetworkPolicy.Block.WEB_SUGGESTIONS_OFF -> "Needs Web suggestions on in Web and AI Answers"
                         }
                     )
                     !locationOk && homePlace.isBlank() -> PartStatus(
                         "Needs your location",
                         "Tap to allow",
-                        "Allow Location",
+                        "Allow location",
                         access = CardAccess.LOCATION,
                         fix = { locationRequest.request() }
                     )
@@ -515,7 +521,7 @@ internal fun TodayPage(
                     )
                     else -> PartStatus("Shows once the forecast is in")
                 }
-                CardKind.TILES -> if (!notificationsOk) askNotifications(kind) else PartStatus("Shows with a timer, an alarm within a day, or a package on its way while Catch Up is on")
+                CardKind.TILES -> if (!notificationsOk) askNotifications(kind) else PartStatus("Shows with a timer, an alarm within a day, or a package on its way while Catch up is on")
                 CardKind.NOW_PLAYING -> if (!notificationsOk) askNotifications(kind) else PartStatus("Shows while something is playing")
                 CardKind.CATCH_UP -> when {
                     !notificationsOk -> askNotifications(kind)
@@ -729,6 +735,23 @@ internal fun TodayPage(
     val warm = if (scheme.surface.luminance() < 0.5f) Color(0xFFF2B872) else Color(0xFFB5651D)
     val scroll = rememberScrollState()
     val animate by rememberAnimationsEnabled()
+    // The bar and Edit button step aside while the page scrolls down, so they never cover what is being read. They are
+    // back on the way up, at either end, and where there is nothing to scroll.
+    var readingDown by remember { mutableStateOf(false) }
+    val talkBack = remember(context) { context.getSystemService(android.view.accessibility.AccessibilityManager::class.java) }
+    LaunchedEffect(scroll) {
+        val slop = with(density) { 24.dp.toPx() }.toInt()
+        var turned = scroll.value
+        snapshotFlow { scroll.value }.collect { at ->
+            when {
+                at <= slop || at >= scroll.maxValue - slop -> { readingDown = false; turned = at }
+                readingDown -> if (at > turned) turned = at else if (turned - at > slop) { readingDown = false; turned = at }
+                // TalkBack keeps them: its user can't see that they would come back.
+                talkBack?.isTouchExplorationEnabled == true || editState.editing -> turned = at
+                else -> if (at < turned) turned = at else if (at - turned > slop) { readingDown = true; turned = at }
+            }
+        }
+    }
 
     // The default arrangement is shown with the card that matters most now first; saved, it stays in its usual order.
     val arranged by cardStore.arranged.collectAsStateWithLifecycle()
@@ -752,18 +775,46 @@ internal fun TodayPage(
             snapshotFlow { if (editState.editing || scroll.value != 0) lead else pickLead() }.collect { lead = it }
         }
     }
-    val pageLayout = remember(cardLayout, followsDay, lead) { if (followsDay) cardLayout.ledBy(lead) else cardLayout }
+    // The cards that hold one small fact now share rows, where two fit. While editing, nothing changes places by itself.
+    val screenTimeOff by produceState(false, pageState, active, pageState.refreshToken) {
+        if (active) value = withContext(Dispatchers.IO) { !pageState.sources.screenTimeAllowed() }
+    }
+    val pageWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() } - 28.dp
+    // Unfolded, the page is laid out in two halves, which place their cards themselves.
+    val smallFit = density.fontScale <= SMALL_FONT_MOST && pageWidth >= (2 * SMALL_CARD_DP + 10).dp && pageWidth < 680.dp
+    val smallNow by remember(pageState, cardLayout, smallFit) {
+        derivedStateOf<Set<CardKind>> {
+            if (!smallFit) emptySet() else buildSet {
+                if (pageState.hasCountdown) add(CardKind.YEAR)
+                if (pageState.hasTomorrow) add(CardKind.TOMORROW)
+                if (screenTimeOff && pageState.hasBattery) add(CardKind.PHONE)
+                if (listOfNotNull(pageState.timer, pageState.alarm, pageState.delivery).size == 1) add(CardKind.TILES)
+            }.filterTo(HashSet()) { kind -> kind != lead && cardLayout.cards.any { it.kind == kind && pageState.baseShown(it) } }
+        }
+    }
+    val heldSmall = remember(pageState) { arrayOf(smallNow) }
+    if (!editState.editing) heldSmall[0] = smallNow
+    val small = heldSmall[0]
+    val dayPage = remember(lead, small, density.fontScale) { DayPage(lead, small, SMALL_CARD_HEIGHT * density.fontScale.coerceAtLeast(1f)) }
+    val pageLayout = remember(cardLayout, followsDay, dayPage) { if (followsDay) dayPage.show(cardLayout) else cardLayout }
     val savePage: (DiscoverLayout) -> Unit = { new ->
         // Undone, or with only a card added, it is still the default arrangement.
-        val plain = new.withoutLead(lead)
-        val sameOrder = new.cards.firstOrNull()?.kind == (lead ?: CardKind.UP_NEXT) || lead == null
-        if (sameOrder && plain.isDefaultArrangement() && !(arranged && cardLayout.withoutLead(lead).isDefaultArrangement())) {
+        val plain = dayPage.plain(new)
+        if (plain != null && !(arranged && dayPage.plain(cardLayout) != null)) {
             cardStore.update(plain, arranged = false)
         } else {
             cardStore.update(new, arranged = true)
         }
     }
-    editState.lead = lead
+    SideEffect { editState.dayPage = dayPage }
+    // Up Next draws itself in the accent; without it, the card that leads does, else the word of the day.
+    val accent by remember(pageState, cardLayout, lead) {
+        derivedStateOf {
+            fun shows(kind: CardKind) = cardLayout.cards.any { it.kind == kind && pageState.baseShown(it) && pageState.hasContent(it) }
+            if (shows(CardKind.UP_NEXT)) null else listOf(lead, CardKind.WORD).firstOrNull { it != null && shows(it) }
+        }
+    }
+    SideEffect { editState.accent = accent }
     val cardMotion = remember(pageState) { CardMotion() }
     LaunchedEffect(cardMotion, active) { if (!active) cardMotion.touched = null }
     val parts = remember(immediateEntrance) { PartsInTurn(all = !animate || immediateEntrance) }
@@ -1144,19 +1195,22 @@ internal fun TodayPage(
             }
         }
         if (!editState.editing) {
-            val bottomFade = remember(scheme.surface) { Brush.verticalGradient(listOf(Color.Transparent, scheme.surface)) }
+            // Solid by the time it reaches the buttons, so no words show through behind them.
+            val bottomFade = remember(scheme.surface) { Brush.verticalGradient(0f to Color.Transparent, 0.45f to scheme.surface.copy(alpha = 0.94f), 1f to scheme.surface) }
+            val fade by animateFloatAsState(if (readingDown) 0f else 1f, if (animate) MaterialTheme.motionScheme.defaultEffectsSpec() else snap(), label = "discover_bottom_fade")
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(110.dp)
+                    .height(132.dp)
+                    .graphicsLayer { alpha = fade }
                     .background(bottomFade)
             )
         }
         TodayBar(
             onBack = onBack,
             onOpenSettings = onOpenSettings,
-            visible = !editState.editing,
+            visible = !editState.editing && !readingDown,
             modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding()
         )
         if (themeMode.isFestive) {
@@ -1167,7 +1221,7 @@ internal fun TodayPage(
             )
         }
         EditButton(
-            visible = !editState.editing,
+            visible = !editState.editing && !readingDown,
             onClick = { editState.enter(null) },
             modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding()
         )
@@ -1406,13 +1460,13 @@ internal fun DiscoverDayModesBar(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 DialPillButton(
-                    label = if (state.enabled) "Day Modes On" else "Enable Day Modes",
+                    label = if (state.enabled) "Day modes on" else "Enable day modes",
                     icon = Symbols.Outlined.Schedule,
                     emphasized = state.enabled
                 ) { onToggleEnabled(!state.enabled) }
                 if (state.enabled) {
                     DialPillButton(
-                        label = "Auto by Time",
+                        label = "Auto by time",
                         toggledOn = state.autoSwitch
                     ) { onToggleAuto(!state.autoSwitch) }
                 }

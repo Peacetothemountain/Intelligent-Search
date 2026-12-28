@@ -100,11 +100,11 @@ class NetworkPolicyTest {
     }
 
     @Test
-    fun everyBlockHasASubtitleSentence() {
+    fun everyBlockHasASubtitleWithNoClosingPeriod() {
         for (block in Block.entries) {
             val subtitle = NetworkPolicy.blockSubtitle(block)
-            assertTrue(subtitle, subtitle.endsWith("."))
+            assertTrue(subtitle, subtitle.isNotBlank() && !subtitle.endsWith("."))
         }
-        assertEquals("Needs Web On in Search Sources.", NetworkPolicy.blockSubtitle(Block.WEB_OFF))
+        assertEquals("Needs Web on in Results", NetworkPolicy.blockSubtitle(Block.WEB_OFF))
     }
 }

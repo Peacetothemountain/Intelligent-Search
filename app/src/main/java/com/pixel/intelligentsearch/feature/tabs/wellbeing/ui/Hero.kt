@@ -169,7 +169,7 @@ internal fun HeroCard(
         if (onEditGoal != null) {
             Gap(14.dp)
             val goalSec = m.dailyGoalSec
-            val goalLabel = if (goalSec != null) "Daily Goal · ${Fmt.dur(goalSec)}" else "Set Daily Goal"
+            val goalLabel = if (goalSec != null) "Daily goal · ${Fmt.dur(goalSec)}" else "Set daily goal"
             val chipShape = CircleShape
             Row(
                 Modifier

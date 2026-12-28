@@ -68,7 +68,7 @@ class AndroidSettingRowTest {
     @Test
     fun anAppInfoPageReadsAsAppInfoForTheApp() {
         val chrome = AppItem("Chrome", "com.android.chrome", ColorDrawable())
-        val result = AndroidSettingResult("app_info:chrome", "Chrome App Info", "Settings › Apps", "app_info", Intent(), chrome)
+        val result = AndroidSettingResult("app_info:chrome", "Chrome app info", "Settings › Apps", "app_info", Intent(), chrome)
         compose.setContent { AndroidSettingRow(result) {} }
 
         compose.onNodeWithContentDescription("App info for Chrome").assertHasClickAction()
@@ -78,7 +78,7 @@ class AndroidSettingRowTest {
     fun anAppInfoPageShowsTheAppsOwnIcon() {
         val icon = android.graphics.drawable.BitmapDrawable(context.resources, android.graphics.Bitmap.createBitmap(48, 48, android.graphics.Bitmap.Config.ARGB_8888))
         val chrome = AppItem("Chrome", "com.android.chrome", icon)
-        val result = AndroidSettingResult("app_info:chrome", "Chrome App Info", "Settings › Apps", "app_info", Intent(), chrome)
+        val result = AndroidSettingResult("app_info:chrome", "Chrome app info", "Settings › Apps", "app_info", Intent(), chrome)
         compose.setContent { AndroidSettingRow(result) {} }
 
         compose.onNodeWithTag(ANDROID_SETTING_APP_ICON_TAG, useUnmergedTree = true).assertExists()
@@ -119,7 +119,7 @@ class AndroidSettingRowTest {
     )
 
     private fun appInfo(app: AppItem) = AndroidSettingResult(
-        "app_info:${app.packageName}:10", "${app.name} App Info", "Settings › Apps", "app_info",
+        "app_info:${app.packageName}:10", "${app.name} app info", "Settings › Apps", "app_info",
         AndroidSettingsSearch.appDetailsIntent(app.packageName), app
     )
 
@@ -141,7 +141,7 @@ class AndroidSettingRowTest {
 
         val started = shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).nextStartedActivity
         assertNull("opened ${started?.action} ${started?.dataString}", started)
-        assertEquals("Couldn't open Chrome App Info.", ShadowToast.getTextOfLatestToast())
+        assertEquals("Couldn't open Chrome app info.", ShadowToast.getTextOfLatestToast())
     }
 
     @Test

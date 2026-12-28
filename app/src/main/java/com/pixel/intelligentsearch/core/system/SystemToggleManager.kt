@@ -847,7 +847,7 @@ class SystemToggleManager @Inject constructor(
                 }
                 if (intent.resolveActivity(context.packageManager) != null) {
                     context.startActivity(intent)
-                    safeToast("Allow Intelligent Search to modify system settings, then tap Auto-Rotate again.", Toast.LENGTH_LONG)
+                    safeToast("Allow Intelligent Search to modify system settings, then tap Auto-rotate again.", Toast.LENGTH_LONG)
                     return
                 }
             } catch (_: Exception) {}
@@ -857,7 +857,7 @@ class SystemToggleManager @Inject constructor(
                 }
                 if (fallbackIntent.resolveActivity(context.packageManager) != null) {
                     context.startActivity(fallbackIntent)
-                    safeToast("Allow Intelligent Search to modify system settings, then tap Auto-Rotate again.", Toast.LENGTH_LONG)
+                    safeToast("Allow Intelligent Search to modify system settings, then tap Auto-rotate again.", Toast.LENGTH_LONG)
                     return
                 }
             } catch (_: Exception) {}

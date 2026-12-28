@@ -72,12 +72,12 @@ class PhoneCallsRequestTest {
         compose.setContent {
             IntelligentSearchTheme(darkTheme = false) {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
-                    ContactSearchScreen(prefs) {}
+                    ResultsScreen(prefs, {}) {}
                 }
             }
         }
         compose.waitForIdle()
-        compose.onNode(isToggleable() and hasText("Direct Call")).performClick()
+        compose.onNode(isToggleable() and hasText("Direct call")).performClick()
         compose.waitForIdle()
     }
 
@@ -85,7 +85,7 @@ class PhoneCallsRequestTest {
     fun turningItOnExplainsThenAsksToMakeCalls() {
         shadowOf(context).denyPermissions(Manifest.permission.CALL_PHONE)
         turnOnDirectCall()
-        compose.onNodeWithText("Allow Phone Calls?").assertExists()
+        compose.onNodeWithText("Allow phone calls?").assertExists()
         compose.onNodeWithText("Allow").performClick()
         compose.waitForIdle()
         assertEquals(listOf<Any?>(Manifest.permission.CALL_PHONE), asked)
@@ -97,7 +97,7 @@ class PhoneCallsRequestTest {
     fun notNowStillTurnsItOnAndAsksNothing() {
         shadowOf(context).denyPermissions(Manifest.permission.CALL_PHONE)
         turnOnDirectCall()
-        compose.onNodeWithText("Not Now").performClick()
+        compose.onNodeWithText("Not now").performClick()
         compose.waitForIdle()
         assertEquals(emptyList<Any?>(), asked)
         assertTrue(prefs[SettingsManager.CONTACT_DIRECT_CALL])
@@ -107,7 +107,7 @@ class PhoneCallsRequestTest {
     fun allowedAlreadyItAsksNothing() {
         shadowOf(context).grantPermissions(Manifest.permission.CALL_PHONE)
         turnOnDirectCall()
-        compose.onNodeWithText("Allow Phone Calls?").assertDoesNotExist()
+        compose.onNodeWithText("Allow phone calls?").assertDoesNotExist()
         assertEquals(emptyList<Any?>(), asked)
         assertTrue(prefs[SettingsManager.CONTACT_DIRECT_CALL])
     }

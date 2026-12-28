@@ -458,7 +458,7 @@ private class DayArcCanvasRenderer(baseTypeface: Typeface) {
 
         boldTextPaint.textSize = domeR * (if (compact) 0.115f else 0.095f)
         boldTextPaint.color = if (isNow) palette.nowGreen else palette.primary
-        canvas.drawText(if (isNow) "NOW" else "DAY ARC", cx, cy - domeR * 0.28f, boldTextPaint)
+        canvas.drawText(if (isNow) "Now" else "Day arc", cx, cy - domeR * 0.28f, boldTextPaint)
 
         mediumTextPaint.textSize = domeR * (if (compact) 0.23f else 0.21f)
         mediumTextPaint.color = palette.inkMain
@@ -483,7 +483,7 @@ private class DayArcCanvasRenderer(baseTypeface: Typeface) {
                     val block = snapshot.blocks[encoded ushr 1]
                     if ((encoded and 1) == 1) "Leave · ${block.event.title}" else block.event.title
                 } else {
-                    if (snapshot.blocks.isEmpty()) "Clear Day" else "Open Window"
+                    if (snapshot.blocks.isEmpty()) "Clear day" else "Open window"
                 }
                 cachedHeadline = fitEllipsis(rawHeadline, mediumTextPaint, maxHeadlineW)
             }
@@ -808,7 +808,7 @@ internal fun DayArcDialCard(
                 val evKey = ev.eventId to ev.beginMillis
                 if (ev.meetingUrl.isNotBlank()) {
                     DialPillButton(
-                        label = "Join Call",
+                        label = "Join call",
                         icon = Symbols.AutoMirrored.Outlined.OpenInNew,
                         emphasized = true,
                         contentDesc = "Join call for ${ev.title}"
@@ -833,7 +833,7 @@ internal fun DayArcDialCard(
                     }
                 } else {
                     DialPillButton(
-                        label = "Open Event",
+                        label = "Open event",
                         icon = Symbols.Filled.Event,
                         emphasized = true,
                         contentDesc = "Open ${ev.title}"
@@ -847,7 +847,7 @@ internal fun DayArcDialCard(
                 val effBegin = CalendarSearchMatcher.effectiveBeginMillis(ev, zone)
                 if (effBegin > nowMs) {
                     DialPillButton(
-                        label = "Track Live",
+                        label = "Track live",
                         icon = Symbols.Outlined.Notifications,
                         contentDesc = "Pin live countdown for ${ev.title}"
                     ) {
@@ -872,7 +872,7 @@ internal fun DayArcDialCard(
                 }
             }
             snapshot.blocks.firstOrNull { it.startHour > controller.displayHour + 0.08f }?.let { next ->
-                DialPillButton(label = "Next Event") {
+                DialPillButton(label = "Next event") {
                     controller.trackingNow = false
                     controller.targetHour = next.startHour
                     controller.readoutVersion.intValue++

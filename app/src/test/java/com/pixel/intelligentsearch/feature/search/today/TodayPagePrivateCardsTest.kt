@@ -141,26 +141,26 @@ class TodayPagePrivateCardsTest {
 
         // Covered initially.
         compose.onNodeWithContentDescription("Private card").assertExists()
-        compose.onNodeWithText("WORD OF THE DAY").assertDoesNotExist()
+        compose.onNodeWithText("Word of the day").assertDoesNotExist()
 
         // Tap reveals the private card.
         compose.onNodeWithContentDescription("Private card").performClick()
         advanceFrames(300L)
         compose.onNodeWithContentDescription("Private card").assertDoesNotExist()
-        compose.onNodeWithText("WORD OF THE DAY").assertExists()
+        compose.onNodeWithText("Word of the day").assertExists()
 
         // Closing Discover (!active) must immediately re-lock the card before the 8-second timeout.
         compose.runOnUiThread { active = false }
         compose.waitForIdle()
         advanceFrames()
         compose.onNodeWithContentDescription("Private card").assertExists()
-        compose.onNodeWithText("WORD OF THE DAY").assertDoesNotExist()
+        compose.onNodeWithText("Word of the day").assertDoesNotExist()
 
         // Reopening Discover must keep the card locked.
         compose.runOnUiThread { active = true }
         advanceFrames()
         compose.onNodeWithContentDescription("Private card").assertExists()
-        compose.onNodeWithText("WORD OF THE DAY").assertDoesNotExist()
+        compose.onNodeWithText("Word of the day").assertDoesNotExist()
     }
 
     @Test
@@ -190,7 +190,7 @@ class TodayPagePrivateCardsTest {
         compose.onNodeWithContentDescription("Private card").performClick()
         advanceFrames(300L)
         compose.onNodeWithContentDescription("Private card").assertDoesNotExist()
-        compose.onNodeWithText("WORD OF THE DAY").assertExists()
+        compose.onNodeWithText("Word of the day").assertExists()
 
         // Backgrounding/pausing the host lifecycle must immediately clear revealed private cards.
         compose.runOnUiThread {
@@ -198,7 +198,7 @@ class TodayPagePrivateCardsTest {
         }
         advanceFrames()
         compose.onNodeWithContentDescription("Private card").assertExists()
-        compose.onNodeWithText("WORD OF THE DAY").assertDoesNotExist()
+        compose.onNodeWithText("Word of the day").assertDoesNotExist()
 
         // Returning to foreground must keep the card covered.
         compose.runOnUiThread {
@@ -206,7 +206,7 @@ class TodayPagePrivateCardsTest {
         }
         advanceFrames()
         compose.onNodeWithContentDescription("Private card").assertExists()
-        compose.onNodeWithText("WORD OF THE DAY").assertDoesNotExist()
+        compose.onNodeWithText("Word of the day").assertDoesNotExist()
     }
 
     private fun advanceFrames(ms: Long = 32L) {

@@ -98,7 +98,7 @@ class ResultActionMenuOverlayTest {
         // Nicknames and trigger words were removed.
         compose.onNodeWithText("Set Trigger Word").assertDoesNotExist()
         compose.onNodeWithText("Add Nickname").assertDoesNotExist()
-        compose.onNodeWithText("Pin to Top").performClick()
+        compose.onNodeWithText("Pin to top").performClick()
         compose.settle(steps = 4)
 
         assertTrue(store.current.isPinned(battery))
@@ -111,7 +111,7 @@ class ResultActionMenuOverlayTest {
         showOverlay("battery")
         compose.onNodeWithContentDescription("Battery settings").performCustomAccessibilityActionWithLabel(MORE_OPTIONS_LABEL)
         compose.settle(steps = 4)
-        compose.onNodeWithText("Pin to Top").assertExists()
+        compose.onNodeWithText("Pin to top").assertExists()
     }
 
     @Test
@@ -148,7 +148,7 @@ class ResultActionMenuOverlayTest {
         showOverlay("", history = listOf("cats"))
         compose.onNodeWithText("cats").performTouchInput { longClick() }
         compose.settle(steps = 4)
-        compose.onNodeWithText("Remove from History").performClick()
+        compose.onNodeWithText("Remove from history").performClick()
         compose.settle(steps = 4)
         compose.onNodeWithText("cats").assertDoesNotExist()
     }

@@ -148,7 +148,7 @@ fun rememberProtectedPageUnlock(
     title: String,
     subtitle: String,
     onBack: () -> Unit,
-    // Encrypted Backup's: a recognized face opens the page at once, the fingerprint the fallback.
+    // Backup's: a recognized face opens the page at once, the fingerprint the fallback.
     faceFirst: Boolean = false
 ): Boolean {
     val context = LocalContext.current

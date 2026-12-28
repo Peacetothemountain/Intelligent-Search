@@ -5,7 +5,7 @@ import androidx.core.content.edit
 import com.pixel.intelligentsearch.core.data.SettingsManager
 
 /**
- * The Application Search pill profiles. The active profile's pills are the backed-up SEARCH_PILLS setting, so a
+ * The quick app panel's pill profiles. The active profile's pills are the backed-up SEARCH_PILLS setting, so a
  * restored backup shows on screen; each profile also has a working copy (kept while another profile is active)
  * and a saved state the user can reset back to. The one place that knows these key names.
  */

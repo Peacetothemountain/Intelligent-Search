@@ -176,8 +176,8 @@ internal class CardLongPressSuppressor {
 internal val LocalCardLongPressSuppressor = staticCompositionLocalOf<CardLongPressSuppressor?> { null }
 
 /** Whether a full [CardMode.NATURAL] card at [widthDp] should smoothly transition to its shaped compact design instead of micro-scaling. */
-internal fun shouldUseCompactForm(spec: CardSpec, widthDp: Float): Boolean =
-    spec.mode == CardMode.NATURAL && spec.kind.shaped && widthDp > 0f && widthDp < spec.kind.minCardDp
+internal fun shouldUseCompactForm(spec: CardSpec, widthDp: Float, minCardDp: Int = spec.kind.minCardDp): Boolean =
+    spec.mode == CardMode.NATURAL && spec.kind.shaped && widthDp > 0f && widthDp < minCardDp
 
 @Composable
 internal fun DiscoverGrid(
@@ -1439,7 +1439,7 @@ private fun CardHost(
         val quiet = if (editing) Modifier.focusProperties { onEnter = { cancelFocusChange() } }.focusGroup() else Modifier
         if (spec.mode == CardMode.NATURAL) {
             BoxWithConstraints(Modifier.fillMaxWidth(), propagateMinConstraints = true) {
-                if (compactCard != null && shouldUseCompactForm(spec, maxWidth.value)) {
+                if (compactCard != null && shouldUseCompactForm(spec, maxWidth.value, state.minCardDp(spec))) {
                     Box(Modifier.fillMaxWidth()) {
                         compactCard(spec, Modifier.fillMaxWidth().aspectRatio(1f).then(quiet))
                     }

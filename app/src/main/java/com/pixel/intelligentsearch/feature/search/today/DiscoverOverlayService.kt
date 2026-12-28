@@ -873,7 +873,7 @@ class DiscoverOverlayService : Service() {
                                                     onOpenSettings = {
                                                         val settingsIntent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
                                                             Intent(service, SettingsActivity::class.java).apply {
-                                                                putExtra("extra_screen", "search_behavior")
+                                                                putExtra("extra_screen", "discover")
                                                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                                                             }
                                                         )

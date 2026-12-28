@@ -689,7 +689,7 @@ internal fun NoAppsMatch(query: String, modifier: Modifier = Modifier) {
         }
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "No Apps Match",
+            text = "No apps match",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
@@ -697,7 +697,7 @@ internal fun NoAppsMatch(query: String, modifier: Modifier = Modifier) {
         if (query.isNotBlank()) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Nothing Installed Matches “${query.trim()}”.",
+                text = "Nothing installed matches “${query.trim()}”",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -712,7 +712,7 @@ internal fun AppsLoading(modifier: Modifier = Modifier) {
     Box(modifier = modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
         ExpressiveLoadingIndicator(
             modifier = Modifier.testTag(com.pixel.intelligentsearch.core.ui.LOADING_INDICATOR_TAG).semantics {
-                contentDescription = "Loading Apps"
+                contentDescription = "Loading apps"
             }
         )
     }

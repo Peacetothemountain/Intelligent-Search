@@ -49,7 +49,7 @@ internal object ClipboardLens {
         ) return null
         return runCatching {
             if (!description.isRemoteClipboard) return null
-            description.sourceDeviceName?.trim()?.takeIf { it.isNotEmpty() } ?: "Another Device"
+            description.sourceDeviceName?.trim()?.takeIf { it.isNotEmpty() } ?: "another device"
         }.getOrNull()
     }
 
@@ -100,8 +100,8 @@ internal object ClipboardLens {
             "Image from $remoteDevice"
         } else {
             description.timestamp.takeIf { it > 0L }
-                ?.let { "Image Copied at ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it))}" }
-                ?: "Copied Image"
+                ?.let { "Image copied at ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it))}" }
+                ?: "Copied image"
         }
         return DirectAction(TITLE, copied, ICON_TYPE, null)
     }

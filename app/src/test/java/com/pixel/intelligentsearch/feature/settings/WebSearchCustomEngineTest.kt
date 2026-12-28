@@ -72,13 +72,13 @@ class WebSearchCustomEngineTest {
     @Test
     fun choosingCustomLeavesTheAddressBlank() {
         show()
-        tap("Search Engine")
+        tap("Search engine")
         tap("Custom")
         shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals("Custom", prefs[SettingsManager.SEARCH_ENGINE])
         assertEquals("", prefs[SettingsManager.CUSTOM_SEARCH_ENGINE_URL])
-        val urlField = compose.onNode(hasSetTextAction() and hasText("Custom Search URL (use %s for query)"))
+        val urlField = compose.onNode(hasSetTextAction() and hasText("Custom search URL (use %s for query)"))
             .fetchSemanticsNode()
         assertEquals("", urlField.config[SemanticsProperties.EditableText].text)
     }
@@ -88,7 +88,7 @@ class WebSearchCustomEngineTest {
         prefs.edit().putString(SettingsManager.SEARCH_ENGINE.name, "Custom")
             .putString(SettingsManager.CUSTOM_SEARCH_ENGINE_URL.name, "https://search.example.org/?q=%s").commit()
         show()
-        val urlField = compose.onNode(hasSetTextAction() and hasText("Custom Search URL (use %s for query)"))
+        val urlField = compose.onNode(hasSetTextAction() and hasText("Custom search URL (use %s for query)"))
         urlField.performScrollTo().performTextClearance()
         compose.waitForIdle()
         shadowOf(Looper.getMainLooper()).idle()

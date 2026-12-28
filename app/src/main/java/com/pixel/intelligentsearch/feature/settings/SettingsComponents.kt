@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuGroup
@@ -40,6 +41,7 @@ import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -76,6 +78,7 @@ import androidx.core.graphics.drawable.toBitmap
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
 import com.pixel.intelligentsearch.core.haptics.TactileSonicEngine
 import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
+import com.pixel.intelligentsearch.core.theme.isDark
 import com.pixel.intelligentsearch.core.ui.ClickDebouncer
 import com.pixel.intelligentsearch.core.ui.MenuStyle
 import com.pixel.intelligentsearch.core.ui.expressive.GoogleMessagesSwitch
@@ -129,6 +132,18 @@ internal fun Modifier.settingHighlightPulse(title: String): Modifier {
         }
 }
 
+/** The color of a group of settings pages on the main page, its light and dark tones swapping places with the theme. */
+internal enum class SettingsTone(val light: Color, val dark: Color) {
+    LOOK(Color(0xFFE9DDFF), Color(0xFF4F378A)),
+    SEARCH(Color(0xFFD3E3FD), Color(0xFF0842A0)),
+    HOME(Color(0xFFC4EED0), Color(0xFF0F5223)),
+    PHONE(Color(0xFFFFDCC2), Color(0xFF6D3900))
+}
+
+/** A row's icon on a disc in its group's [tone]. */
+@Immutable
+internal data class TonedIcon(val image: ImageVector, val tone: SettingsTone)
+
 /** Inline top banner shown on a search-source config page while that source is switched off. */
 @Composable
 internal fun PausedSourceBanner(
@@ -143,9 +158,9 @@ internal fun PausedSourceBanner(
             lit = false
         ) {
             SettingsRowToggle(
-                title = "$sourceName Search Is Off",
+                title = "$sourceName search is off",
                 // One line for every source: "$sourceName" is singular ("Contact", "File") and read wrong after "Show".
-                subtitle = "Its Results Stay Out of Search Until You Turn It On. You Can Still Change Settings Here.",
+                subtitle = "Its results stay out of search until you turn it on. You can still change settings here.",
                 icon = Symbols.Outlined.Info,
                 isChecked = false,
                 onCheckedChange = onCheckedChange,
@@ -161,6 +176,15 @@ private fun SettingsLeadingIcon(icon: Any, alpha: Float = 1f) {
         if (icon is Drawable) runCatching { icon.toBitmap().asImageBitmap() }.getOrNull() else null
     }
     when (icon) {
+        is TonedIcon -> {
+            val dark = MaterialTheme.colorScheme.isDark
+            Box(
+                Modifier.size(40.dp).background(if (dark) icon.tone.dark else icon.tone.light, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon.image, contentDescription = null, tint = if (dark) icon.tone.light else icon.tone.dark, modifier = Modifier.size(22.dp))
+            }
+        }
         is ImageVector -> Icon(
             imageVector = icon,
             contentDescription = null, // decorative: the title is right beside it
@@ -587,7 +611,7 @@ private val APP_ROW_HIGHLIGHT_INSET = 8.dp
 internal val AppRowHighlightShape = RoundedCornerShape(percent = 50)
 
 /**
- * An app in a list of apps (Application Search's picker): drawn as Manage Hidden Apps draws its rows ([SettingsRowToggle]:
+ * An app in a list of apps (the quick app panel's picker): drawn as Manage Hidden Apps draws its rows ([SettingsRowToggle]:
  * the app's icon, its name and a line under it, the same press and hairline), with no switch, since tapping the row is
  * the action. [selected] tints it while it is picked in multi-select.
  */

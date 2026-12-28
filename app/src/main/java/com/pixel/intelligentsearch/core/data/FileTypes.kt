@@ -3,7 +3,7 @@ package com.pixel.intelligentsearch.core.data
 import java.util.Locale
 
 /**
- * The kinds of file File Search tells apart: each can be left out of search, opened with its own app, and asked for
+ * The kinds of file Files tells apart: each can be left out of search, opened with its own app, and asked for
  * by name in a query ("pdf invoice"). [id] is what settings store, so it never changes; [label] is the Title Case
  * name settings and the results' filter chip show; [queryMimes] are the types an app must open to be offered for
  * the group (the first is the group's representative type).
@@ -41,7 +41,7 @@ enum class FileTypeGroup(val id: String, val label: String, val queryMimes: List
     ),
     ARCHIVES("archives", "Archives", listOf("application/zip")),
     APKS("apks", "APKs", listOf("application/vnd.android.package-archive")),
-    OTHER("other", "Other Files", listOf("application/octet-stream"));
+    OTHER("other", "Other files", listOf("application/octet-stream"));
 
     companion object {
         fun fromId(id: String): FileTypeGroup? = entries.firstOrNull { it.id == id }

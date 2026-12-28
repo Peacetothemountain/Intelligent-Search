@@ -272,10 +272,10 @@ private class FocusDialCanvasRenderer(baseTypeface: Typeface) {
         boldTextPaint.textSize = domeR * (if (compact) 0.11f else 0.088f)
         boldTextPaint.color = palette.primary
         val topLabel = when (session?.kind) {
-            CompoundModeKind.FOCUS -> "FOCUS"
-            CompoundModeKind.BEDTIME -> "BEDTIME"
-            CompoundModeKind.COMMUTE -> "COMMUTE"
-            null -> "FOCUS"
+            CompoundModeKind.FOCUS -> "Focus"
+            CompoundModeKind.BEDTIME -> "Bedtime"
+            CompoundModeKind.COMMUTE -> "Commute"
+            null -> "Focus"
         }
         canvas.drawText(topLabel, cx, cy - domeR * 0.28f, boldTextPaint)
 
@@ -593,7 +593,7 @@ internal fun FocusDialCard(
                     }
                 }
                 DialPillButton(
-                    label = if (dimOk) "Dim Screen" else "Allow Dim",
+                    label = if (dimOk) "Dim screen" else "Allow dim",
                     icon = Symbols.Outlined.BrightnessMedium,
                     toggledOn = if (dimOk) options.dimScreen else null
                 ) {
@@ -604,7 +604,7 @@ internal fun FocusDialCard(
                     }
                 }
                 DialPillButton(
-                    label = if (notifOk) "Live Pill" else "Allow Pill",
+                    label = if (notifOk) "Live pill" else "Allow pill",
                     icon = Symbols.Outlined.Notifications,
                     toggledOn = if (notifOk) options.showLiveUpdate else null
                 ) {
@@ -630,7 +630,7 @@ internal fun FocusDialCard(
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             DialPillButton(
-                label = if (activeSession != null) "End & Restore" else "Start ${selectedMins}m Focus",
+                label = if (activeSession != null) "End & restore" else "Start ${selectedMins}m Focus",
                 icon = if (activeSession != null) Symbols.Filled.Close else Symbols.Filled.PlayArrow,
                 emphasized = true
             ) { toggleStartOrEnd() }

@@ -237,7 +237,7 @@ internal fun OverlayCompoundModeCard(
                     }
                 }
                 DialPillButton(
-                    label = if (dimOk) "Dim Screen" else "Allow Dim",
+                    label = if (dimOk) "Dim screen" else "Allow dim",
                     icon = Symbols.Outlined.BrightnessMedium,
                     toggledOn = if (dimOk) options.dimScreen else null
                 ) {
@@ -249,7 +249,7 @@ internal fun OverlayCompoundModeCard(
                 }
                 val mediaLabel = when (request.kind) {
                     CompoundModeKind.COMMUTE -> "Audio 65%"
-                    else -> "Quiet Media"
+                    else -> "Quiet media"
                 }
                 DialPillButton(
                     label = mediaLabel,
@@ -259,7 +259,7 @@ internal fun OverlayCompoundModeCard(
                     modeManager.updateOptions(request.kind) { it.copy(adjustMediaVolume = !it.adjustMediaVolume) }
                 }
                 DialPillButton(
-                    label = if (notifOk) "Live Pill" else "Allow Pill",
+                    label = if (notifOk) "Live pill" else "Allow pill",
                     icon = Symbols.Outlined.Notifications,
                     toggledOn = if (notifOk) options.showLiveUpdate else null
                 ) {
@@ -287,7 +287,7 @@ internal fun OverlayCompoundModeCard(
             ) {
                 if (activeSession != null && (isSameActive || request.isStopCommand)) {
                     DialPillButton(
-                        label = "End & Restore",
+                        label = "End & restore",
                         icon = Symbols.Filled.Close,
                         emphasized = true
                     ) {

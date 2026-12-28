@@ -45,18 +45,18 @@ class ShortActionPhrasingTest {
     @Test
     fun bareDurationsOfferATimer() {
         val cases = mapOf(
-            "15 min" to (900 to "Start 15 min Timer"),
-            "15m" to (900 to "Start 15 min Timer"),
-            "15 minutes" to (900 to "Start 15 min Timer"),
-            "90 sec" to (90 to "Start 1 min 30 sec Timer"),
-            "45s" to (45 to "Start 45 sec Timer"),
-            "1h 30m" to (5_400 to "Start 1 hr 30 min Timer"),
-            "1h30m" to (5_400 to "Start 1 hr 30 min Timer"),
-            "1 hour and 30 minutes" to (5_400 to "Start 1 hr 30 min Timer"),
-            "1.5 hours" to (5_400 to "Start 1 hr 30 min Timer"),
-            "2 hrs" to (7_200 to "Start 2 hr Timer"),
-            "10 minutes timer" to (600 to "Start 10 min Timer"),
-            "24h" to (86_400 to "Start 24 hr Timer")
+            "15 min" to (900 to "Start 15 min timer"),
+            "15m" to (900 to "Start 15 min timer"),
+            "15 minutes" to (900 to "Start 15 min timer"),
+            "90 sec" to (90 to "Start 1 min 30 sec timer"),
+            "45s" to (45 to "Start 45 sec timer"),
+            "1h 30m" to (5_400 to "Start 1 hr 30 min timer"),
+            "1h30m" to (5_400 to "Start 1 hr 30 min timer"),
+            "1 hour and 30 minutes" to (5_400 to "Start 1 hr 30 min timer"),
+            "1.5 hours" to (5_400 to "Start 1 hr 30 min timer"),
+            "2 hrs" to (7_200 to "Start 2 hr timer"),
+            "10 minutes timer" to (600 to "Start 10 min timer"),
+            "24h" to (86_400 to "Start 24 hr timer")
         )
         for ((query, expected) in cases) {
             val timer = parse(query)
@@ -94,16 +94,16 @@ class ShortActionPhrasingTest {
     @Test
     fun timesWithAmPmOrAtOfferAnAlarm() {
         val cases = mapOf(
-            "7:30am" to Triple(7, 30, "Set Alarm for 7:30 AM"),
-            "7:30 AM" to Triple(7, 30, "Set Alarm for 7:30 AM"),
-            "730am" to Triple(7, 30, "Set Alarm for 7:30 AM"),
-            "1230pm" to Triple(12, 30, "Set Alarm for 12:30 PM"),
-            "7 pm" to Triple(19, 0, "Set Alarm for 7:00 PM"),
-            "12am" to Triple(0, 0, "Set Alarm for 12:00 AM"),
-            "6am alarm" to Triple(6, 0, "Set Alarm for 6:00 AM"),
+            "7:30am" to Triple(7, 30, "Set alarm for 7:30 AM"),
+            "7:30 AM" to Triple(7, 30, "Set alarm for 7:30 AM"),
+            "730am" to Triple(7, 30, "Set alarm for 7:30 AM"),
+            "1230pm" to Triple(12, 30, "Set alarm for 12:30 PM"),
+            "7 pm" to Triple(19, 0, "Set alarm for 7:00 PM"),
+            "12am" to Triple(0, 0, "Set alarm for 12:00 AM"),
+            "6am alarm" to Triple(6, 0, "Set alarm for 6:00 AM"),
             // At 2 PM on a 12-hour clock, "at 6" is the 6 o'clock still ahead: this evening's.
-            "at 6" to Triple(18, 0, "Set Alarm for 6:00 PM"),
-            "at 19:30" to Triple(19, 30, "Set Alarm for 7:30 PM")
+            "at 6" to Triple(18, 0, "Set alarm for 6:00 PM"),
+            "at 19:30" to Triple(19, 30, "Set alarm for 7:30 PM")
         )
         for ((query, expected) in cases) {
             val alarm = parse(query)
@@ -120,8 +120,8 @@ class ShortActionPhrasingTest {
     @Test
     fun theAlarmSaysWhichDayItRingsAndOpensTheClock() {
         // The day and time come first, in the region's words; it was "Clock Alarm · Tomorrow", in English everywhere.
-        assertEquals("Tomorrow, 7:30 AM · Clock Alarm", parse("7:30am")!!.subtitle)
-        assertEquals("Today, 7:30 PM · Clock Alarm", parse("7:30pm")!!.subtitle)
+        assertEquals("Tomorrow, 7:30 AM · Clock alarm", parse("7:30am")!!.subtitle)
+        assertEquals("Today, 7:30 PM · Clock alarm", parse("7:30pm")!!.subtitle)
         val intent = parse("7:30am")!!.intent
         assertEquals(AlarmClock.ACTION_SET_ALARM, intent.action)
         assertEquals(7, intent.getIntExtra(AlarmClock.EXTRA_HOUR, -1))
@@ -142,13 +142,13 @@ class ShortActionPhrasingTest {
     @Test
     fun aTwentyFourHourClockReadsTheHourAsWrittenAndShowsIt() {
         assertEquals(7, parse("7:30", is24Hour = true)!!.hour)
-        assertEquals("Set Alarm for 07:30", parse("7:30", is24Hour = true)!!.title)
+        assertEquals("Set alarm for 07:30", parse("7:30", is24Hour = true)!!.title)
         // A bare hour follows the one alarm rule on both clocks, the next of 6 AM and 6 PM (it was 06:00 as written),
         // and is a guess Enter leaves for a tap; minutes are 24-hour notation, which Enter sets.
-        assertEquals("Set Alarm for 18:00", parse("at 6", is24Hour = true)!!.title)
+        assertEquals("Set alarm for 18:00", parse("at 6", is24Hour = true)!!.title)
         assertFalse(parse("at 6", is24Hour = true)!!.runsOnEnter)
         assertTrue(parse("at 7:30", is24Hour = true)!!.runsOnEnter)
-        assertEquals("Set Alarm for 19:30", parse("7:30pm", is24Hour = true)!!.title)
+        assertEquals("Set alarm for 19:30", parse("7:30pm", is24Hour = true)!!.title)
     }
 
     @Test
@@ -188,7 +188,7 @@ class ShortActionPhrasingTest {
             assertEquals(query, Kind.REMINDER, reminder!!.kind)
             assertEquals(query, expected.first, reminder.triggerMillis)
             assertEquals(query, expected.second, reminder.title)
-            assertEquals(query, "${expected.third} · Calendar Reminder", reminder.subtitle)
+            assertEquals(query, "${expected.third} · Calendar reminder", reminder.subtitle)
             // The certainty rule: Enter sets only a time from now, or a time that says itself on a day that is named or
             // with no day at all ("call mom at 5pm", the next 5 PM). "Dinner at 7" and "standup monday at 3" (AM or
             // PM?) wait for a tap.
@@ -203,7 +203,7 @@ class ShortActionPhrasingTest {
     @Test
     fun theReminderOpensTheCalendarWithTheTaskAndTime() {
         val reminder = parse("pay rent tomorrow 9am")!!
-        assertEquals("Tomorrow, 9:00 AM · Calendar Reminder", reminder.subtitle)
+        assertEquals("Tomorrow, 9:00 AM · Calendar reminder", reminder.subtitle)
         val intent = reminder.intent
         assertEquals(Intent.ACTION_INSERT, intent.action)
         assertEquals(CalendarContract.Events.CONTENT_URI, intent.data)
@@ -407,7 +407,7 @@ class ShortActionPhrasingTest {
     fun wordsThatSayWhichHalfOfTheDayCountOnA24HourClockToo() {
         // On a 24-hour phone each was the morning hour, tomorrow: 07:00, 01:00, 07:30, and tomorrow at 07:00.
         assertEquals(at(22, 19), parse("dinner at 7", is24Hour = true)?.triggerMillis)
-        assertEquals("Today, 19:00 · Calendar Reminder", parse("dinner at 7", is24Hour = true)?.subtitle)
+        assertEquals("Today, 19:00 · Calendar reminder", parse("dinner at 7", is24Hour = true)?.subtitle)
         assertEquals(at(23, 13), ShortActionPhrasing.parse("lunch at 1", at(22, 14), true, utc, Locale.US)?.triggerMillis)
         // Minutes there are 24-hour notation, so "dinner at 7:30" is 07:30 as written, which no dinner is: none (it was
         // 19:30).
@@ -456,10 +456,10 @@ class ShortActionPhrasingTest {
     fun theRowSaysWhenTheWayTheRegionWritesIt() {
         // In Germany these read "Remind: Dinner at 19:00 · Fr., Okt. 30" and "Remind: Dentist on Dienstag at 03:30".
         fun german(query: String) = ShortActionPhrasing.parse(query, now, true, utc, Locale.GERMANY)
-        assertEquals("Heute, 19:00 · Calendar Reminder", german("dinner at 7")?.subtitle)
-        assertEquals("Do., 12. Nov., 16:00 · Calendar Reminder", german("doctor on nov 12 at 4pm")?.subtitle)
+        assertEquals("Heute, 19:00 · Calendar reminder", german("dinner at 7")?.subtitle)
+        assertEquals("Do., 12. Nov., 16:00 · Calendar reminder", german("doctor on nov 12 at 4pm")?.subtitle)
         assertEquals("Remind: Doctor", german("doctor on nov 12 at 4pm")?.title)
-        assertEquals("Morgen, 07:30 · Clock Alarm", german("7:30am")?.subtitle)
+        assertEquals("Morgen, 07:30 · Clock alarm", german("7:30am")?.subtitle)
     }
 
     @Test

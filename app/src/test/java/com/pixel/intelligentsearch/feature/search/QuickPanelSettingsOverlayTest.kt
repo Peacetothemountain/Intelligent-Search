@@ -26,7 +26,7 @@ import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.data.settings.put
 import com.pixel.intelligentsearch.core.theme.IntelligentSearchTheme
-import com.pixel.intelligentsearch.feature.settings.AppSearchScreen
+import com.pixel.intelligentsearch.feature.settings.ResultsScreen
 import com.pixel.intelligentsearch.feature.settings.TutorialManager
 import com.pixel.intelligentsearch.screenshots.disableHandRolledAnimations
 import com.pixel.intelligentsearch.screenshots.settle
@@ -111,7 +111,7 @@ class QuickPanelSettingsOverlayTest {
         compose.setContent {
             IntelligentSearchTheme(darkTheme = false) {
                 if (!showOverlay) {
-                    AppSearchScreen(prefs, {}, {})
+                    ResultsScreen(prefs, {}, {})
                 } else {
                     val viewModel: SearchViewModel = hiltViewModel()
                     SearchOverlayScreen(onOpenSettings = {}, onLaunchApp = { _, _, _, _ -> true }, viewModel = viewModel, isKeyboardDisabled = true)
@@ -145,7 +145,7 @@ class QuickPanelSettingsOverlayTest {
     @Test
     fun theSwitchShowsThePanelInTheOverlay() {
         showSettingsThenOverlay()
-        tap("Quick App Panel")
+        tap("Quick app panel")
         assertEquals(true, prefs[SettingsManager.QUICK_SEARCH_HORIZONTAL])
 
         openOverlay()
@@ -155,9 +155,10 @@ class QuickPanelSettingsOverlayTest {
 
     @Test
     fun theSwitchHidesThePanelInTheOverlay() {
-        prefs.edit().put(SettingsManager.QUICK_SEARCH_HORIZONTAL, true).commit()
+        // Suggested apps take the panel's place while it is off, unless they are off too.
+        prefs.edit().put(SettingsManager.QUICK_SEARCH_HORIZONTAL, true).put(SettingsManager.SUGGESTED_APPS, false).commit()
         showSettingsThenOverlay()
-        tap("Quick App Panel")
+        tap("Quick app panel")
         assertEquals(false, prefs[SettingsManager.QUICK_SEARCH_HORIZONTAL])
 
         openOverlay()
@@ -171,7 +172,7 @@ class QuickPanelSettingsOverlayTest {
     fun theSliderCapsHowManyAppsThePanelShows() {
         prefs.edit().put(SettingsManager.QUICK_SEARCH_HORIZONTAL, true).commit()
         showSettingsThenOverlay()
-        compose.onNodeWithContentDescription("Max Quick Panel Apps").performScrollTo()
+        compose.onNodeWithContentDescription("Max quick panel apps").performScrollTo()
             .performSemanticsAction(SemanticsActions.SetProgress) { it(2f) }
         compose.settle(steps = 5)
         // Two is fewer than the apps chosen under Application Search, so the card asks before removing the rest.
@@ -188,6 +189,7 @@ class QuickPanelSettingsOverlayTest {
 
     @Test
     fun byDefaultThePanelIsOffAndShowsUpToSixApps() {
+        prefs.edit().put(SettingsManager.SUGGESTED_APPS, false).commit()
         assertFalse(SettingsManager.QUICK_SEARCH_HORIZONTAL.default)
         assertEquals(6, SettingsManager.SHORTCUT_RESULTS_COUNT.default)
         assertEquals(1..20, SettingsManager.SHORTCUT_RESULTS_COUNT.range)

@@ -26,7 +26,7 @@ internal fun keyboardUpOnOpen(prefs: SharedPreferences): Boolean = prefs[Setting
 
 /**
  * The engine's name as the search bar and "Search …" show it. A custom engine goes by the Search App Name the user
- * gave it in Web Search, or, left at its default, by its address's site name; until its address is valid, searches
+ * gave it in Web and AI Answers, or, left at its default, by its address's site name; until its address is valid, searches
  * go to Google, and so does the name.
  */
 internal fun searchProviderName(engine: String, customUrl: String, customName: String): String = when (engine) {
@@ -44,10 +44,10 @@ internal fun searchProviderName(engine: String, customUrl: String, customName: S
  */
 internal val OverlayTutorialSteps = mapOf(
     0 to TutorialStepInfo("Welcome", "Thanks for installing Intelligent Search. Here's a quick tour of what it can do. [bugdroid]", showArrow = false),
-    TutorialManager.TRY_IT_STEP to TutorialStepInfo("Try It", "Tap an example, or type your own.", showArrow = false, tryIt = true),
-    TutorialManager.SEARCH_BAR_STEP to TutorialStepInfo("Search Bar", "This is your search bar. Start typing to find apps or search the web. Turn on contact and file search in Settings, and swipe a recent search away to remove it.", showArrow = true),
+    TutorialManager.TRY_IT_STEP to TutorialStepInfo("Try it", "Tap an example, or type your own.", showArrow = false, tryIt = true),
+    TutorialManager.SEARCH_BAR_STEP to TutorialStepInfo("Search bar", "This is your search bar. Start typing to find apps or search the web. Turn on contact and file search in Settings, and swipe a recent search away to remove it.", showArrow = true),
     3 to TutorialStepInfo(
-        "Just Type It",
+        "Just type it",
         "Answers show as you type: a sum, a conversion, a word to define, a city's weather or \"timer 10 min\". " +
             "Start with > to search only settings, or @ for contacts.",
         showArrow = false,
@@ -143,6 +143,29 @@ internal fun hasClearMatch(s: OverlayScope): Boolean =
 
 /** [sections] with the web last. */
 internal fun calmSections(sections: List<String>): List<String> = sections - "web" + "web"
+
+/** The most web suggestions listed beside results from the phone, for anyone who hasn't asked for more than the default. */
+private const val WEB_ROWS_BESIDE_PHONE_RESULTS = 3
+
+/**
+ * The result sections of [s] in the order they show. A result that is clearly the one sends the web to the end, and
+ * naming a file type ("pdf invoice") puts the files that match first.
+ */
+internal fun shownSections(s: OverlayScope): List<String> {
+    val state = s.resultsUiState
+    val order = overlaySectionOrder(s.appWeight, s.webWeight, s.contactWeight, s.fileWeight, state.androidSettings.any { it.isStrongMatch })
+    val filesAsked = state.fileTypeFilter != null && s.settingsState.searchFiles && s.filteredFiles.isNotEmpty()
+    val sections = if (filesAsked) listOf("files") + (order - "files") else order
+    return if (hasClearMatch(s)) calmSections(sections) else sections
+}
+
+/** How many web suggestions [s] lists: the user's own number, or [WEB_ROWS_BESIDE_PHONE_RESULTS] beside results from the phone. */
+internal fun webRowLimit(s: OverlayScope): Int {
+    val chosen = s.settingsState.webResultsCount
+    val hasPhoneResults = s.bestMatch != null || s.filteredApps.isNotEmpty() || s.filteredContacts.isNotEmpty() || s.filteredFiles.isNotEmpty()
+    val asDefault = chosen <= SettingsManager.WEB_RESULTS_COUNT.default
+    return if (hasPhoneResults && asDefault) minOf(chosen, WEB_ROWS_BESIDE_PHONE_RESULTS) else chosen
+}
 
 /**
  * The Android Settings page Enter opens for [state], or null when Enter searches the web as before. Only a typed

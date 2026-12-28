@@ -265,8 +265,8 @@ class WellbeingModel(val h: History) {
             val s = weekStart(p.day)
             val t = weekStart(today)
             when (s) {
-                t -> "This Week"
-                t.minusDays(7) -> "Last Week"
+                t -> "This week"
+                t.minusDays(7) -> "Last week"
                 else -> { val e = s.plusDays(6); if (s.month == e.month) "${Fmt.shortDate(s)} – ${e.dayOfMonth}" else "${Fmt.shortDate(s)} – ${Fmt.shortDate(e)}" }
             }
         }
@@ -275,7 +275,7 @@ class WellbeingModel(val h: History) {
     /** The period in words, for sentences: "today", "on Thursday", "this week", "in October". */
     fun whenWords(p: Period): String = when (p.range) {
         Range.Day -> when (p.day) { today -> "today"; today.minusDays(1) -> "yesterday"; else -> "on ${Fmt.weekday(p.day)}" }
-        Range.Week -> if (isCurrent(p)) "this week" else if (title(p) == "Last Week") "last week" else "that week"
+        Range.Week -> if (isCurrent(p)) "this week" else if (title(p) == "Last week") "last week" else "that week"
         Range.Month -> if (isCurrent(p)) "this month" else "in ${Fmt.month(p.day)}"
     }
 
@@ -433,7 +433,7 @@ class WellbeingModel(val h: History) {
                 isToday -> if (base.valueSec <= goal) "${Fmt.dur(goal - base.valueSec)} left" else "${Fmt.dur(base.valueSec - goal)} over"
                 else -> if (base.valueSec <= goal) "Under goal" else "${Fmt.dur(base.valueSec - goal)} over"
             }
-            val nextCaps = base.captions + Caption("Daily Goal", Fmt.dur(goal), Glyph.Goal, goalNote)
+            val nextCaps = base.captions + Caption("Daily goal", Fmt.dur(goal), Glyph.Goal, goalNote)
             val nextGauge = base.gauge || hasValue
             val nextMax = max(base.maxSec, max(goal, base.valueSec.toDouble()) * 1.1)
             return HeroModel(
@@ -458,7 +458,7 @@ class WellbeingModel(val h: History) {
         if (p.range == Range.Day) {
             val s = d(p.day)
             val isToday = p.day == today
-            val label = if (isToday) "So Far Today" else Fmt.weekday(p.day)
+            val label = if (isToday) "So far today" else Fmt.weekday(p.day)
             if (isToday && s.totalSec < 60) return withGoal(none(label, s.totalSec, "Nothing yet today."), isToday = true, hasValue = false)
             if (u == null) {
                 val base = if (isToday) none(label, s.totalSec, usualSoon(p)) else none(label, s.totalSec, onRecord(p.day), gauge = false)
@@ -469,8 +469,8 @@ class WellbeingModel(val h: History) {
             val tail = if (isToday) " by now" else ""
             val c = compare(s.totalSec.toDouble(), now, { "$it less than your usual day$tail." }, { "$it more than your usual day$tail." }, "About your usual day$tail.")
             val maxS = if (isToday) (if (full >= s.totalSec) full else s.totalSec * 1.1) else max(full, s.totalSec.toDouble()) * 1.1
-            val caps = if (isToday) listOf(Caption("Usual by Now", Fmt.dur(now), Glyph.Mark), Caption("Your Usual Day", Fmt.dur(full), Glyph.Stop, basisNote(u)))
-            else listOf(Caption("Your Usual Day", Fmt.dur(full), Glyph.Mark, basisNote(u)))
+            val caps = if (isToday) listOf(Caption("Usual by now", Fmt.dur(now), Glyph.Mark), Caption("Your usual day", Fmt.dur(full), Glyph.Stop, basisNote(u)))
+            else listOf(Caption("Your usual day", Fmt.dur(full), Glyph.Mark, basisNote(u)))
             return withGoal(HeroModel(label, s.totalSec, c.text, c.dir, now, if (isToday) full else null, max(maxS, 60.0), wavy, caps), isToday = isToday, hasValue = true)
         }
         val unit = p.range.name.lowercase()
@@ -478,17 +478,17 @@ class WellbeingModel(val h: History) {
         val ids = periodDays(p)
         val fullDays = complete(ids)
         val full = fullDays.size
-        val usualCap = u?.let { listOf(Caption("Your Usual Day", Fmt.dur(it.sec), Glyph.Mark, basisNote(it))) }.orEmpty()
+        val usualCap = u?.let { listOf(Caption("Your usual day", Fmt.dur(it.sec), Glyph.Mark, basisNote(it))) }.orEmpty()
         if (cur && full == 0) {
             val v = ids.sumOf { d(it).totalSec }
-            return withGoal(none("So Far", v, "Your $unit has just started.", u?.sec, usualCap), isToday = true, hasValue = v >= 60)
+            return withGoal(none("So far", v, "Your $unit has just started.", u?.sec, usualCap), isToday = true, hasValue = v >= 60)
         }
         if (!cur && full == 0) {
-            return withGoal(none("Average Day", 0, "No full days on record ${whenWords(p)}.", gauge = false), isToday = false, hasValue = false)
+            return withGoal(none("Average day", 0, "No full days on record ${whenWords(p)}.", gauge = false), isToday = false, hasValue = false)
         }
         val v = (dayAvg(ids) ?: 0.0).roundToInt()
         if (u == null) {
-            if (cur) return withGoal(none("Average Day", v, usualSoon(p)), isToday = false, hasValue = full > 0)
+            if (cur) return withGoal(none("Average day", v, usualSoon(p)), isToday = false, hasValue = full > 0)
             // A past week or month from before there was a usual day: what it holds, not how the comparison works.
             if (full == 1) {
                 val one = fullDays[0]
@@ -496,16 +496,16 @@ class WellbeingModel(val h: History) {
             }
             val total = fullDays.sumOf { d(it).totalSec }
             val text = if (full == allDays(p).size) "${Fmt.dur(total)} in all." else "${Fmt.dur(total)} over ${Fmt.pl(full, "full day")} on record."
-            return withGoal(none("Average Day", v, text, gauge = false), isToday = false, hasValue = true)
+            return withGoal(none("Average day", v, text, gauge = false), isToday = false, hasValue = true)
         }
-        val caps = usualCap + listOfNotNull(if (cur) Caption("So Far", Fmt.pl(full, "full day"), null) else null)
+        val caps = usualCap + listOfNotNull(if (cur) Caption("So far", Fmt.pl(full, "full day"), null) else null)
         if (ownUsual(p)) {
             // What the month holds so far, with your usual day beside it.
             val total = fullDays.sumOf { d(it).totalSec }
-            return withGoal(HeroModel("Average Day", v, "${Fmt.dur(total)} in all so far.", Dir.None, u.sec, null, max(max(u.sec, v.toDouble()) * 1.1, 60.0), wavy, caps), isToday = false, hasValue = full > 0)
+            return withGoal(HeroModel("Average day", v, "${Fmt.dur(total)} in all so far.", Dir.None, u.sec, null, max(max(u.sec, v.toDouble()) * 1.1, 60.0), wavy, caps), isToday = false, hasValue = full > 0)
         }
         val c = compare(v.toDouble(), u.sec, { "$it a day less than your usual day." }, { "$it a day more than your usual day." }, "About your usual day.")
-        return withGoal(HeroModel("Average Day", v, c.text, c.dir, u.sec, null, max(max(u.sec, v.toDouble()) * 1.1, 60.0), wavy, caps), isToday = false, hasValue = full > 0)
+        return withGoal(HeroModel("Average day", v, c.text, c.dir, u.sec, null, max(max(u.sec, v.toDouble()) * 1.1, 60.0), wavy, caps), isToday = false, hasValue = full > 0)
     }
 
     // ------------------------------------------------------------------ chart
@@ -606,37 +606,37 @@ class WellbeingModel(val h: History) {
                     val us = if (isToday) usualDown(p.day) else null
                     val df = if (us == null) 0 else n.first - us
                     val vs = if (abs(df) >= 10) " · ${Fmt.durMin(abs(df).toDouble())} ${if (df > 0) "later" else "earlier"} than usual" else ""
-                    out += Moment("Phone Down", Fmt.clockRange(n.first, n.second, h.is24), Fmt.durMin((nightLength(p.day) ?: 0).toDouble()) + vs)
+                    out += Moment("Phone down", Fmt.clockRange(n.first, n.second, h.is24), Fmt.durMin((nightLength(p.day) ?: 0).toDouble()) + vs)
                 }
                 // A look or two at the phone inside the night: said, not hidden in a night that reads as unbroken.
                 if (n != null && s.nightPickups > 0) out += Moment(
-                    "Picked Up Overnight", when (s.nightPickups) { 1 -> "Once"; 2 -> "Twice"; else -> Fmt.pl(s.nightPickups, "time") },
+                    "Picked up overnight", when (s.nightPickups) { 1 -> "Once"; 2 -> "Twice"; else -> Fmt.pl(s.nightPickups, "time") },
                     "${Fmt.dur(s.nightUseSec)} on screen"
                 )
-                if (!isToday && s.totalSec > 0) { val b = busiest(s.hours); out += Moment("Busiest Hour", Fmt.span(b, 1, h.is24), Fmt.dur(s.hours[b])) }
+                if (!isToday && s.totalSec > 0) { val b = busiest(s.hours); out += Moment("Busiest hour", Fmt.span(b, 1, h.is24), Fmt.dur(s.hours[b])) }
                 if (s.longestOnStartMin != null && s.longestOnLenMin != null && s.longestOnLenMin >= 10) {
                     val endMin = s.longestOnEndMin ?: endClockMinute(p.day, s.longestOnStartMin, s.longestOnLenMin, h.zone)
-                    out += Moment("Longest Stretch on Screen", Fmt.durMin(s.longestOnLenMin.toDouble()), Fmt.clockRange(s.longestOnStartMin, endMin, h.is24))
+                    out += Moment("Longest stretch on screen", Fmt.durMin(s.longestOnLenMin.toDouble()), Fmt.clockRange(s.longestOnStartMin, endMin, h.is24))
                 }
                 if (s.awayStartMin != null && s.awayLenMin != null && s.awayLenMin >= 15) {
                     val endMin = s.awayEndMin ?: endClockMinute(p.day, s.awayStartMin, s.awayLenMin, h.zone)
-                    out += Moment("Longest Stretch Away", Fmt.durMin(s.awayLenMin.toDouble()), Fmt.clockRange(s.awayStartMin, endMin, h.is24))
+                    out += Moment("Longest stretch away", Fmt.durMin(s.awayLenMin.toDouble()), Fmt.clockRange(s.awayStartMin, endMin, h.is24))
                 }
                 // A day still in use as it ended has no last use to name: the next day begins "in use since before midnight".
-                if (!isToday && s.lastUseMin != null) out += if (s.lastUseMin >= 1440) Moment("Last Use", "Past Midnight", "Still on screen as the day ended") else Moment("Last Use", Fmt.clock(s.lastUseMin, h.is24))
+                if (!isToday && s.lastUseMin != null) out += if (s.lastUseMin >= 1440) Moment("Last use", "Past midnight", "Still on screen as the day ended") else Moment("Last use", Fmt.clock(s.lastUseMin, h.is24))
             }
             Range.Week -> {
                 val we = f.filter { it.dayOfWeek == DayOfWeek.SATURDAY || it.dayOfWeek == DayOfWeek.SUNDAY }
                 val wk = f - we.toSet()
                 if (wk.isNotEmpty()) out += Moment("Weekdays", Fmt.dur(avg(wk.map { d(it).totalSec.toDouble() })), "a day")
                 if (we.isNotEmpty()) out += Moment("Weekend", Fmt.dur(avg(we.map { d(it).totalSec.toDouble() })), if (we.size < 2) "${Fmt.weekday(we[0])} only${if (isCurrent(p)) " so far" else ""}" else "a day")
-                if (f.size == 7) { val hrs = IntArray(24) { x -> f.sumOf { d(it).hours[x] } }; out += Moment("Busiest Hours", Fmt.span(busiest2(hrs), 2, h.is24)) }
+                if (f.size == 7) { val hrs = IntArray(24) { x -> f.sumOf { d(it).hours[x] } }; out += Moment("Busiest hours", Fmt.span(busiest2(hrs), 2, h.is24)) }
             }
             Range.Month -> if (f.isNotEmpty()) {
                 val lo = f.minBy { d(it).totalSec }
                 val hi = f.maxBy { d(it).totalSec }
-                out += Moment("Lightest Day", Fmt.dur(d(lo).totalSec), "${Fmt.weekdayShort(lo)}, ${Fmt.shortDate(lo)}")
-                out += Moment("Longest Day", Fmt.dur(d(hi).totalSec), "${Fmt.weekdayShort(hi)}, ${Fmt.shortDate(hi)}")
+                out += Moment("Lightest day", Fmt.dur(d(lo).totalSec), "${Fmt.weekdayShort(lo)}, ${Fmt.shortDate(lo)}")
+                out += Moment("Longest day", Fmt.dur(d(hi).totalSec), "${Fmt.weekdayShort(hi)}, ${Fmt.shortDate(hi)}")
                 out += Moment("Unlocks", "${avg(f.map { d(it).unlockTotal.toDouble() }).roundToInt()} a day")
                 out += Moment("Notifications", "${avg(f.map { d(it).notificationTotal.toDouble() }).roundToInt()} a day")
             }
@@ -703,7 +703,7 @@ class WellbeingModel(val h: History) {
 
     private fun computeApps(p: Period, sel: Int?): AppsModel {
         val rows: List<AppRow>
-        var head = "Most Used"
+        var head = "Most used"
         if (sel != null && p.range == Range.Day) {
             rows = d(p.day).apps.mapNotNull { (k, a) ->
                 if (k in h.hiddenApps) null else {

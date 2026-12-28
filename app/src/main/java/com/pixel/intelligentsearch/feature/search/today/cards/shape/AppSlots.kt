@@ -189,7 +189,7 @@ internal fun Stage.app(c: ShapedContent.App, x: CardExtras) {
                 }
             }
             SnapLayout.LIST -> {
-                val title = m.title.ifBlank { d.appLabel }.uppercase(x.locale)
+                val title = m.title.ifBlank { d.appLabel }
                 when {
                     m.rows.isEmpty() -> {
                         icon(CardIcons.TaskAlt, MID, MID - 16f, 24f, accent)
@@ -209,7 +209,7 @@ internal fun Stage.app(c: ShapedContent.App, x: CardExtras) {
                 }
             }
             SnapLayout.MONTH -> {
-                text(m.title.uppercase(x.locale), MID, MID - 26f, 10f, colors.sub, weight = W_SEMIBOLD, maxWidth = 120f, spacing = 1.2f)
+                text(m.title, MID, MID - 26f, 11f, colors.sub, weight = W_SEMIBOLD, maxWidth = 120f)
                 text(if (m.day > 0) m.day.toString() else "", MID, MID + 12f, 40f, colors.on, maxWidth = 100f, main = true)
                 week(x, accent)
             }

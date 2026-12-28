@@ -31,18 +31,18 @@ class ConversionOneBoxTest {
                 conversionText = "100 USD ≈ 92 EUR",
                 ratesLabel = "Built-in rates",
                 header = "CURRENCY CONVERSION",
-                clipLabel = "Currency Conversion"
+                clipLabel = "Currency conversion"
             )
         }
         compose.onNodeWithText("CURRENCY CONVERSION").assertExists()
         compose.onNodeWithText("UNIT CONVERSION").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Copy Currency Conversion").assertExists()
+        compose.onNodeWithContentDescription("Copy Currency conversion").assertExists()
     }
 
     @Test
     fun aUnitAnswerKeepsItsHeader() {
         compose.setContent { ConversionOneBox(conversionText = "1 km = 1,000 m") }
         compose.onNodeWithText("UNIT CONVERSION").assertExists()
-        compose.onNodeWithContentDescription("Copy Unit Conversion").assertExists()
+        compose.onNodeWithContentDescription("Copy Unit conversion").assertExists()
     }
 }

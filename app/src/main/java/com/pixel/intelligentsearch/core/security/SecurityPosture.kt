@@ -18,12 +18,12 @@ object SecurityPosture {
      * has the full width to itself.
      */
     enum class Axis(val label: String) {
-        KeyStorage("Key Storage"),
+        KeyStorage("Key storage"),
         Attestation("Attestation"),
         VerifiedBoot("Verified Boot"),
-        PatchLevel("Security Patch"),
+        PatchLevel("Security patch"),
         Bootloader("Bootloader"),
-        ScreenLock("Screen Lock")
+        ScreenLock("Screen lock")
     }
 
     /** How an axis reads: [Good] and [Fair] are healthy to middling, [Weak] a real gap, [Pending] still being checked. */
@@ -58,7 +58,7 @@ object SecurityPosture {
             when {
                 attestation == null -> pending(Axis.Attestation)
                 attestation.isHardwareAttested -> AxisScore(Axis.Attestation, 1f, "Verified", Rating.Good)
-                attestation.isRootVerified -> AxisScore(Axis.Attestation, 0.4f, "Software Root", Rating.Fair)
+                attestation.isRootVerified -> AxisScore(Axis.Attestation, 0.4f, "Software root", Rating.Fair)
                 hasCertificate -> AxisScore(Axis.Attestation, 0.25f, "Unverified", Rating.Weak)
                 else -> AxisScore(Axis.Attestation, 0.1f, "Unavailable", Rating.Weak)
             },
@@ -104,8 +104,8 @@ object SecurityPosture {
         val score = (1f - (months - 1).coerceAtLeast(0) / 10f).coerceIn(0.1f, 1f)
         val value = when {
             months <= 0 -> "Current"
-            months == 1 -> "1 Month Old"
-            else -> "$months Months Old"
+            months == 1 -> "1 month old"
+            else -> "$months months old"
         }
         val rating = when {
             months <= 2 -> Rating.Good

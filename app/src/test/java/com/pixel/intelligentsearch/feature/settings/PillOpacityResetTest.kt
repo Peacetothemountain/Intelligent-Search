@@ -39,7 +39,7 @@ class PillOpacityResetTest {
         prefs.edit().clear().put(SettingsManager.PILL_OPACITY, 30).commit()
         compose.setContent { IntelligentSearchTheme(darkTheme = false) { AppearanceScreen(prefs, {}, {}) } }
 
-        compose.onNodeWithContentDescription("Reset Search Pill Opacity").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Reset Search pill opacity").performScrollTo().performClick()
         compose.waitForIdle()
 
         assertEquals(100, prefs[SettingsManager.PILL_OPACITY])

@@ -6,7 +6,7 @@ import android.graphics.drawable.Drawable
 import androidx.core.net.toUri
 
 /**
- * Which app opens a file result of a type, as chosen under Open Files With in File Search settings: the system's
+ * Which app opens a file result of a type, as chosen under Open Files With in Files settings: the system's
  * "Open with" sheet every time, the phone's default app for the type, or one particular app.
  */
 sealed interface OpenWithChoice {

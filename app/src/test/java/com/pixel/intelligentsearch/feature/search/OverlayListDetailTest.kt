@@ -80,7 +80,7 @@ class OverlayListDetailTest {
     private fun inPane(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(hasTestTag(DETAIL_PANE_TAG)), useUnmergedTree = true)
 
     /** The Settings page titles in the order the results list shows them. */
-    private fun shownTitles(): List<String> = listOf("Battery", "Battery Saver", "Battery Optimization")
+    private fun shownTitles(): List<String> = listOf("Battery", "Battery Saver", "Battery optimization")
         .mapNotNull { title -> runCatching { title to compose.onNodeWithContentDescription("$title settings").fetchSemanticsNode().boundsInRoot.top }.getOrNull() }
         .sortedBy { it.second }
         .map { it.first }
@@ -104,14 +104,14 @@ class OverlayListDetailTest {
         compose.settle(steps = 4)
         val started = shadowOf(compose.activity).nextStartedActivity
             ?: shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).nextStartedActivity
-        val expected = mapOf("Battery" to Intent.ACTION_POWER_USAGE_SUMMARY, "Battery Saver" to Settings.ACTION_BATTERY_SAVER_SETTINGS, "Battery Optimization" to Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        val expected = mapOf("Battery" to Intent.ACTION_POWER_USAGE_SUMMARY, "Battery Saver" to Settings.ACTION_BATTERY_SAVER_SETTINGS, "Battery optimization" to Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
         assertEquals(expected[titles[1]], started?.action)
     }
 
     @Test
     fun aCalculationsPaneShowsOnlyItsOtherFormsNotTheListsCardAgain() {
         showOverlay("12*12")
-        inPane("Other Forms").assertExists()
+        inPane("Other forms").assertExists()
         inPane("Hexadecimal").assertExists()
         // The calculator card is the list's; the pane doesn't repeat it.
         inPane("= 144").assertDoesNotExist()

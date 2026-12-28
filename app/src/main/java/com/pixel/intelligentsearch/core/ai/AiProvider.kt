@@ -14,13 +14,13 @@ import com.pixel.intelligentsearch.core.bangs.AiAssistants
  * sent as each provider's own way of not thinking); [label] and [hint] are what AI Answers shows.
  */
 enum class AiReasoning(val id: String, val label: String, val hint: String) {
-    OFF("off", "Off", "Answers Right Away, Without Thinking First."),
-    MINIMAL("minimal", "Minimal", "Thinks for a Moment Before Answering."),
-    LOW("low", "Low", "Thinks Briefly Before Answering."),
-    MEDIUM("medium", "Medium", "Thinks a While for a More Careful Answer."),
-    HIGH("high", "High", "Thinks Longer for Harder Questions. Slower, and Costs More."),
-    XHIGH("xhigh", "Extra High", "Thinks Much Longer. Slower, and Costs More."),
-    MAX("max", "Max", "Thinks as Long as It Needs. Slowest, and Costs the Most.")
+    OFF("off", "Off", "Answers right away, without thinking first"),
+    MINIMAL("minimal", "Minimal", "Thinks for a moment before answering"),
+    LOW("low", "Low", "Thinks briefly before answering"),
+    MEDIUM("medium", "Medium", "Thinks a while for a more careful answer"),
+    HIGH("high", "High", "Thinks longer for harder questions. Slower, and costs more."),
+    XHIGH("xhigh", "Extra high", "Thinks much longer. Slower, and costs more."),
+    MAX("max", "Max", "Thinks as long as it needs. Slowest, and costs the most.")
 }
 
 /**

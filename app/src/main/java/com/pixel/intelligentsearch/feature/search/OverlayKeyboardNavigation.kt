@@ -88,7 +88,7 @@ internal sealed interface NavTarget {
      */
     data class RemoveScope(val scope: SearchScope) : NavTarget
 
-    /** The line that says a limited search's kind of result is switched off: opens Search Sources, where it is switched on. */
+    /** The line that says a limited search's kind of result is switched off: opens Results, where it is switched on. */
     data object OpenSearchSources : NavTarget
 
     /** A matching notification: does what tapping it does, or opens its app. */
@@ -313,7 +313,7 @@ internal object ResultListKeys {
 internal data class NavSources(
     /** The one kind of result the search is limited to ("@jo"); its chip leads everything. */
     val scope: SearchScope? = null,
-    /** Whether the line under that chip says its kind of search is off, and so opens Search Sources. */
+    /** Whether the line under that chip says its kind of search is off, and so opens Results. */
     val scopeIsOff: Boolean = false,
     /** When a scoped search found nothing and web search is on, the query its notice line searches the web for. */
     val scopeWebQuery: String? = null,
@@ -472,7 +472,7 @@ internal fun liveAnswerAction(answer: LiveAnswer): AnswerAction = when (answer) 
 /** The main action of the tap-through answer card [answer] for [query], or null when it has none. */
 internal fun instantAnswerAction(answer: InstantAnswer, query: String): AnswerAction? = when (answer.iconType) {
     "conversion" -> AnswerAction.Copy(answer.title, "Conversion")
-    "currency" -> AnswerAction.Copy(answer.title, "Currency Conversion")
+    "currency" -> AnswerAction.Copy(answer.title, "Currency conversion")
     "dictionary" -> AnswerAction.WebSearch("define ${answer.title}")
     "url" -> AnswerAction.OpenAddress(answer.title)
     "time" -> AnswerAction.ShowAlarms
@@ -547,7 +547,7 @@ internal fun navSources(s: OverlayScope): NavSources {
     val webSuggestions = if (!clearMatch && settings.searchWeb && query.isNotEmpty() &&
         (uiState.scoped == null || uiState.scopedFoundNothing())
     ) {
-        displayedSuggestions(query, uiState.recentSearches, settings.searchPreviousSearches, uiState.webSuggestions, settings.webResultsCount)
+        displayedSuggestions(query, uiState.recentSearches, settings.searchPreviousSearches, uiState.webSuggestions, webRowLimit(s))
     } else emptyList()
     return NavSources(
         scope = uiState.scoped?.scope,
@@ -566,8 +566,7 @@ internal fun navSources(s: OverlayScope): NavSources {
         recents = if (settings.searchPreviousSearches && query.isEmpty()) s.distinctRecents else emptyList(),
         answers = answers,
         calendarEvents = if (query.isNotEmpty() && uiState.scoped == null) uiState.calendarEvents else emptyList(),
-        sectionOrder = overlaySectionOrder(s.appWeight, s.webWeight, s.contactWeight, s.fileWeight, uiState.androidSettings.any { it.isStrongMatch })
-            .let { if (clearMatch) calmSections(it) else it },
+        sectionOrder = shownSections(s),
         apps = if (settings.searchApps) s.filteredApps else emptyList(),
         appShortcuts = if (settings.searchApps && query.isNotEmpty() && uiState.scoped == null) uiState.appShortcuts else emptyList(),
         playStoreQuery = playStoreSearchQuery(s),

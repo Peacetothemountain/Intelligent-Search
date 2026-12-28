@@ -1,15 +1,7 @@
 package com.pixel.intelligentsearch.feature.settings
 
-import com.pixel.intelligentsearch.core.ui.symbols.Symbols
-import com.pixel.intelligentsearch.core.data.settings.rememberSetting
-import com.pixel.intelligentsearch.core.data.SettingsManager
 import android.content.SharedPreferences
 import android.widget.Toast
-import com.pixel.intelligentsearch.core.data.UserGrantedFiles
-import com.pixel.intelligentsearch.core.files.ImageTextReader
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,12 +10,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -51,6 +43,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.UserGrantedFiles
+import com.pixel.intelligentsearch.core.data.settings.rememberSetting
+import com.pixel.intelligentsearch.core.files.ImageTextReader
+import com.pixel.intelligentsearch.core.ui.FoldablePosture
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
@@ -163,7 +164,7 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirmClearMedia = false },
             properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
-            title = { Text("Stop Searching Chosen Photos and Videos?") },
+            title = { Text("Stop searching chosen photos and videos?") },
             text = {
                 Text(
                     if (mediaCount == 1) "The photo or video you chose will no longer appear in search results. Nothing in it is changed."
@@ -204,7 +205,7 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { folderPendingRemoval = null },
             properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
-            title = { Text("Stop Searching This Folder?") },
+            title = { Text("Stop searching this folder?") },
             text = { Text("\"${folderNames[uri] ?: "This folder"}\" will no longer appear in search results. Nothing in the folder is changed.", modifier = Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = {
                 TextButton(onClick = {
@@ -245,7 +246,7 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            SettingsTopBar("File Search", onBack)
+            SettingsTopBar("Files", onBack)
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
@@ -287,9 +288,9 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         SettingsRow(
                             title = folderNames[uri] ?: "Folder",
                             subtitle = if (folderAccessLost[uri] == true) {
-                                "Access Was Removed. Tap to Remove, Then Add It Again."
+                                "Access was removed. Tap to remove, then add it again."
                             } else {
-                                "Searching This Folder. Tap to Remove."
+                                "Searching this folder. Tap to remove."
                             },
                             icon = Symbols.Outlined.Folder,
                             onClick = { folderPendingRemoval = uri },
@@ -304,7 +305,7 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     item {
                         SettingsRow(
                             title = excludedNames[uri] ?: "Subfolder",
-                            subtitle = "Skipped in Search. Tap to Search It Again.",
+                            subtitle = "Skipped in search. Tap to search it again.",
                             icon = Symbols.Outlined.FolderOff,
                             onClick = {
                                 UserGrantedFiles.removeExcludedFolder(prefs, uri)
@@ -329,8 +330,8 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                 }
                 item {
                     SettingsRow(
-                        title = "Add Folder",
-                        subtitle = "Pick a Folder Such as Documents. Android Doesn't Allow the Download Folder Itself, but Folders Inside It Work.",
+                        title = "Add folder",
+                        subtitle = "Pick a folder such as Documents. Android doesn't allow the Download folder itself, but folders inside it work.",
                         icon = Symbols.Outlined.CreateNewFolder,
                         onClick = {
                             runCatching { folderPicker.launch(null) }
@@ -342,8 +343,8 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                 if (sortedFolderUris.isNotEmpty()) {
                     item {
                         SettingsRow(
-                            title = "Skip a Subfolder",
-                            subtitle = "Leave a Folder Inside a Chosen One Out of Search. Hidden Folders and App Data Are Always Skipped.",
+                            title = "Skip a subfolder",
+                            subtitle = "Leave a folder inside a chosen one out of search. Hidden folders and app data are always skipped.",
                             icon = Symbols.Outlined.FolderOff,
                             onClick = {
                                 val start = sortedFolderUris.firstOrNull()
@@ -356,8 +357,8 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                 }
                 item {
                     SettingsRow(
-                        title = "Choose Photos and Videos",
-                        subtitle = if (mediaCount > 0) "$mediaCount Chosen. Tap to Add More." else "Pick Photos and Videos with the Android Photo Picker.",
+                        title = "Choose photos and videos",
+                        subtitle = if (mediaCount > 0) "$mediaCount chosen. Tap to add more." else "Pick photos and videos to search",
                         icon = Symbols.Outlined.Image,
                         onClick = {
                             runCatching {
@@ -372,9 +373,9 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                 if (mediaCount > 0) {
                     item {
                         SettingsRow(
-                            title = "Clear Chosen Photos and Videos",
-                            subtitle = if (mediaCount == 1) "Stop Searching the Photo or Video Chosen Above."
-                                else "Stop Searching the $mediaCount Photos and Videos Chosen Above.",
+                            title = "Clear chosen photos and videos",
+                            subtitle = if (mediaCount == 1) "Stop searching the photo or video chosen above"
+                                else "Stop searching the $mediaCount photos and videos chosen above",
                             icon = Symbols.Outlined.DeleteSweep,
                             onClick = { confirmClearMedia = true },
                             showDivider = false,
@@ -385,8 +386,8 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                 item {
                     var imageText by rememberSetting(SettingsManager.FILES_IMAGE_TEXT)
                     SettingsRowToggle(
-                        title = "Search Text in Images",
-                        subtitle = "Find Screenshots and Photos by Text. Google Play Services Reads It on Your Phone and Sends Google Usage Statistics. Images Never Leave Your Phone.",
+                        title = "Search text in images",
+                        subtitle = "Find screenshots and photos by text. Google Play services reads it on your phone and sends Google usage statistics. Images never leave your phone.",
                         icon = Symbols.Filled.ImageSearch,
                         isChecked = imageText,
                         onCheckedChange = { enabled ->
@@ -420,8 +421,8 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                 item {
                     var hiddenFiles by rememberSetting(SettingsManager.FILES_HIDDEN_FILES)
                     SettingsRowToggle(
-                        title = "Show Hidden Files",
-                        subtitle = "Include Files Whose Names Start with a Dot.",
+                        title = "Show hidden files",
+                        subtitle = "Include files whose names start with a dot",
                         icon = Symbols.Outlined.Visibility,
                         isChecked = hiddenFiles,
                         onCheckedChange = { enabled ->
@@ -443,8 +444,8 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                 item {
                     var thumbnails by rememberSetting(SettingsManager.FILES_THUMBNAILS)
                     SettingsRowToggle(
-                        title = "Show Thumbnails",
-                        subtitle = "Show Previews of Photos and Videos in Results.",
+                        title = "Show thumbnails",
+                        subtitle = "Show previews of photos and videos in results",
                         icon = Symbols.Outlined.Image,
                         isChecked = thumbnails,
                         onCheckedChange = { thumbnails = it },
@@ -455,8 +456,8 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     // Explicit, off-by-default opt-in before on-device assistants may query indexed file metadata.
                     var shareWithAssistants by rememberSetting(SettingsManager.APP_FUNCTIONS_SHARE_FILES)
                     SettingsRowToggle(
-                        title = "Share with Assistants",
-                        subtitle = "Let On-Device Assistants Search Your Indexed Files Through Intelligent Search.",
+                        title = "Share with assistants",
+                        subtitle = "Let on-device assistants search your indexed files through Intelligent Search",
                         icon = Symbols.Outlined.Assistant,
                         isChecked = shareWithAssistants,
                         onCheckedChange = { shareWithAssistants = it },
@@ -464,15 +465,13 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     )
                 }
                 item { OpenFilesWithRow(showDivider = false) }
-                item { ResultsCountSetting(SettingsManager.FILE_RESULTS_COUNT, "File", defaultCount = 5) }
-                item { PrioritySetting(SettingsManager.SEARCH_WEIGHT_FILES, "File") }
             }
         }
         }
     }
 }
 
-/** The note atop File Search: an info icon, then what it searches, in the subtext style every settings row uses. */
+/** The note atop Files: an info icon, then what it searches, in the subtext style every settings row uses. */
 @Composable
 private fun FileSearchScopeNote() {
     Row(
@@ -499,5 +498,5 @@ private fun FileSearchScopeNote() {
 internal const val FILE_SEARCH_NOTE_ICON_TAG = "file_search_note_icon"
 
 internal const val FILE_SEARCH_SCOPE_NOTE =
-    "Intelligent Search Only Searches the Folders and Photos You Choose Here. Nothing Else on Your Storage Is Read, " +
-        "so No Storage Permission Is Needed. Start a Search with a File Type, like \"pdf invoice\", to Search Only That Type."
+    "Intelligent Search only searches the folders and photos you choose here. Nothing else on your storage is read, " +
+        "so no storage permission is needed. Start a search with a file type, like \"pdf invoice\", to search only that type."

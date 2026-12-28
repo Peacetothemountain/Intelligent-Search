@@ -80,10 +80,10 @@ class WidgetSettingsLayoutTest {
         showPage()
         // Only the compact live preview card (with its integrated Profile pill and System/Material toggle) stays
         // pinned; the subtheme strip, tabs, and every control below it scroll smoothly into view.
-        for (text in listOf("Profile 1", "System Design")) {
+        for (text in listOf("Profile 1", "System design")) {
             node(text).assert(insideScroll.not())
         }
-        for (text in listOf("Shortcuts", "Display G Icon", "Corner Radius")) {
+        for (text in listOf("Shortcuts", "Show G icon", "Corner radius")) {
             node(text).assert(insideScroll)
         }
         val scrolls = compose.onAllNodes(isScrollable, useUnmergedTree = true).fetchSemanticsNodes()
@@ -96,11 +96,11 @@ class WidgetSettingsLayoutTest {
         showPage()
         // Only the live preview card (including its Profile pill and System/Material selector) stays pinned;
         // tabs and controls scroll smoothly underneath.
-        for (text in listOf("Profile 1", "System Design")) node(text).assert(insideScroll.not())
-        for (text in listOf("Shortcuts", "Display G Icon")) node(text).assert(insideScroll)
+        for (text in listOf("Profile 1", "System design")) node(text).assert(insideScroll.not())
+        for (text in listOf("Shortcuts", "Show G icon")) node(text).assert(insideScroll)
         // At the default size the title sits in the bar, as on every page.
-        compose.onNodeWithText("Widget Customization").assert(isHeading())
-        assertEquals(1, layoutOf("Widget Customization").lineCount)
+        compose.onNodeWithText("Widget customization").assert(isHeading())
+        assertEquals(1, layoutOf("Widget customization").lineCount)
     }
 
     @Test
@@ -108,14 +108,14 @@ class WidgetSettingsLayoutTest {
     fun atTheLargestTextNothingIsCutOff() {
         showPage()
         // The title stays whole (no visual overflow, no split word) and remains the page heading.
-        val title = layoutOf("Widget Customization")
+        val title = layoutOf("Widget customization")
         assertFalse("the title is cut short", title.hasVisualOverflow)
-        assertFalse("the title splits a word", splitsAWord("Widget Customization", title))
-        compose.onNodeWithText("Widget Customization")
+        assertFalse("the title splits a word", splitsAWord("Widget customization", title))
+        compose.onNodeWithText("Widget customization")
             .assert(isHeading())
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Widget Customization"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Widget customization"))
         // The integrated Profile pill and design selector keep whole words without spilling out.
-        for (label in listOf("Profile 1", "System Design", "Material Design")) {
+        for (label in listOf("Profile 1", "System design", "Material Design")) {
             val layout = layoutOf(label)
             assertFalse("$label spills out", layout.hasVisualOverflow)
             assertFalse("$label splits a word", splitsAWord(label, layout))

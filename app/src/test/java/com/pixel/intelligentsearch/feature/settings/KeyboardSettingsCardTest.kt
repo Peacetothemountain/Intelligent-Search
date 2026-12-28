@@ -52,40 +52,34 @@ class KeyboardSettingsCardTest {
         compose.setContent { IntelligentSearchTheme(darkTheme = false) { Column { KeyboardSettingsCard() } } }
         compose.waitForIdle()
 
-        val voice = top("Start Assistant with Voice")
-        assertTrue("voice at $voice", voice < top("Show Keyboard When Search Opens"))
+        val voice = top("Start assistant with voice")
+        assertTrue("voice at $voice", voice < top("Show keyboard when search opens"))
 
-        compose.onNode(isToggleable() and hasText("Start Assistant with Voice")).performClick()
+        compose.onNode(isToggleable() and hasText("Start assistant with voice")).performClick()
         compose.waitForIdle()
         assertTrue(prefs[SettingsManager.ASSISTANT_STARTS_WITH_VOICE])
     }
 
     @Test
     fun searchBehaviorListsItOnceAtTheTopOfTheKeyboardCard() {
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { SearchBehaviorScreen(prefs) {} } }
-        compose.waitForIdle()
-        compose.onNodeWithText("More Options").performClick()
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { SearchPageScreen(prefs) {} } }
         compose.waitForIdle()
 
-        assertEquals(1, compose.onAllNodes(hasText("Start Assistant with Voice")).fetchSemanticsNodes().size)
-        // No longer among the overlay's switches, which end with Smart Clipboard Suggestions.
-        assertTrue(top("Smart Clipboard Suggestions") < top("Start Assistant with Voice"))
-        // Show Keyboard is among the everyday options, above More Options.
-        assertTrue(top("Show Keyboard When Search Opens") < top("Start Assistant with Voice"))
-        assertTrue(top("Start Assistant with Voice") < top("Enter Opens the First App"))
+        assertEquals(1, compose.onAllNodes(hasText("Start assistant with voice")).fetchSemanticsNodes().size)
+        assertTrue(top("Start assistant with voice") < top("Smart clipboard suggestions"))
+        assertTrue(top("Start assistant with voice") < top("Show keyboard when search opens"))
+        assertTrue(top("Start assistant with voice") < top("Enter opens the first app"))
     }
 
     /** Quick Launch, which Enter reads when nothing is the Best Match, has a switch of its own; still off by default. */
     @Test
     fun enterOpensTheFirstAppHasASwitchOnSearchBehavior() {
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { SearchBehaviorScreen(prefs) {} } }
-        compose.waitForIdle()
-        compose.onNodeWithText("More Options").performClick()
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { SearchPageScreen(prefs) {} } }
         compose.waitForIdle()
 
         assertFalse(prefs[SettingsManager.APP_QUICK_LAUNCH])
-        assertTrue(top("Show Keyboard When Search Opens") < top("Enter Opens the First App"))
-        compose.onNode(isToggleable() and hasText("Enter Opens the First App")).performClick()
+        assertTrue(top("Show keyboard when search opens") < top("Enter opens the first app"))
+        compose.onNode(isToggleable() and hasText("Enter opens the first app")).performClick()
         compose.waitForIdle()
         assertTrue(prefs[SettingsManager.APP_QUICK_LAUNCH])
     }

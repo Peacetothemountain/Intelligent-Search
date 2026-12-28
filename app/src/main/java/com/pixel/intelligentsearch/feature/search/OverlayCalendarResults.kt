@@ -252,7 +252,7 @@ private fun CalendarEventResultRow(
                             },
                             label = {
                                 Text(
-                                    "Join Call",
+                                    "Join call",
                                     fontFamily = GoogleSansFlex,
                                     fontWeight = FontWeight.Medium,
                                     modifier = Modifier.clearAndSetSemantics {}

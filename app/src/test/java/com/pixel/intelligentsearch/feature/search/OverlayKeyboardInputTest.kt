@@ -64,7 +64,7 @@ class OverlayKeyboardInputTest {
     private val batteryPages = mapOf(
         "Battery settings" to Intent.ACTION_POWER_USAGE_SUMMARY,
         "Battery Saver settings" to Settings.ACTION_BATTERY_SAVER_SETTINGS,
-        "Battery Optimization settings" to Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
+        "Battery optimization settings" to Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
     )
 
     @Before fun setUp() {

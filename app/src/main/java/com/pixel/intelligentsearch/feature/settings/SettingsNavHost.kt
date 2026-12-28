@@ -70,7 +70,7 @@ internal val SETTINGS_TUTORIAL_STEPS = mapOf(
     TutorialManager.GALLERY_STEP to TutorialStepInfo(
         "Gallery",
         "${com.pixel.intelligentsearch.feature.tabs.gallery.FAN_ORDER.size} looks for your search bar and search page. " +
-            "Swipe the Swatch Cards to see more, and tap one to try it on your home screen. Nothing changes until you " +
+            "Swipe the swatch cards to see more, and tap one to try it on your home screen. Nothing changes until you " +
             "tap Apply.",
         showArrow = false
     ),
@@ -828,14 +828,15 @@ fun SettingsScreensHub(
                             }
                             Route.Appearance -> AppearanceScreen(prefs, stableOnNavigate, stableOnBack)
                             Route.CustomIcons -> CustomIconsScreen(prefs, stableOnBack)
-                            Route.SearchSources -> SearchSourcesScreen(stableOnNavigate, stableOnBack)
-                            Route.SearchBehavior -> SearchBehaviorScreen(prefs, stableOnBack, stableOnNavigate)
-                            Route.LaunchPortal -> LaunchPortalScreen(prefs, stableOnBack)
-                            Route.AppSearch -> AppSearchScreen(prefs, stableOnNavigate, stableOnBack)
+                            // App and contact settings used to have pages of their own; anything still pointing at one lands on Results.
+                            Route.SearchSources, Route.AppSearch, Route.ContactSearch -> ResultsScreen(prefs, stableOnNavigate, stableOnBack)
+                            Route.SearchBehavior -> SearchPageScreen(prefs, stableOnBack)
+                            Route.Discover -> DiscoverSettingsScreen(stableOnBack)
+                            Route.About -> AboutScreen(prefs, stableOnNavigate, stableOnBack)
+                            Route.LaunchPortal -> LaunchPortalScreen(prefs, stableOnNavigate, stableOnBack)
                             Route.SearchPills -> SearchPillsScreen(prefs, stableOnBack)
                             Route.WebSearch -> WebSearchScreen(prefs, stableOnBack, stableOnNavigate, viewModel::clearSearchHistory)
                             Route.AiAnswers -> AiAnswersScreen(stableOnBack)
-                            Route.ContactSearch -> ContactSearchScreen(prefs, stableOnBack)
                             Route.FileSearch -> FileSearchScreen(prefs, stableOnBack)
                             Route.WidgetCustomization -> WidgetSettingsScreen(prefs, stableOnBack)
                             Route.ManageHiddenApps -> ManageHiddenAppsScreen(prefs, stableOnBack)

@@ -1,11 +1,13 @@
 package com.pixel.intelligentsearch.feature.search.today.cards
 
+import androidx.compose.runtime.Immutable
 import java.time.DayOfWeek
 import java.time.LocalDateTime
 
 /*
- * Discover's lead card, by NG Designs: the card that matters most now comes first, and the others keep their order.
- * It is only how the page shows its default arrangement; a page the user arranged never moves.
+ * How Discover shows its default arrangement, by NG Designs: the card that matters most now comes first, at the largest
+ * size; the others keep their order, with the ones that hold a single small fact side by side. A page the user arranged
+ * never moves.
  */
 
 private val MORNING = listOf(CardKind.WEATHER, CardKind.UP_NEXT)
@@ -35,18 +37,35 @@ internal fun DiscoverLayout.isDefaultArrangement(): Boolean {
         own.zipWithNext().all { (a, b) -> CardKind.PAGE_ORDER.indexOf(a.kind) < CardKind.PAGE_ORDER.indexOf(b.kind) }
 }
 
-/** This default arrangement with [lead] first. */
-internal fun DiscoverLayout.ledBy(lead: CardKind?): DiscoverLayout {
-    val card = cards.firstOrNull { it.kind == lead } ?: return this
-    return if (cards.first() === card) this else copy(cards = listOf(card) + (cards - card))
-}
+/** Which card leads the default arrangement now, and which are [small] enough now to share a row, [smallHeight] dp tall. */
+@Immutable
+internal data class DayPage(val lead: CardKind? = null, val small: Set<CardKind> = emptySet(), val smallHeight: Float = 0f) {
 
-/** This page with its [lead] card back in its usual place: the arrangement [ledBy] was made from. */
-internal fun DiscoverLayout.withoutLead(lead: CardKind?): DiscoverLayout {
-    val card = cards.firstOrNull()?.takeIf { it.kind == lead } ?: return this
-    val rest = cards.drop(1)
-    val place = CardKind.PAGE_ORDER.indexOf(card.kind)
-    val at = rest.indexOfFirst { CardKind.PAGE_ORDER.indexOf(it.kind).let { i -> i < 0 || i > place } }
-    val index = if (at < 0) rest.size else at
-    return copy(cards = rest.take(index) + card + rest.drop(index))
+    /** [plain], a default arrangement, as the page shows it: the lead first, and each small card beside the next one. */
+    fun show(plain: DiscoverLayout): DiscoverLayout {
+        val first = plain.cards.firstOrNull { it.kind == lead }
+        val rest = (if (first == null) plain.cards else plain.cards - first).toMutableList()
+        val shown = ArrayList<CardSpec>(plain.cards.size)
+        if (first != null) shown += first
+        while (rest.isNotEmpty()) {
+            val card = rest.removeAt(0)
+            val next = if (card.kind in small) rest.indexOfFirst { it.kind in small } else -1
+            if (next < 0) {
+                shown += card
+            } else {
+                shown += card.copy(frame = CardFrame(x = 0f, width = 0.5f, height = smallHeight))
+                shown += rest.removeAt(next).copy(frame = CardFrame(x = 0.5f, width = 0.5f, height = smallHeight))
+            }
+        }
+        return plain.copy(cards = shown)
+    }
+
+    /** The default arrangement [shown] was made from by [show], or null when it is one of the user's own. */
+    fun plain(shown: DiscoverLayout): DiscoverLayout? {
+        val (own, added) = shown.cards.partition { it.kind in CardKind.PAGE_ORDER }
+        val plain = shown.copy(
+            cards = own.sortedBy { CardKind.PAGE_ORDER.indexOf(it.kind) }.map { it.copy(frame = CardFrame()) } + added
+        )
+        return plain.takeIf { it.isDefaultArrangement() && show(it) == shown }
+    }
 }

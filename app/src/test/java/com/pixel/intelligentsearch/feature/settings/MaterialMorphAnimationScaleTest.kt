@@ -73,7 +73,8 @@ class MaterialMorphAnimationScaleTest {
 
     /** The last row on each page: the bottom card ends just under it. */
     private val pages = mapOf(
-        "Widget and shortcuts" to "Floating search button"
+        "Launch Portal" to "Home Screen Shortcut",
+        "Search Sources" to "Live Currency Rates"
     )
 
     @Before
@@ -104,8 +105,8 @@ class MaterialMorphAnimationScaleTest {
     @Composable
     private fun Page(name: String) {
         when (name) {
-            "Widget and shortcuts" -> LaunchPortalScreen(prefs) {}
-            else -> error("unknown page $name")
+            "Launch Portal" -> LaunchPortalScreen(prefs) {}
+            else -> SearchSourcesScreen({}) {}
         }
     }
 

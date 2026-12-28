@@ -174,9 +174,9 @@ internal fun PopLayer(pop: Pop?, phoneDark: Boolean, onClose: () -> Unit, snack:
         dims = { sheetDims || it !is Pop.Info },
         paneTitle = {
             when (it) {
-                is Pop.Share -> "Share look code"
-                is Pop.Info -> "How looks work"
-                else -> "Set wallpaper"
+                is Pop.Share -> "Share Look Code"
+                is Pop.Info -> "How Looks Work"
+                else -> "Set Wallpaper"
             }
         }
     ) { sheet ->
@@ -410,15 +410,15 @@ private fun ColumnScope.InfoSheet(info: Pop.Info, onClose: () -> Unit) {
                 Icon(Symbols.Info, null, tint = scheme.onTertiary, modifier = Modifier.size(24.dp))
             }
             Column {
-                SheetTitle("How looks work", Modifier.padding(bottom = 0.dp))
+                SheetTitle("How Looks Work", Modifier.padding(bottom = 0.dp))
                 SheetText("A look is a new style for your search bar.")
             }
         }
         // The three lines and the switch, each in a tile of its own, stacked as one group.
         val lines = listOf(
-            Triple(Symbols.Swipe, "Swipe the swatch cards to see more.", "You can also push a card up or down."),
-            Triple(Symbols.TouchApp, "Tap a swatch card to try out a new look.", "Your search bar stays the same until you tap Apply."),
-            Triple(Symbols.PinFilled, "Tap the number to jump to any look.", "Scroll to a number from 1 to ${FAN_ORDER.size}, then tap Go to look.")
+            Triple(Symbols.Swipe, "Swipe the Swatch Cards to see more.", "You can also push a card up or down."),
+            Triple(Symbols.TouchApp, "Tap a Swatch Card to try out a New Look.", "Your search bar stays the same until you tap Apply."),
+            Triple(Symbols.PinFilled, "Tap the number to jump to any look.", "Scroll to a number from 1 to ${FAN_ORDER.size}, then tap Go to Look.")
         )
         Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             lines.forEachIndexed { i, (icon, title, text) ->
@@ -480,8 +480,8 @@ private fun ColumnScope.InfoSheet(info: Pop.Info, onClose: () -> Unit) {
         }
     }
     SheetButtonGroup {
-        info.bringBack?.let { PreviewButton("Bring back your wallpaper", ButtonKind.Text, icon = Symbols.Wallpaper) { onClose(); it() } }
-        info.putBack?.let { PreviewButton("Use my last look", ButtonKind.Tonal, icon = Symbols.Undo) { onClose(); it() } }
+        info.bringBack?.let { PreviewButton("Bring Back Your Wallpaper", ButtonKind.Text, icon = Symbols.Wallpaper) { onClose(); it() } }
+        info.putBack?.let { PreviewButton("Use My Last Look", ButtonKind.Tonal, icon = Symbols.Undo) { onClose(); it() } }
         PreviewButton("Done", ButtonKind.Filled, onClick = onClose)
     }
 }
@@ -528,7 +528,7 @@ private fun HintSwitchLine(shape: Shape) {
     ) {
         Icon(Symbols.Gesture, null, tint = scheme.primary, modifier = Modifier.size(22.dp))
         Column(Modifier.weight(1f)) {
-            Text("Gesture hints", style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
+            Text("Gesture Hints", style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
             Text("Show the arrow that teaches the swipe.", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
         }
         // The row is the switch for TalkBack; GoogleMessagesSwitch plays its own toggle haptic on tap/drag.
@@ -536,7 +536,7 @@ private fun HintSwitchLine(shape: Shape) {
             com.pixel.intelligentsearch.core.ui.expressive.GoogleMessagesSwitch(
                 checked = on,
                 onCheckedChange = { set(it, playHaptic = false) },
-                label = "Gesture hints"
+                label = "Gesture Hints"
             )
         }
     }
@@ -644,18 +644,18 @@ private fun ColumnScope.ShareSheet(look: Look, phoneDark: Boolean, onClose: () -
         )
     }
     SheetButtonGroup {
-        PreviewButton("Copy code", ButtonKind.Tonal, icon = Symbols.ContentCopy) {
+        PreviewButton("Copy Code", ButtonKind.Tonal, icon = Symbols.ContentCopy) {
             context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Look code", code))
             onClose()
             snack(Snack("Code copied."))
         }
-        PreviewButton("Share code", ButtonKind.Tonal, icon = Symbols.IosShare) {
+        PreviewButton("Share Code", ButtonKind.Tonal, icon = Symbols.IosShare) {
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, code)
             runCatching { context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             onClose()
         }
         PreviewButton(
-            if (sharingCard) "Preparing…" else "Share card",
+            if (sharingCard) "Preparing…" else "Share Card",
             ButtonKind.Filled,
             icon = Symbols.QrCode,
             enabled = !sharingCard
@@ -724,7 +724,7 @@ private fun ColumnScope.WallpaperSheet(sheet: Pop.Wallpaper, phoneDark: Boolean,
     var where by remember { mutableStateOf(PhoneWallpaper.Where.Both) }
     // What it says scrolls if it must (the largest text); its two buttons stay in reach below.
     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-        SheetTitle("Set wallpaper")
+        SheetTitle("Set Wallpaper")
         SheetText("This replaces the wallpaper on your phone. Your phone's colors may change to match it.", Modifier.padding(bottom = 12.dp))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val barScale = ((maxWidth.value - 16f) / BAR_WIDTH.value).coerceAtMost(0.86f)
@@ -763,7 +763,7 @@ private fun ColumnScope.WallpaperSheet(sheet: Pop.Wallpaper, phoneDark: Boolean,
     }
     SheetButtonGroup {
         PreviewButton("Cancel", ButtonKind.Text, onClick = onClose)
-        PreviewButton(if (sheet.busy) "Setting…" else "Set wallpaper", ButtonKind.Filled) {
+        PreviewButton(if (sheet.busy) "Setting…" else "Set Wallpaper", ButtonKind.Filled) {
             if (!sheet.busy) {
                 sheet.busy = true
                 sheet.onSet(where)

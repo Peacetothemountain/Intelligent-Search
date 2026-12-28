@@ -53,7 +53,7 @@ class AutoBackupCardTest {
             }
         }
         compose.settle(steps = 3)
-        compose.onNodeWithText("Choose folder and turn on").assertExists()
+        compose.onNodeWithText("Choose Folder and Turn On").assertExists()
 
         // Turned on by work that finished after the user left the page (the card's own run, or a relock mid-run).
         page.registry.currentState = Lifecycle.State.STARTED

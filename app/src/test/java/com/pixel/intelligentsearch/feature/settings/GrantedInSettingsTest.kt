@@ -154,8 +154,8 @@ class GrantedInSettingsTest {
     @Test
     fun comingBackWithoutAllowingLeavesContactsOff() {
         declinedBefore(Manifest.permission.READ_CONTACTS)
-        show { ResultsScreen(prefs, {}, {}) }
-        compose.onNode(isToggleable() and hasText("Contacts")).performClick()
+        show { SearchSourcesScreen({}, {}) }
+        compose.onNode(isToggleable() and hasContentDescription("Contacts")).performClick()
         compose.waitForIdle()
         tap("Allow")
 
@@ -174,7 +174,7 @@ class GrantedInSettingsTest {
         inAndroidsOrder = true
         declinedBefore(Manifest.permission.POST_NOTIFICATIONS)
         show { LaunchPortalScreen(prefs) {} }
-        compose.onNode(isToggleable() and hasText("Notification shortcut")).performScrollTo().performClick()
+        compose.onNode(isToggleable() and hasText("Notification Shortcut")).performScrollTo().performClick()
         compose.waitForIdle()
         tap("Allow")
 
@@ -222,8 +222,8 @@ class GrantedInSettingsTest {
     fun contactsAllowedOnAppInfoTurnTheSearchSourcesSwitchOnInAndroidsOrder() {
         inAndroidsOrder = true
         declinedBefore(Manifest.permission.READ_CONTACTS)
-        show { ResultsScreen(prefs, {}, {}) }
-        compose.onNode(isToggleable() and hasText("Contacts")).performClick()
+        show { SearchSourcesScreen({}, {}) }
+        compose.onNode(isToggleable() and hasContentDescription("Contacts")).performClick()
         compose.waitForIdle()
         tap("Allow")
         assertFalse(prefs[SettingsManager.SEARCH_CONTACTS])
@@ -239,12 +239,12 @@ class GrantedInSettingsTest {
         show { Column { AtAGlanceSettingsCard() } }
         compose.onNode(isToggleable() and hasText("Birthdays")).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Turn on Contacts first").assertExists()
-        compose.onNodeWithText("Allow contacts access?").assertDoesNotExist()
+        compose.onNodeWithText("Turn On Contact Search First").assertExists()
+        compose.onNodeWithText("Allow Contacts Access?").assertDoesNotExist()
         assertFalse(prefs[SettingsManager.GLANCE_BIRTHDAYS])
         assertFalse(prefs[SettingsManager.SEARCH_CONTACTS])
-        tap("Got it")
-        compose.onNodeWithText("Turn on Contacts first").assertDoesNotExist()
+        tap("Got It")
+        compose.onNodeWithText("Turn On Contact Search First").assertDoesNotExist()
     }
 
     @Test
@@ -254,9 +254,9 @@ class GrantedInSettingsTest {
         var lookedUp = 0
         show {
             val location = rememberApproximateLocationRequest { lookedUp++ }
-            TextButton(onClick = location::request) { Text("Use approximate location") }
+            TextButton(onClick = location::request) { Text("Use Approximate Location") }
         }
-        tap("Use approximate location")
+        tap("Use Approximate Location")
         tap("Allow")
         assertEquals(0, lookedUp)
 
@@ -275,9 +275,9 @@ class GrantedInSettingsTest {
         var host: android.app.Activity? = null
         show {
             host = LocalContext.current.findActivity()
-            ResultsScreen(prefs, {}, {})
+            SearchSourcesScreen({}, {})
         }
-        compose.onNode(isToggleable() and hasText("Contacts")).performClick()
+        compose.onNode(isToggleable() and hasContentDescription("Contacts")).performClick()
         compose.waitForIdle()
         tap("Allow")
         tap("Open Settings")

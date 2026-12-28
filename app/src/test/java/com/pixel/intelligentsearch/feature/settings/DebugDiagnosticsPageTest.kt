@@ -133,8 +133,8 @@ class DebugDiagnosticsPageTest {
             }
         }
         compose.settle(steps = 5)
-        compose.onNodeWithTag(BATTERY_STATUS_CHIP_TAG).assertTextEquals("USB debugging")
-        compose.onNodeWithText("USB debugging · Charging").assertExists()
+        compose.onNodeWithTag(BATTERY_STATUS_CHIP_TAG).assertTextEquals("USB Debugging")
+        compose.onNodeWithText("USB Debugging · Charging").assertExists()
     }
 
     @Suppress("DEPRECATION") // Sticky broadcasts are how the system publishes these states; tests stand in for it.
@@ -154,8 +154,8 @@ class DebugDiagnosticsPageTest {
                 .putExtra("connected", true).putExtra("configured", true).putExtra("adb", true)
         )
         val battery = DeviceDiagnosticsSampler(context).sample().battery
-        assertEquals("USB debugging · Charging", battery.chargingRateStr)
-        assertEquals("USB debugging", battery.power?.shortLabel)
+        assertEquals("USB Debugging · Charging", battery.chargingRateStr)
+        assertEquals("USB Debugging", battery.power?.shortLabel)
 
         // Unplugged: no connection status, and the chip goes back to the health rating.
         context.sendStickyBroadcast(

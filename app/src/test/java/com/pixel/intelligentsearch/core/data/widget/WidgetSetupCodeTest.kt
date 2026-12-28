@@ -94,7 +94,7 @@ class WidgetSetupCodeTest {
 
     @Test
     fun aButtonForTheSharersOwnAppIsNotShared() {
-        val withOwnApp = custom(WidgetDesign.SYSTEM).copy(shortcut2 = "Custom app")
+        val withOwnApp = custom(WidgetDesign.SYSTEM).copy(shortcut2 = "Custom App")
         val code = WidgetSetupCode.encode(WidgetProfileDesign(WidgetDesign.SYSTEM, withOwnApp, stock(WidgetDesign.MATERIAL)))
         val got = WidgetSetupCode.decode(code, mine(), defaults)!!
         assertEquals("None", got.system.shortcut2)

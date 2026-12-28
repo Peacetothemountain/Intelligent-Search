@@ -157,7 +157,7 @@ internal fun ParticlePresenceMedallion(
 }
 
 /**
- * Full-size interactive 3D particle presence sculpture for the Backup Vault Hero card.
+ * Full-size interactive 3D particle presence sculpture for the Encrypted Backup Vault Hero card.
  * Supports smooth 300ms crossfade morphs between modes, pointer magnetic parting, viewport &
  * IME/dialog auto-pausing, and automatic fallbacks for Remove Animations, Battery Saver (30 Hz),
  * and physical thermal throttle.

@@ -136,7 +136,7 @@ class ExpandedAppFunctionsWave6Test {
 
         val wifi = androidSettingsSearchResults(app, "wifi", limit = 5, settingsSearch = settingsSearch)
         assertEquals("Wi-Fi", wifi.firstOrNull()?.title)
-        assertEquals("Network & internet", wifi.firstOrNull()?.category)
+        assertEquals("Network & Internet", wifi.firstOrNull()?.category)
         assertEquals(Settings.ACTION_WIFI_SETTINGS, wifi.firstOrNull()?.action)
 
         val battery = androidSettingsSearchResults(app, "battery", limit = 1, settingsSearch = settingsSearch)
@@ -147,7 +147,7 @@ class ExpandedAppFunctionsWave6Test {
 
         val bluetooth = androidSettingsSearchResults(app, "bluetooth", limit = 5, settingsSearch = settingsSearch)
         assertEquals("Bluetooth", bluetooth.firstOrNull()?.title)
-        assertEquals("Connected devices", bluetooth.firstOrNull()?.category)
+        assertEquals("Connected Devices", bluetooth.firstOrNull()?.category)
         assertEquals(Settings.ACTION_BLUETOOTH_SETTINGS, bluetooth.firstOrNull()?.action)
 
         // Internal Intelligent Search app settings routes (appRoute != null) must never be returned as Android settings.

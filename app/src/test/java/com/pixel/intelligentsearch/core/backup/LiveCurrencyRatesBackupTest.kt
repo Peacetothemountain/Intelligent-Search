@@ -103,7 +103,7 @@ class LiveCurrencyRatesBackupTest {
         // So the policy may not say a restore never lets rates be fetched: it names the settings that can.
         val policy = listOf(File("PRIVACY_POLICY.md"), File("../PRIVACY_POLICY.md")).first(File::isFile).readText()
         val restoreLine = policy.lines().single { it.contains("Restoring a backup") }
-        for (words in listOf("Live currency rates", "Calculator", "search engine", "Tor", "resume")) {
+        for (words in listOf("Live Currency Rates", "Calculator", "search engine", "Tor", "resume")) {
             assertTrue("the restore line should mention \"$words\": $restoreLine", restoreLine.contains(words))
         }
     }

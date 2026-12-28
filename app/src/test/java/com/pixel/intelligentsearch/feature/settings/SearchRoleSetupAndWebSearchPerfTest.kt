@@ -193,7 +193,7 @@ class SearchRoleSetupAndWebSearchPerfTest {
         compose.waitForIdle()
 
         assertEquals("dialog, cards, and setup path must share a single initial read", 1, reads.get())
-        compose.onNodeWithText("Copy commands").assertExists()
+        compose.onNodeWithText("Copy Commands").assertExists()
 
         // No 2-second polling loop while the dialog sits open.
         compose.mainClock.advanceTimeBy(8_000L)
@@ -233,8 +233,8 @@ class SearchRoleSetupAndWebSearchPerfTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("Search engine").assertExists()
-        compose.onNodeWithText("Quick web shortcuts").assertExists()
+        compose.onNodeWithText("Search Engine").assertExists()
+        compose.onNodeWithText("Quick Web Shortcuts").assertExists()
     }
 
     private fun setAnimatorDurationScale(scale: Float) {

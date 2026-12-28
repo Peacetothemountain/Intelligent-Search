@@ -67,30 +67,32 @@ class SettingsComponentsAccessibilityTest {
         show {
             var checked by remember { mutableStateOf(true) }
             SettingsRowToggle(
-                title = "Fuzzy search",
-                subtitle = "Allow typos when searching for apps",
+                title = "Fuzzy Search",
+                subtitle = "Allow Typos When Searching for Apps.",
                 isChecked = checked,
                 onCheckedChange = { checked = it }
             )
         }
         compose.onAllNodes(isToggleable()).assertCountEquals(1)
-        compose.onNode(isToggleable()).assertTextContains("Fuzzy search").assertIsOn()
+        compose.onNode(isToggleable()).assertTextContains("Fuzzy Search").assertIsOn()
 
         compose.onNode(isToggleable()).performClick()
         compose.onNode(isToggleable()).assertIsOff()
     }
 
     @Test
-    fun aRowOfTheResultOrderSaysItsPlace() {
-        show { ResultsScreen(prefs, {}) {} }
-        compose.onNode(androidx.compose.ui.test.hasText("Apps") and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "1 of 4")).assertExists()
+    fun aPrioritySliderNamesItsLevelInsteadOfAPercentage() {
+        prefs.edit().put(SettingsManager.SEARCH_WEIGHT_CONTACTS, 50).commit()
+        show { ContactSearchScreen(prefs) {} }
+        compose.onNodeWithContentDescription("Contact priority weight")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Medium"))
     }
 
     @Test
     fun eachResetButtonSaysWhatItResets() {
         show { AppearanceScreen(prefs, {}, {}) }
         compose.onAllNodesWithContentDescription("Reset to Default").assertCountEquals(0)
-        compose.onNodeWithContentDescription("Reset Background blur").assertExists()
+        compose.onNodeWithContentDescription("Reset Background Blur").assertExists()
     }
 
     @Test
@@ -118,7 +120,7 @@ class SettingsComponentsAccessibilityTest {
 
     @Test
     fun sectionHeadersAreHeadings() {
-        show { ResultsScreen(prefs, {}, {}) }
-        compose.onNodeWithText("What to search").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        show { AppSearchScreen(prefs, {}, {}) }
+        compose.onNodeWithText("App Settings").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }
 }

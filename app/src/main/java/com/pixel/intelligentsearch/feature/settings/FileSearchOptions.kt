@@ -51,8 +51,8 @@ import kotlinx.coroutines.withContext
 @androidx.compose.runtime.Immutable
 internal class OpenerOption(val packageName: String, val label: String, val icon: ImageBitmap?)
 
-internal const val ASK_EVERY_TIME_LABEL = "Ask every time"
-internal const val DEFAULT_APP_LABEL = "Default app"
+internal const val ASK_EVERY_TIME_LABEL = "Ask Every Time"
+internal const val DEFAULT_APP_LABEL = "Default App"
 
 /**
  * The choices for one file type: Ask Every Time, Default App, then each app that opens the type. Two apps with the
@@ -75,20 +75,20 @@ internal fun openWithEntries(apps: List<OpenerOption>): List<Pair<String, OpenWi
  */
 internal fun openWithLabel(choice: OpenWithChoice, apps: List<OpenerOption>?): String =
     openWithEntries(apps.orEmpty()).firstOrNull { it.second == choice }?.first ?: when {
-        apps == null -> "Chosen app"
+        apps == null -> "Chosen App"
         else -> ASK_EVERY_TIME_LABEL
     }
 
 /**
- * Files' Open Files With row: one row for every file type, opening [OpenFilesWithDialog], where each type
+ * File Search's Open Files With row: one row for every file type, opening [OpenFilesWithDialog], where each type
  * shows the app it opens in and can be changed.
  */
 @Composable
 internal fun OpenFilesWithRow(showDivider: Boolean) {
     var open by remember { mutableStateOf(false) }
     SettingsRow(
-        title = "Open files with",
-        subtitle = "Choose the app each type of file opens in",
+        title = "Open Files With",
+        subtitle = "Choose the App Each Type of File Opens In.",
         icon = Symbols.AutoMirrored.Outlined.OpenInNew,
         onClick = { open = true },
         showDivider = showDivider
@@ -128,7 +128,7 @@ internal fun OpenFilesWithDialog(onDismiss: () -> Unit) {
         properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
         title = {
             Text(
-                text = group?.let { "Open ${it.label} with" } ?: "Open files with",
+                text = group?.let { "Open ${it.label} With" } ?: "Open Files With",
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.titleLarge
             )

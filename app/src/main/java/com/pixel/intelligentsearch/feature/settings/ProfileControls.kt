@@ -39,7 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /**
- * The profile bar the quick app panel and Widget Customization share: a chip for each of Profile 1 to [count], its
+ * The profile bar Application Search and Widget Customization share: a chip for each of Profile 1 to [count], its
  * outlined icon filled while it's the [selected] one.
  */
 @Composable
@@ -222,7 +222,7 @@ internal fun ProfileStateActions(
         onSave = onSave,
         resetMessage = "Profile $profile reset to its saved state.",
         saveMessage = "Profile $profile's reset point saved.",
-        saveDescription = "Save profile state",
+        saveDescription = "Save Profile State",
         enabled = enabled
     )
 }
@@ -242,7 +242,7 @@ internal fun SavedStateActions(
         onReset()
         Toast.makeText(context, resetMessage, Toast.LENGTH_SHORT).show()
     }) {
-        Icon(Symbols.Outlined.RestartAlt, contentDescription = "Reset to saved state")
+        Icon(Symbols.Outlined.RestartAlt, contentDescription = "Reset to Saved State")
     }
     IconButton(enabled = enabled, onClick = {
         onSave()

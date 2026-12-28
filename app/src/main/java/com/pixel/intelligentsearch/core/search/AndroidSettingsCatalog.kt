@@ -50,20 +50,20 @@ object AndroidSettingsCatalog {
         add(page("wifi", "Wi-Fi", Settings.ACTION_WIFI_SETTINGS, "wifi",
             "wifi", "wi fi", "wireless", "wlan", "networks", "wifi networks", "wifi password", "wi fi password",
             "wifi calling", "wi fi calling"))
-        add(page("network", "Network & internet", Settings.ACTION_WIRELESS_SETTINGS, "network",
+        add(page("network", "Network & Internet", Settings.ACTION_WIRELESS_SETTINGS, "network",
             "network", "internet", "hotspot", "tethering", "wifi hotspot", "portable hotspot", "mobile hotspot", "hot spot",
             "data saver", "private dns"))
-        add(page("mobile_network", "Mobile network", Settings.ACTION_DATA_ROAMING_SETTINGS, "mobile_network",
+        add(page("mobile_network", "Mobile Network", Settings.ACTION_DATA_ROAMING_SETTINGS, "mobile_network",
             "mobile network", "mobile data", "cellular", "cellular data", "roaming", "sim", "carrier", "apn"))
-        add(page("data_usage", "Data usage", Settings.ACTION_DATA_USAGE_SETTINGS, "data_usage",
+        add(page("data_usage", "Data Usage", Settings.ACTION_DATA_USAGE_SETTINGS, "data_usage",
             "data usage", "data use", "mobile data usage", "data limit", "data warning"))
-        add(page("airplane", "Airplane mode", Settings.ACTION_AIRPLANE_MODE_SETTINGS, "airplane",
+        add(page("airplane", "Airplane Mode", Settings.ACTION_AIRPLANE_MODE_SETTINGS, "airplane",
             "airplane mode", "airplane", "air plane mode", "aeroplane mode", "flight mode"))
         add(page("bluetooth", "Bluetooth", Settings.ACTION_BLUETOOTH_SETTINGS, "bluetooth",
             "bluetooth", "bt", "blue tooth", "pairing", "pair new device", "connected devices", "headphones", "earbuds",
             "auracast", "audio sharing"))
         add(page("nfc", "NFC", Settings.ACTION_NFC_SETTINGS, "nfc", "nfc", "near field communication"))
-        add(page("contactless", "Contactless payments", Settings.ACTION_NFC_PAYMENT_SETTINGS, "contactless",
+        add(page("contactless", "Contactless Payments", Settings.ACTION_NFC_PAYMENT_SETTINGS, "contactless",
             "contactless payments", "tap and pay", "tap to pay", "nfc payment", "default payment app"))
         add(page("cast", "Cast", Settings.ACTION_CAST_SETTINGS, "cast",
             "cast", "screen cast", "screen mirroring", "mirror screen"))
@@ -75,7 +75,7 @@ object AndroidSettingsCatalog {
         add(page("battery_saver", "Battery Saver", Settings.ACTION_BATTERY_SAVER_SETTINGS, "battery_saver",
             "battery saver", "power saver", "low power mode", "extreme battery saver", "power saving mode", "power saving",
             "battery saving mode", "battery saver mode"))
-        add(page("battery_optimization", "Battery optimization", Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, "battery",
+        add(page("battery_optimization", "Battery Optimization", Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, "battery",
             "battery optimization", "battery optimisation", "background usage", "unrestricted battery"))
 
         // Display & sound
@@ -85,45 +85,45 @@ object AndroidSettingsCatalog {
             "smooth display"))
         add(page("night_light", "Night Light", Settings.ACTION_NIGHT_DISPLAY_SETTINGS, "night_light",
             "night light", "blue light", "blue light filter", "eye comfort", "night mode", "night shift", "warm screen"))
-        add(page("auto_rotate", "Auto-rotate screen", Settings.ACTION_AUTO_ROTATE_SETTINGS, "auto_rotate",
+        add(page("auto_rotate", "Auto-Rotate Screen", Settings.ACTION_AUTO_ROTATE_SETTINGS, "auto_rotate",
             "auto rotate", "autorotate", "rotation", "screen rotation", "rotate"))
-        add(page("wallpaper", "Wallpaper & style", Intent.ACTION_SET_WALLPAPER, "wallpaper",
+        add(page("wallpaper", "Wallpaper & Style", Intent.ACTION_SET_WALLPAPER, "wallpaper",
             "wallpaper", "wallpapers", "change wallpaper", "background", "wallpaper and style",
             "custom hues", "color intensity", "color theme", "theme colors"))
-        add(page("screen_saver", "Screen saver", Settings.ACTION_DREAM_SETTINGS, "screen_saver",
+        add(page("screen_saver", "Screen Saver", Settings.ACTION_DREAM_SETTINGS, "screen_saver",
             "screen saver", "screensaver", "daydream"))
-        add(page("sound", "Sound & vibration", Settings.ACTION_SOUND_SETTINGS, "sound",
+        add(page("sound", "Sound & Vibration", Settings.ACTION_SOUND_SETTINGS, "sound",
             "sound", "vibration", "vibrate", "haptics", "volume", "ringtone", "ring tone", "notification sound", "alarm sound"))
         add(page("dnd", "Do Not Disturb", Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS, "dnd",
             "do not disturb", "do not disturb mode", "dnd", "silence", "silent", "silent mode", "priority mode", "modes"))
 
         // Notifications & apps
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            add(page("notifications", "App notifications", Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS, "notifications",
+            add(page("notifications", "App Notifications", Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS, "notifications",
                 "notifications", "app notifications", "notification settings", "priority notifications", "highlight"))
         }
-        add(page("notification_access", "Device & app notifications", Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, "notification_access",
+        add(page("notification_access", "Device & App Notifications", Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, "notification_access",
             "notification access", "notification listener", "notification read reply"))
         add(page("apps", "Apps", Settings.ACTION_APPLICATION_SETTINGS, "apps",
             "apps", "applications", "app info", "installed apps", "all apps", "manage apps", "uninstall apps"))
-        add(page("default_apps", "Default apps", Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, "default_apps",
+        add(page("default_apps", "Default Apps", Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, "default_apps",
             "default apps", "default browser", "default dialer", "default calling app", "default sms app", "default assistant",
             "open by default"))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
             add(page("default_search_engine", "Default Search Engine", DEFAULT_SEARCH_ENGINE_SETTINGS, "is_web",
                 "default search engine", "search engine", "search engine app", "home search bar"))
         }
-        add(page("home_app", "Home app", Settings.ACTION_HOME_SETTINGS, "home_app",
+        add(page("home_app", "Home App", Settings.ACTION_HOME_SETTINGS, "home_app",
             "home app", "launcher", "default launcher", "home screen app"))
-        add(page("overlay", "Display over other apps", Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "overlay",
+        add(page("overlay", "Display Over Other Apps", Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "overlay",
             "display over other apps", "draw over other apps", "overlay permission", "appear on top"))
-        add(page("write_settings", "Modify system settings", Settings.ACTION_MANAGE_WRITE_SETTINGS, "write_settings",
+        add(page("write_settings", "Modify System Settings", Settings.ACTION_MANAGE_WRITE_SETTINGS, "write_settings",
             "modify system settings", "write settings"))
-        add(page("unknown_apps", "Install unknown apps", Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "unknown_apps",
+        add(page("unknown_apps", "Install Unknown Apps", Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "unknown_apps",
             "install unknown apps", "unknown sources", "sideload", "apk install"))
-        add(page("all_files_access", "All files access", Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION, "all_files_access",
+        add(page("all_files_access", "All Files Access", Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION, "all_files_access",
             "all files access", "manage all files", "file access"))
-        add(page("usage_access", "Usage access", Settings.ACTION_USAGE_ACCESS_SETTINGS, "usage_access",
+        add(page("usage_access", "Usage Access", Settings.ACTION_USAGE_ACCESS_SETTINGS, "usage_access",
             "usage access", "usage data access", "app usage access"))
 
         // Storage, location, privacy & security
@@ -139,9 +139,9 @@ object AndroidSettingsCatalog {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
             Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.CINNAMON_BUN_2
         ) {
-            add(page("app_lock", "App lock", Settings.ACTION_APP_LOCK_SETTINGS, "security",
+            add(page("app_lock", "App Lock", Settings.ACTION_APP_LOCK_SETTINGS, "security",
                 "app lock", "lock apps", "locked apps", "lock app"))
-            add(page("manage_contacts", "Manage contacts", Settings.ACTION_MANAGE_CONTACTS, "is_contacts",
+            add(page("manage_contacts", "Manage Contacts", Settings.ACTION_MANAGE_CONTACTS, "is_contacts",
                 "manage contacts", "contacts access", "contact permissions"))
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -149,7 +149,7 @@ object AndroidSettingsCatalog {
                 "health connect", "health permissions", "fitness data"))
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            add(page("passwords", "Passwords, passkeys & accounts", Settings.ACTION_CREDENTIAL_PROVIDER, "passwords",
+            add(page("passwords", "Passwords, Passkeys & Accounts", Settings.ACTION_CREDENTIAL_PROVIDER, "passwords",
                 "passwords", "passkeys", "password manager", "autofill", "credential manager"))
         }
         add(page("accounts", "Accounts", Settings.ACTION_SYNC_SETTINGS, "accounts",
@@ -160,45 +160,45 @@ object AndroidSettingsCatalog {
         // Accessibility & input
         add(page("accessibility", "Accessibility", Settings.ACTION_ACCESSIBILITY_SETTINGS, "accessibility",
             "accessibility", "a11y", "talkback", "magnification", "select to speak", "color correction", "colour correction"))
-        add(page("captions", "Caption preferences", Settings.ACTION_CAPTIONING_SETTINGS, "captions",
+        add(page("captions", "Caption Preferences", Settings.ACTION_CAPTIONING_SETTINGS, "captions",
             "captions", "caption preferences", "subtitles", "live caption"))
         add(page("languages", "Languages", Settings.ACTION_LOCALE_SETTINGS, "languages",
             "language", "languages", "system language", "locale"))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            add(page("regional", "Regional preferences", Settings.ACTION_REGIONAL_PREFERENCES_SETTINGS, "regional",
+            add(page("regional", "Regional Preferences", Settings.ACTION_REGIONAL_PREFERENCES_SETTINGS, "regional",
                 "regional preferences", "region", "temperature units", "first day of week", "numbers preferences"))
         }
-        add(page("keyboard", "On-screen keyboard", Settings.ACTION_INPUT_METHOD_SETTINGS, "keyboard",
+        add(page("keyboard", "On-Screen Keyboard", Settings.ACTION_INPUT_METHOD_SETTINGS, "keyboard",
             "keyboard", "on screen keyboard", "input method", "gboard", "virtual keyboard"))
-        add(page("physical_keyboard", "Physical keyboard", Settings.ACTION_HARD_KEYBOARD_SETTINGS, "keyboard",
+        add(page("physical_keyboard", "Physical Keyboard", Settings.ACTION_HARD_KEYBOARD_SETTINGS, "keyboard",
             "physical keyboard", "hardware keyboard", "keyboard layout"))
-        add(page("dictionary", "Personal dictionary", Settings.ACTION_USER_DICTIONARY_SETTINGS, "dictionary",
+        add(page("dictionary", "Personal Dictionary", Settings.ACTION_USER_DICTIONARY_SETTINGS, "dictionary",
             "personal dictionary", "user dictionary", "dictionary"))
         // Voice input is speech recognition; reading text aloud is the Text-to-Speech page's.
-        add(page("voice_input", "Voice input", Settings.ACTION_VOICE_INPUT_SETTINGS, "voice_input",
+        add(page("voice_input", "Voice Input", Settings.ACTION_VOICE_INPUT_SETTINGS, "voice_input",
             "voice input", "speech recognition", "voice typing"))
-        add(page("tts", "Text-to-speech output", TTS_SETTINGS, "tts",
+        add(page("tts", "Text-to-Speech Output", TTS_SETTINGS, "tts",
             "text to speech", "tts", "speech rate", "speech output", "preferred engine"))
 
         // System
-        add(page("date_time", "Date & time", Settings.ACTION_DATE_SETTINGS, "date_time",
+        add(page("date_time", "Date & Time", Settings.ACTION_DATE_SETTINGS, "date_time",
             "date and time", "date & time", "date", "time", "time zone", "timezone", "24 hour"))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
             Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.CINNAMON_BUN_2
         ) {
-            add(page("home_time_zone", "Home time zone", Settings.ACTION_HOME_TIME_ZONE_SETTINGS, "date_time",
+            add(page("home_time_zone", "Home Time Zone", Settings.ACTION_HOME_TIME_ZONE_SETTINGS, "date_time",
                 "home time zone", "home timezone", "home clock", "dual clock"))
         }
         add(page("printing", "Printing", Settings.ACTION_PRINT_SETTINGS, "printing", "printing", "print", "printer"))
-        add(page("developer", "Developer options", Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS, "developer",
+        add(page("developer", "Developer Options", Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS, "developer",
             "developer options", "developer", "usb debugging", "adb", "wireless debugging", "dev options"))
-        add(page("about", "About phone", Settings.ACTION_DEVICE_INFO_SETTINGS, "about",
+        add(page("about", "About Phone", Settings.ACTION_DEVICE_INFO_SETTINGS, "about",
             "about phone", "about device", "build number", "android version", "device name", "imei", "model number",
             "phone model", "phone number"))
-        add(page("system_update", "System update", SYSTEM_UPDATE_SETTINGS, "system_update",
+        add(page("system_update", "System Update", SYSTEM_UPDATE_SETTINGS, "system_update",
             "system update", "software update", "android update", "security update"))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            add(page("satellite", "Satellite messaging", Settings.ACTION_SATELLITE_SETTING, "satellite",
+            add(page("satellite", "Satellite Messaging", Settings.ACTION_SATELLITE_SETTING, "satellite",
                 "satellite", "satellite messaging", "satellite sos"))
         }
     }

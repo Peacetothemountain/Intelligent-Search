@@ -164,8 +164,8 @@ class AiAnswersScreenTest {
         compose.waitForIdle()
 
         compose.onNodeWithText(UNREADABLE_KEY_WARNING_TEXT).assertExists()
-        compose.onNodeWithText("Encrypted on this phone and never backed up").assertDoesNotExist()
-        compose.onNodeWithText("Clear key").performClick()
+        compose.onNodeWithText("Encrypted on This Phone and Never Backed Up.").assertDoesNotExist()
+        compose.onNodeWithText("Clear Key").performClick()
         compose.waitForIdle()
 
         compose.onNodeWithText(UNREADABLE_KEY_WARNING_TEXT).assertDoesNotExist()

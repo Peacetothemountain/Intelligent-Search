@@ -82,10 +82,10 @@ class WebQuickShortcutsCardTest {
     }
 
     private fun customTriggerField(): SemanticsNodeInteraction =
-        compose.onNode(hasSetTextAction() and hasText("Custom trigger symbol"))
+        compose.onNode(hasSetTextAction() and hasText("Custom Trigger Symbol"))
 
     private fun pickCustomTrigger() {
-        compose.onNodeWithText("Shortcut trigger symbol").performClick()
+        compose.onNodeWithText("Shortcut Trigger Symbol").performClick()
         compose.settle(steps = 3)
         compose.onNodeWithText("Custom").performClick()
         compose.settle(steps = 3)
@@ -177,6 +177,6 @@ class WebQuickShortcutsCardTest {
     @Test
     fun activeShortcutsIsAHeading() {
         show()
-        compose.onNode(hasText("Active shortcuts") and isHeading()).assertExists()
+        compose.onNode(hasText("Active Shortcuts") and isHeading()).assertExists()
     }
 }

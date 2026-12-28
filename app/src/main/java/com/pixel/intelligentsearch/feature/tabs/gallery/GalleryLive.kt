@@ -57,7 +57,7 @@ internal object GalleryLive {
 
     /** Yours Now, the first look of the fan: the search bar as the settings have it now ([refreshG] reads it). */
     const val NOW_ID = "yours"
-    private const val NOW_NAME = "Yours now"
+    private const val NOW_NAME = "Yours Now"
     private const val NOW_DESC = "Your search bar as it is right now, on your wallpaper."
     var now by androidx.compose.runtime.mutableStateOf(Look(NOW_ID, NOW_NAME, NOW_DESC, origin = Origin.Mine))
         private set

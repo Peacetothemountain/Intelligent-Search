@@ -76,21 +76,21 @@ class LiveCurrencyRatesSettingTest {
 
     @Test
     fun theRowIsShownOnlyWhileTheCalculatorIsOn() {
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ResultsScreen(prefs, {}, {}) } }
-        compose.onNodeWithText("Live currency rates").assertExists()
-        compose.onNodeWithText("Update currency rates daily from the European Central Bank").assertExists()
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { SearchSourcesScreen({}, {}) } }
+        compose.onNodeWithText("Live Currency Rates").assertExists()
+        compose.onNodeWithText("Update Currency Rates Daily from the European Central Bank.").assertExists()
 
         tap("Calculator")
         assertEquals(false, prefs[SettingsManager.SEARCH_CALCULATOR])
-        compose.onNodeWithText("Live currency rates").assertDoesNotExist()
+        compose.onNodeWithText("Live Currency Rates").assertDoesNotExist()
 
         tap("Calculator")
-        compose.onNodeWithText("Live currency rates").assertExists()
+        compose.onNodeWithText("Live Currency Rates").assertExists()
     }
 
     @Test
     fun switchingTheCalculatorOrLiveRatesOffCancelsTheDailyDownload() {
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ResultsScreen(prefs, {}, {}) } }
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { SearchSourcesScreen({}, {}) } }
 
         currencyRates.onCurrencyConverted(CurrencyRates.BUILT_IN)
         assertTrue(dailyWorkEnqueued())
@@ -101,7 +101,7 @@ class LiveCurrencyRatesSettingTest {
         // Back on, the next currency answer arranges it again.
         currencyRates.onCurrencyConverted(CurrencyRates.BUILT_IN)
         assertTrue(dailyWorkEnqueued())
-        tap("Live currency rates")
+        tap("Live Currency Rates")
         assertEquals(false, prefs[SettingsManager.LIVE_CURRENCY_RATES])
         assertTrue(dailyWorkCancelled())
     }
@@ -118,7 +118,7 @@ class LiveCurrencyRatesSettingTest {
 
         currencyRates.onCurrencyConverted(CurrencyRates.BUILT_IN)
         assertTrue(dailyWorkEnqueued())
-        tap("Search engine")
+        tap("Search Engine")
         tap("Tor Project")
         assertEquals("Tor Project", prefs[SettingsManager.SEARCH_ENGINE])
         assertTrue(dailyWorkCancelled())

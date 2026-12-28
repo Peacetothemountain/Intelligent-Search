@@ -53,7 +53,7 @@ internal fun LazyListScope.appShortcutResultItems(
     val distinct = if (shortcuts.size <= 1) shortcuts else shortcuts.distinctBy(ResultListKeys::appShortcut)
     val count = distinct.size
     resultRow(key = "app_shortcuts_header", contentType = "section_label") {
-        OverlaySectionLabel("App shortcuts")
+        OverlaySectionLabel("App Shortcuts")
     }
     distinct.forEachIndexed { index, shortcut ->
         val itemKey = ResultListKeys.appShortcut(shortcut)

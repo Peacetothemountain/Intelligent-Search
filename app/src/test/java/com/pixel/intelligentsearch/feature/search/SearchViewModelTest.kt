@@ -416,9 +416,9 @@ class SearchViewModelTest {
             viewModel.onQueryChanged(query)
             return await(title) { state -> state.directActions.any { it.title == title } }.directActions.first { it.title == title }
         }
-        assertEquals("Tomorrow, 9:00 AM · call mom", row("remind me to call mom tomorrow at 9am", "Set reminder").subtitle)
-        assertEquals("Tomorrow, 3:00 PM · Meeting", row("meeting tomorrow at 3pm", "Add calendar event").subtitle)
-        val alarm = row("set alarm for 7am", "Set alarm").subtitle
+        assertEquals("Tomorrow, 9:00 AM · call mom", row("remind me to call mom tomorrow at 9am", "Set Reminder").subtitle)
+        assertEquals("Tomorrow, 3:00 PM · Meeting", row("meeting tomorrow at 3pm", "Add Calendar Event").subtitle)
+        val alarm = row("set alarm for 7am", "Set Alarm").subtitle
         assertTrue(alarm, alarm == "Today, 7:00 AM" || alarm == "Tomorrow, 7:00 AM")
     }
 
@@ -512,7 +512,7 @@ class SearchViewModelTest {
         start()
         // A visible app's App Info is found, so the app index is ready...
         viewModel.onQueryChanged("app info camera")
-        assertEquals(listOf("Camera app info"), appInfoTitles(await("camera app info") { appInfoTitles(it).isNotEmpty() }))
+        assertEquals(listOf("Camera App Info"), appInfoTitles(await("camera app info") { appInfoTitles(it).isNotEmpty() }))
         // ...and the hidden app's isn't.
         assertEquals(emptyList<String>(), appInfoTitles(search("app info hidden thing")))
         assertEquals(emptyList<String>(), appInfoTitles(search("hidden thing")))
@@ -524,7 +524,7 @@ class SearchViewModelTest {
         start()
         // With both sources on, asking for an app's settings finds its App Info.
         viewModel.onQueryChanged("calendar settings")
-        assertEquals(listOf("Calendar app info"), appInfoTitles(await("calendar app info") { appInfoTitles(it).isNotEmpty() }))
+        assertEquals(listOf("Calendar App Info"), appInfoTitles(await("calendar app info") { appInfoTitles(it).isNotEmpty() }))
 
         prefs.edit().put(SettingsManager.SEARCH_APPS, false).commit()
         shadowOf(Looper.getMainLooper()).idle()
@@ -548,7 +548,7 @@ class SearchViewModelTest {
         opens(android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
         opens(android.content.Intent(android.provider.Settings.ACTION_AIRPLANE_MODE_SETTINGS))
         start()
-        val toggles = listOf("wifi" to "Wi-Fi", "bluetooth" to "Bluetooth", "flashlight" to "Flashlight", "airplane mode" to "Airplane mode")
+        val toggles = listOf("wifi" to "Wi-Fi", "bluetooth" to "Bluetooth", "flashlight" to "Flashlight", "airplane mode" to "Airplane Mode")
         val withPages = toggles.map { (query, title) ->
             val state = search(query)
             assertEquals("toggle for \"$query\"", title, state.systemToggle?.title)
@@ -585,7 +585,7 @@ class SearchViewModelTest {
         start()
         // What the overlay does as its window gains focus.
         kotlinx.coroutines.runBlocking { viewModel.refreshClipboardActions() }
-        val search = viewModel.uiState.value.directActions.single { it.title == "Search copied text" }
+        val search = viewModel.uiState.value.directActions.single { it.title == "Search Copied Text" }
         // Never the system web search, which would hand the copied text to Google whatever the chosen engine.
         assertEquals(Intent.ACTION_VIEW, search.intent?.action)
         assertEquals("duckduckgo.com", search.intent?.data?.host)
@@ -628,14 +628,14 @@ class SearchViewModelTest {
         copy("cats ".repeat(1_000))
         start()
         kotlinx.coroutines.runBlocking { viewModel.refreshClipboardActions() }
-        val search = viewModel.uiState.value.directActions.single { it.title == "Search copied text" }
+        val search = viewModel.uiState.value.directActions.single { it.title == "Search Copied Text" }
         assertTrue("was ${search.subtitle.length}", search.subtitle.length <= MAX_CLIP_CHARS)
         assertTrue(search.subtitle.startsWith("cats cats"))
 
         // A link cut short would open some other page, so a link longer than that is not offered as one.
         copy("https://example.com/" + "a".repeat(MAX_CLIP_CHARS))
         kotlinx.coroutines.runBlocking { viewModel.refreshClipboardActions() }
-        assertTrue(viewModel.uiState.value.directActions.none { it.title == "Open link" })
+        assertTrue(viewModel.uiState.value.directActions.none { it.title == "Open Link" })
     }
 
     @Test

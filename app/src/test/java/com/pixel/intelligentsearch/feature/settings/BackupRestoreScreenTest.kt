@@ -191,7 +191,7 @@ class BackupRestoreScreenTest {
         }
         FakeVerifyPrompt.approve = false
         showPage()
-        compose.onNodeWithText("Saved to Hardware Keystore · type to replace", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Saved to Hardware Keystore · Type to Replace", useUnmergedTree = true).assertExists()
 
         typePassphrase("a newer passphrase")
         compose.onNodeWithText("Save to Hardware Keystore").performClick()
@@ -200,8 +200,8 @@ class BackupRestoreScreenTest {
 
         compose.onNodeWithContentDescription("Clear").performClick()
         compose.settle(steps = 3)
-        compose.onNodeWithText("Saved to Hardware Keystore · type to replace", useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithText("Enter passphrase (optional)", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Saved to Hardware Keystore · Type to Replace", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Enter Passphrase (Optional)", useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -229,7 +229,7 @@ class BackupRestoreScreenTest {
         showPage()
 
         assertEquals(1, FakeVerifyPrompt.prompts)
-        compose.onNodeWithText("Select backup to restore").assertExists()
+        compose.onNodeWithText("Select Backup to Restore").assertExists()
     }
 
     /**
@@ -288,12 +288,12 @@ class BackupRestoreScreenTest {
         FakeBackupFiles.envelope = passphraseBackup
         showPage()
 
-        compose.onNodeWithText("Select backup to restore").performClick()
+        compose.onNodeWithText("Select Backup to Restore").performClick()
         advance()
 
         assertEquals(1, FakeVerifyPrompt.prompts)
         assertEquals(listOf<String?>("correct horse battery"), FakeBackupFiles.restoredWith)
-        compose.onNodeWithText("Enter backup passphrase").assertDoesNotExist()
+        compose.onNodeWithText("Enter Backup Passphrase").assertDoesNotExist()
     }
 
     @Test
@@ -302,9 +302,9 @@ class BackupRestoreScreenTest {
         val finish = CompletableDeferred<Result<Int>>()
         FakeBackupFiles.finish = finish
         showPage()
-        compose.onNodeWithText("Select backup to restore").performClick()
+        compose.onNodeWithText("Select Backup to Restore").performClick()
         advance()
-        compose.onNodeWithText("Enter backup passphrase").assertExists()
+        compose.onNodeWithText("Enter Backup Passphrase").assertExists()
         compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("correct horse battery")
         advance(steps = 2)
 
@@ -320,8 +320,8 @@ class BackupRestoreScreenTest {
 
         finish.complete(Result.success(3))
         advance(steps = 3)
-        compose.onNodeWithText("Enter backup passphrase").assertDoesNotExist()
-        compose.onNodeWithText("Select backup to restore").assertIsEnabled()
+        compose.onNodeWithText("Enter Backup Passphrase").assertDoesNotExist()
+        compose.onNodeWithText("Select Backup to Restore").assertIsEnabled()
     }
 
     @Test

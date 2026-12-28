@@ -176,7 +176,7 @@ class OverlayKeyboardNavTest {
 
     @Test
     fun theEmptyOverlaysStopsAreItsActionsPinsAndRecentSearches() {
-        val action = DirectAction("Search with Lens", "Copied image", ClipboardLens.ICON_TYPE, null)
+        val action = DirectAction("Search with Lens", "Copied Image", ClipboardLens.ICON_TYPE, null)
         val rows = NavSources(directActions = listOf(action), pinned = listOf(ada, battery), recents = listOf("weather", "weather", "news")).rows()
         assertEquals(
             listOf(listOf(ResultListKeys.directAction(action)), listOf(ResultListKeys.PINNED, ResultListKeys.PINNED), listOf("recent_weather"), listOf("recent_news")),
@@ -219,7 +219,7 @@ class OverlayKeyboardNavTest {
             instantAnswerAction(InstantAnswer("1 km = 0.62 mi", "", "conversion"), "1 km in mi")
         )
         assertEquals(
-            AnswerAction.Copy("100 USD = 92 EUR", "Currency conversion"),
+            AnswerAction.Copy("100 USD = 92 EUR", "Currency Conversion"),
             instantAnswerAction(InstantAnswer("100 USD = 92 EUR", "", "currency"), "100 usd to eur")
         )
     }

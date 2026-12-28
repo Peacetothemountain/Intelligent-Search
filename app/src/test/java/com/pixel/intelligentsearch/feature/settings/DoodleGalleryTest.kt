@@ -75,23 +75,23 @@ class DoodleGalleryTest {
         open(previewing = null)
         card("Pi Day").performClick()
         assertEquals(emptyList<Occasion?>(), previews)
-        compose.onNodeWithText("Show on widgets").performClick()
+        compose.onNodeWithText("Show on Widgets").performClick()
         assertEquals(listOf<Occasion?>(Occasion.PI_DAY), previews)
     }
 
     @Test
     fun thePreviewCanBeStoppedFromTheStage() {
         open(previewing = Occasion.PI_DAY)
-        compose.onNodeWithText("Stop widget preview").performClick()
+        compose.onNodeWithText("Stop Widget Preview").performClick()
         assertEquals(listOf<Occasion?>(null), previews)
     }
 
     @Test
     fun steppingMovesThroughTheDoodlesInOrder() {
         open(previewing = Occasion.PI_DAY)
-        compose.onNodeWithContentDescription("Next doodle").performClick()
-        compose.onNodeWithContentDescription("Previous doodle").performClick()
-        compose.onNodeWithContentDescription("Previous doodle").performClick()
+        compose.onNodeWithContentDescription("Next Doodle").performClick()
+        compose.onNodeWithContentDescription("Previous Doodle").performClick()
+        compose.onNodeWithContentDescription("Previous Doodle").performClick()
         val order = Occasion.entries
         assertEquals(
             listOf(order[Occasion.PI_DAY.ordinal + 1], Occasion.PI_DAY, order[Occasion.PI_DAY.ordinal - 1]),
@@ -102,7 +102,7 @@ class DoodleGalleryTest {
     @Test
     fun theStageSaysWhenAndWhereTheDoodleShows() {
         open(previewing = Occasion.DIWALI)
-        compose.onNodeWithText("Not shown in United States. Next in India Sunday, November 8, 2026.").assertExists()
+        compose.onNodeWithText("Not Shown in United States. Next in India Sunday, November 8, 2026.").assertExists()
         compose.onNodeWithText("Shown in India").assertExists()
     }
 
@@ -114,19 +114,19 @@ class DoodleGalleryTest {
         card("Diwali").assertExists()
         card("Halloween").assertDoesNotExist()
         compose.onNode(hasSetTextAction()).performTextInput("zzz")
-        compose.onNodeWithText("No doodles match").assertExists()
+        compose.onNodeWithText("No Doodles Match.").assertExists()
     }
 
     @Test
     fun cardLinesSayHowSoon() {
         val entries = DoodleCatalog.entries(today, newYork, "US").associateBy { it.occasion }
-        assertEquals("In 11 days", shortWhen(entries.getValue(Occasion.HALLOWEEN), today))
+        assertEquals("In 11 Days", shortWhen(entries.getValue(Occasion.HALLOWEEN), today))
         assertEquals("India Only", shortWhen(entries.getValue(Occasion.DIWALI), today))
         assertEquals("Feb 29, 2028", shortWhen(entries.getValue(Occasion.LEAP_DAY), today))
         assertEquals("Shown in United States and Canada", whereText(entries.getValue(Occasion.THANKSGIVING), "US"))
-        assertEquals("Shown everywhere", whereText(entries.getValue(Occasion.HALLOWEEN), "US"))
+        assertEquals("Shown Everywhere", whereText(entries.getValue(Occasion.HALLOWEEN), "US"))
         assertEquals(
-            "Next Thursday, November 26, 2026, in 37 days",
+            "Next Thursday, November 26, 2026, in 37 Days",
             longWhen(entries.getValue(Occasion.THANKSGIVING), today, "US")
         )
     }
@@ -135,6 +135,6 @@ class DoodleGalleryTest {
     @Test
     fun aDoodleShownNowhereInThisTimeZoneSaysSo() {
         val london = DoodleCatalog.entries(today, ZoneId.of("Europe/London"), "GB").associateBy { it.occasion }
-        assertEquals("Not shown in this time zone", whereText(london.getValue(Occasion.HAPPINESS_DAY), "GB"))
+        assertEquals("Not Shown in This Time Zone", whereText(london.getValue(Occasion.HAPPINESS_DAY), "GB"))
     }
 }

@@ -157,7 +157,7 @@ internal fun rememberCalendarAllowed(): Boolean {
 }
 
 /**
- * At a Glance's switches in Discover's settings, with notification access for the timers, the calendar permission for
+ * At a Glance's switches in Search Behavior, with notification access for the timers, the calendar permission for
  * calendar events and Contacts for birthdays.
  */
 @Composable
@@ -428,7 +428,7 @@ private fun HolidayThemesRow(openThemeSettings: () -> Unit, modifier: Modifier) 
     Column(modifier = Modifier.fillMaxWidth()) {
         GlanceRow(
             leading = { com.pixel.intelligentsearch.feature.settings.HolidayThemeBadge() },
-            title = "Christmas themes are here",
+            title = "Christmas Themes Are Here",
             subtitle = "Try Festive or Tis the Season in Appearance until Jan 2",
             onClick = openThemeSettings,
             modifier = modifier
@@ -439,11 +439,11 @@ private fun HolidayThemesRow(openThemeSettings: () -> Unit, modifier: Modifier) 
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             com.pixel.intelligentsearch.feature.settings.Button(onClick = openThemeSettings) {
-                Text("Open App theme")
+                Text("Open App Theme")
             }
             com.pixel.intelligentsearch.feature.settings.TextButton(
                 onClick = { com.pixel.intelligentsearch.feature.settings.HolidayThemePrompt.dismiss(context) }
-            ) { Text("Not now") }
+            ) { Text("Not Now") }
         }
     }
 }
@@ -477,10 +477,10 @@ private fun RateAskRow(onOpened: () -> Unit, rate: () -> Unit, modifier: Modifie
                         onOpened()
                         RatingAsk.feedback(context)
                     }
-                ) { Text("Send feedback") }
+                ) { Text("Send Feedback") }
                 com.pixel.intelligentsearch.feature.settings.TextButton(
                     onClick = { RatingAsk.finish(context) }
-                ) { Text("Not now") }
+                ) { Text("Not Now") }
             }
         }
     }

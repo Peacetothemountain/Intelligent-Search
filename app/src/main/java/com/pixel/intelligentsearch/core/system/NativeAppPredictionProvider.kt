@@ -108,12 +108,7 @@ class NativeAppPredictionProvider @Inject constructor(
         allApps: List<AppItem>? = null,
         hiddenApps: Set<String> = emptySet(),
         limit: Int = 8
-    ): List<AppItem> = getPredictions(allApps, hiddenApps, limit).apps
-
-    /** The suggested [apps]; only the first [likely] rest on something the user did, the others just fill the list. */
-    data class Predictions(val apps: List<AppItem>, val likely: Int)
-
-    suspend fun getPredictions(allApps: List<AppItem>?, hiddenApps: Set<String>, limit: Int): Predictions = withContext(Dispatchers.IO) {
+    ): List<AppItem> = withContext(Dispatchers.IO) {
         val targetCount = limit.coerceAtLeast(1)
         val sourceApps = allApps ?: SystemDataProvider.getAllApps(context)
         val selfPkg = context.packageName
@@ -125,7 +120,7 @@ class NativeAppPredictionProvider @Inject constructor(
                 it.packageName !in hiddenApps &&
                 it.packageName != selfPkg
         }
-        if (visibleApps.isEmpty()) return@withContext Predictions(emptyList(), 0)
+        if (visibleApps.isEmpty()) return@withContext emptyList()
 
         var cachedAppsMap: Map<String, AppItem>? = null
         fun appsByPackage(): Map<String, AppItem> = cachedAppsMap ?: HashMap<String, AppItem>(visibleApps.size).apply {
@@ -268,8 +263,7 @@ class NativeAppPredictionProvider @Inject constructor(
             }
         }
 
-        if (combined.size >= targetCount) return@withContext Predictions(combined.take(targetCount), targetCount)
-        val likely = combined.size
+        if (combined.size >= targetCount) return@withContext combined.take(targetCount)
 
         // 4. Fallback: remaining visible installed apps
         for (app in visibleApps) {
@@ -278,7 +272,7 @@ class NativeAppPredictionProvider @Inject constructor(
                 if (combined.size >= targetCount) break
             }
         }
-        Predictions(combined.take(targetCount), likely)
+        combined.take(targetCount)
     }
 
     /** Removes all stored launch and context weights for [packages] (e.g. newly hidden apps). */

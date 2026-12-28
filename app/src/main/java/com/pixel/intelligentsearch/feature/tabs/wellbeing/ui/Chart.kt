@@ -137,7 +137,7 @@ internal fun ChartCard(
     val showGoalRef = p.range == Range.Week && goalSec != null && (view.showGoalLine || weekUsual == null)
     val monthUsual = if (p.range == Range.Month && goalSec == null) m.usual(m.usualFrom(p))?.sec else null
     val monthAnchor = goalSec ?: monthUsual ?: NO_USUAL_ANCHOR_SEC
-    val monthAnchorLabel = if (goalSec != null) "Daily goal" else if (monthUsual != null) "Usual day" else Fmt.dur(NO_USUAL_ANCHOR_SEC)
+    val monthAnchorLabel = if (goalSec != null) "Daily Goal" else if (monthUsual != null) "Usual Day" else Fmt.dur(NO_USUAL_ANCHOR_SEC)
     val monthAnchorSpoken = if (goalSec != null) "your daily goal" else if (monthUsual != null) "your usual day" else Fmt.say("${Fmt.dur(NO_USUAL_ANCHOR_SEC)} a day")
 
     MatteCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(4.dp, 4.dp, 28.dp, 28.dp)) {
@@ -168,7 +168,7 @@ internal fun ChartCard(
                 )
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                CardTitle(if (p.range == Range.Day) "By hour" else "By day", Modifier.weight(1f))
+                CardTitle(if (p.range == Range.Day) "By Hour" else "By Day", Modifier.weight(1f))
                 if (p.range == Range.Week && weekUsual != null && goalSec != null) {
                     val toggleShape = RoundedCornerShape(16.dp)
                     val toggleInteractions = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -199,7 +199,7 @@ internal fun ChartCard(
                         ) {
                             DashGlyph(if (showGoalRef) c.primary else c.tertiary)
                             Text(
-                                if (showGoalRef) "Daily goal" else "Usual day",
+                                if (showGoalRef) "Daily Goal" else "Usual Day",
                                 style = WbType.label12,
                                 color = if (showGoalRef) c.onSecondaryContainer else c.onSurfaceVariant
                             )
@@ -255,16 +255,16 @@ internal fun ChartCard(
             }
             if (p.range == Range.Week) {
                 if (goalSec != null && (view.showGoalLine || weekUsual == null)) {
-                    LegendItem("Daily goal", Fmt.dur(goalSec)) { DashGlyph(c.primary) }
+                    LegendItem("Daily Goal", Fmt.dur(goalSec)) { DashGlyph(c.primary) }
                 } else if (weekUsual != null) {
-                    LegendItem("Your usual day", Fmt.dur(weekUsual)) { DashGlyph(c.tertiary) }
+                    LegendItem("Your Usual Day", Fmt.dur(weekUsual)) { DashGlyph(c.tertiary) }
                 }
             }
             if (p.range == Range.Month) {
                 HeatmapLegend(anchorLabel = monthAnchorLabel)
             }
             if (p.range != Range.Day && m.allDays(p).any { it.isBefore(m.h.first) }) {
-                LegendItem("No record", null) {
+                LegendItem("No Record", null) {
                     if (p.range == Range.Month) {
                         Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).border(1.dp, c.outlineVariant, RoundedCornerShape(3.dp)))
                     } else {
@@ -441,7 +441,7 @@ private fun Readout(m: WellbeingModel, p: Period, view: ViewState, selectedSel: 
         }
         if (sel != null) {
             if (p.range == Range.Day) PreviewIconButton(Symbols.Close, "Clear selection", onClick = { view.sel = null; view.open = null })
-            else PreviewButton("Open day", ButtonKind.Tonal, onClick = { view.go(Period(Range.Day, m.selectedDay(p, sel))) })
+            else PreviewButton("Open Day", ButtonKind.Tonal, onClick = { view.go(Period(Range.Day, m.selectedDay(p, sel))) })
         }
     }
 }

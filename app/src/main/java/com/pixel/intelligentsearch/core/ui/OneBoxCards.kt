@@ -194,7 +194,7 @@ fun AnimatedCopyChip(
     modifier: Modifier = Modifier,
     label: String = "Copy",
     copiedLabel: String = "Copied",
-    clipLabel: String = "Search result"
+    clipLabel: String = "Search Result"
 ) {
     var isCopied by remember(textToCopy) { mutableStateOf(false) }
     val context = LocalContext.current
@@ -518,7 +518,7 @@ fun ConversionOneBox(
     modifier: Modifier = Modifier,
     ratesLabel: String? = null,
     header: String = "UNIT CONVERSION",
-    clipLabel: String = "Unit conversion"
+    clipLabel: String = "Unit Conversion"
 ) {
     ExpressiveOneBoxCard(
         modifier = modifier

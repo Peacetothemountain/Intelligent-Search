@@ -38,12 +38,12 @@ class SearchEngineIconsTest {
     @Test
     fun aNameContainingTorIsNotTor() {
         iconFor("Play Store")
-        compose.onNodeWithContentDescription("Custom search").assertExists()
+        compose.onNodeWithContentDescription("Custom Search").assertExists()
     }
 
     @Test
     fun torIsStillTor() {
         iconFor("Tor Browser")
-        compose.onNodeWithContentDescription("Custom search").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Custom Search").assertDoesNotExist()
     }
 }

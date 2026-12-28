@@ -132,7 +132,7 @@ internal fun WidgetEditorDialogs(
                     .padding(horizontal = 16.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("Select widget shortcut", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 16.dp))
+                Text("Select Widget Shortcut", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 16.dp))
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
                     modifier = Modifier.fillMaxWidth(),
@@ -242,7 +242,7 @@ internal fun WidgetEditorDialogs(
                                                     showCustomUrlDialogFor = shortcutKey
                                                     expandedDropdownFor = null
                                                 },
-                                                text = { Text("Custom website (URL)") },
+                                                text = { Text("Custom Website (URL)") },
                                                 shape = MenuDefaults.itemShape(1, 3).shape
                                             )
                                             DropdownMenuItem(
@@ -257,7 +257,7 @@ internal fun WidgetEditorDialogs(
                                                     showCustomAppDialogFor = shortcutKey
                                                     expandedDropdownFor = null
                                                 },
-                                                text = { Text("Custom app") },
+                                                text = { Text("Custom App") },
                                                 shape = MenuDefaults.itemShape(2, 3).shape
                                             )
                                         }
@@ -287,12 +287,12 @@ internal fun WidgetEditorDialogs(
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showHexInput = false },
             properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
-            title = { Text("Enter hex color") },
+            title = { Text("Enter Hex Color") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     androidx.compose.material3.OutlinedTextField(
                         state = hexState,
-                        label = { Text("Hex code") },
+                        label = { Text("Hex Code") },
                         lineLimits = TextFieldLineLimits.SingleLine,
                         isError = hexText.isNotBlank() && parsed == null,
                         supportingText = if (hexText.isNotBlank() && parsed == null) {
@@ -329,12 +329,12 @@ internal fun WidgetEditorDialogs(
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showCustomHexDialog = false },
             properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
-            title = { Text("Enter hex color") },
+            title = { Text("Enter Hex Color") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     androidx.compose.material3.OutlinedTextField(
                         state = customHexState,
-                        label = { Text("Hex code (e.g. #4285F4)") },
+                        label = { Text("Hex Code (e.g. #4285F4)") },
                         lineLimits = TextFieldLineLimits.SingleLine,
                         isError = customHexText.isNotBlank() && parsed == null,
                         supportingText = if (customHexText.isNotBlank() && parsed == null) {
@@ -490,7 +490,7 @@ internal fun WidgetEditorDialogs(
             AlertDialog(
                 onDismissRequest = { showCustomAppDialogFor = null },
                 properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
-                title = { Text("Custom app for $appSlot") },
+                title = { Text("Custom App for $appSlot") },
                 text = {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -498,7 +498,7 @@ internal fun WidgetEditorDialogs(
                     ) {
                         OutlinedTextField(
                             state = appState,
-                            label = { Text("Search apps or enter package name") },
+                            label = { Text("Search Apps or Enter Package Name") },
                             lineLimits = TextFieldLineLimits.SingleLine,
                             isError = query.isNotEmpty() && !installed && filteredApps.isEmpty(),
                             supportingText = if (query.isNotEmpty() && !installed && filteredApps.isEmpty()) {

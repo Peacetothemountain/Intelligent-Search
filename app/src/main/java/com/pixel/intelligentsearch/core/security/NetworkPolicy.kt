@@ -10,7 +10,7 @@ import com.pixel.intelligentsearch.core.data.settings.get
  *
  * - While Tor is the search engine nothing goes out except through Tor Browser: no suggestions, answers, rates, AI
  *   questions or icon fetches.
- * - Web (the Results master switch) off means no web traffic at all.
+ * - Web (the Search Sources master switch) off means no web traffic at all.
  * - Live web suggestions and the instant answers that send what was typed (definitions, forecasts) also need Web
  *   Suggestions on, which is their only switch.
  */
@@ -26,7 +26,7 @@ object NetworkPolicy {
     enum class Block {
         /** Tor is the search engine. */
         TOR,
-        /** Web is off in Results. */
+        /** Web is off in Search Sources. */
         WEB_OFF,
         /** Web Suggestions is off. */
         WEB_SUGGESTIONS_OFF
@@ -97,9 +97,9 @@ object NetworkPolicy {
 
     /** What a settings subtitle says about [block] in place of (or ahead of) the feature's own description. */
     fun blockSubtitle(block: Block): String = when (block) {
-        Block.TOR -> "Off while Tor is your search engine"
-        Block.WEB_OFF -> "Needs Web on in Results"
-        Block.WEB_SUGGESTIONS_OFF -> "Needs Web suggestions on"
+        Block.TOR -> "Off While Tor Is Your Search Engine."
+        Block.WEB_OFF -> "Needs Web On in Search Sources."
+        Block.WEB_SUGGESTIONS_OFF -> "Needs Web Suggestions On."
     }
 
     /**

@@ -54,7 +54,7 @@ internal object StartupSync {
         currencyRates.syncSchedule()
         // Wellbeing's daily catch-up, while it has a summary to keep.
         com.pixel.intelligentsearch.core.wellbeing.WellbeingCatchUp.syncSchedule(context)
-        // Reconcile the on-device FTS5 file content index & periodic idle job with live Files settings.
+        // Reconcile the on-device FTS5 file content index & periodic idle job with live File Search settings.
         try {
             val app = context.applicationContext
             val ep = dagger.hilt.android.EntryPointAccessors.fromApplication(
@@ -86,7 +86,7 @@ internal object StartupSync {
                 }
             }
         }
-        // Widget and shortcuts' Notification Shortcut and floating button, when on and allowed. This start also runs
+        // Launch Portal's Notification Shortcut and floating button, when on and allowed. This start also runs
         // after a reboot (the boot receiver starts the process) and brings back a notification the user swiped away.
         LaunchSurfaces.start(context)
     }

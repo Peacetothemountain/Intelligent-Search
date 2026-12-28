@@ -99,7 +99,7 @@ class WidgetEditorSlidersTest {
         tap("Colors")
         slider("Transparency").assertExists()
         assertReads("Transparency", "40%")
-        val opacity = slider("Color opacity").fetchSemanticsNode().boundsInRoot
+        val opacity = slider("Color Opacity").fetchSemanticsNode().boundsInRoot
         val transparency = slider("Transparency").fetchSemanticsNode().boundsInRoot
         assertTrue("Transparency is under Color Opacity", transparency.top > opacity.bottom)
     }

@@ -104,13 +104,13 @@ class ManageHiddenAppsScreenTest {
         compose.settle(steps = 5)
 
         compose.onNode(hasSetTextAction())
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Search apps")))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Search Apps")))
             .assertIsFocused()
-        compose.onNodeWithText("Search apps").assertExists()
+        compose.onNodeWithText("Search Apps").assertExists()
 
         compose.onNode(hasSetTextAction()).performTextInput("zzzz")
         compose.settle(steps = 5)
-        compose.onNodeWithText("No apps match").assertExists()
+        compose.onNodeWithText("No Apps Match").assertExists()
     }
 
     private fun hidden(): Set<String> = prefs[SettingsManager.HIDDEN_APPS]
@@ -123,11 +123,11 @@ class ManageHiddenAppsScreenTest {
     @Test
     fun theTitleSitsFlushLeftUnderBackWithEnableAllJustAfterIt() {
         val back = compose.onNodeWithContentDescription("Back").getBoundsInRoot()
-        val title = compose.onNodeWithText("Manage hidden apps").getBoundsInRoot()
-        val enableAll = compose.onNodeWithText("Hide all").getBoundsInRoot()
+        val title = compose.onNodeWithText("Manage Hidden Apps").getBoundsInRoot()
+        val enableAll = compose.onNodeWithText("Hide All").getBoundsInRoot()
         val search = compose.onNodeWithContentDescription("Search").getBoundsInRoot()
-        val reset = compose.onNodeWithContentDescription("Reset to saved state").getBoundsInRoot()
-        val save = compose.onNodeWithContentDescription("Save hidden apps").getBoundsInRoot()
+        val reset = compose.onNodeWithContentDescription("Reset to Saved State").getBoundsInRoot()
+        val save = compose.onNodeWithContentDescription("Save Hidden Apps").getBoundsInRoot()
         assertTrue("the title has its own line under the bar", title.top >= back.bottom)
         assertEquals("flush left, in line with the back arrow's glyph", 16f, title.left.value, 1f)
         assertTrue("Enable All follows the title, a little after it", enableAll.left >= title.right && enableAll.left - title.right <= 12.dp)
@@ -141,26 +141,26 @@ class ManageHiddenAppsScreenTest {
         compose.settle(steps = 5)
         assertEquals("nothing is saved before Save", emptySet<String>(), hidden())
 
-        tap("Reset to saved state")
+        tap("Reset to Saved State")
 
         compose.onNodeWithText("Beta").performClick()
         compose.settle(steps = 5)
-        tap("Save hidden apps")
+        tap("Save Hidden Apps")
         assertEquals("Reset dropped Alpha; Save kept Beta", setOf("com.example.beta"), hidden())
     }
 
     @Test
     fun enableAllHidesEveryAppAndCheckedAgainShowsThemAll() {
-        compose.onNodeWithText("Hide all").assertIsOff()
-        compose.onNodeWithText("Hide all").performClick()
+        compose.onNodeWithText("Hide All").assertIsOff()
+        compose.onNodeWithText("Hide All").performClick()
         compose.settle(steps = 5)
-        compose.onNodeWithText("Hide all").assertIsOn()
-        tap("Save hidden apps")
+        compose.onNodeWithText("Hide All").assertIsOn()
+        tap("Save Hidden Apps")
         assertEquals(setOf("com.example.alpha", "com.example.beta"), hidden())
 
-        compose.onNodeWithText("Hide all").performClick()
+        compose.onNodeWithText("Hide All").performClick()
         compose.settle(steps = 5)
-        tap("Save hidden apps")
+        tap("Save Hidden Apps")
         assertEquals(emptySet<String>(), hidden())
     }
 
@@ -170,21 +170,21 @@ class ManageHiddenAppsScreenTest {
      */
     @Test
     fun searchOpensAtTheBottomLeavingTheTitleAndTheXClosesIt() {
-        val title = compose.onNodeWithText("Manage hidden apps").getBoundsInRoot()
+        val title = compose.onNodeWithText("Manage Hidden Apps").getBoundsInRoot()
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
 
         compose.onNodeWithContentDescription("Search").performClick()
         compose.settle(steps = 5)
-        compose.onNodeWithText("Manage hidden apps").assertExists()
-        compose.onNodeWithText("Hide all").assertExists()
-        assertEquals("the title doesn't move", title, compose.onNodeWithText("Manage hidden apps").getBoundsInRoot())
+        compose.onNodeWithText("Manage Hidden Apps").assertExists()
+        compose.onNodeWithText("Hide All").assertExists()
+        assertEquals("the title doesn't move", title, compose.onNodeWithText("Manage Hidden Apps").getBoundsInRoot())
         val field = compose.onNode(hasSetTextAction()).getBoundsInRoot()
         assertTrue("the pill is at the bottom of the page, far below the title", field.top > title.bottom + 1000.dp)
 
         compose.onNodeWithContentDescription("Close search").performClick()
         compose.settle(steps = 5)
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
-        compose.onNodeWithText("Manage hidden apps").assertExists()
+        compose.onNodeWithText("Manage Hidden Apps").assertExists()
     }
 
     @Test
@@ -208,7 +208,7 @@ class ManageHiddenAppsScreenTest {
         compose.settle(steps = 5)
         compose.onNodeWithContentDescription("Back").performClick()
         compose.settle(steps = 5)
-        compose.onNodeWithText("Discard unsaved changes?").assertExists()
+        compose.onNodeWithText("Discard Unsaved Changes?").assertExists()
         compose.onNodeWithText("Discard").performClick()
         compose.settle(steps = 5)
         assertEquals("Discard leaves without saving", emptySet<String>(), hidden())

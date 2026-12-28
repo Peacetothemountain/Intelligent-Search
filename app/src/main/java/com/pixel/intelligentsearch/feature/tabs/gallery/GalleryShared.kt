@@ -229,8 +229,8 @@ internal fun rememberSwatch(look: Look, phoneDark: Boolean): List<Color> {
 internal fun LookChips(look: Look, phoneDark: Boolean, today: LocalDate, bg: Color, fg: Color, accent: Color, modifier: Modifier = Modifier) {
     val sw = rememberSwatch(look, phoneDark)
     FlowRow(modifier.clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        if (look.dyn) FactChip("Your colors", bg, fg) { Icon(Symbols.PaletteFilled, null, tint = accent, modifier = Modifier.size(15.dp)) }
-        else FactChip("Fixed colors", bg, fg) {
+        if (look.dyn) FactChip("Your Colors", bg, fg) { Icon(Symbols.PaletteFilled, null, tint = accent, modifier = Modifier.size(15.dp)) }
+        else FactChip("Fixed Colors", bg, fg) {
             Row {
                 listOf(sw[0], if (look.hero == Design.MATERIAL) sw[1] else sw[2], sw[2]).forEachIndexed { k, col ->
                     Box(Modifier.offset(x = (-4 * k).dp).size(12.dp).border(1.5.dp, bg, CircleShape).padding(1.5.dp).background(col, CircleShape))
@@ -238,15 +238,15 @@ internal fun LookChips(look: Look, phoneDark: Boolean, today: LocalDate, bg: Col
             }
         }
         when (look.search.theme) {
-            ThemeChoice.Dark -> FactChip("Dark search", bg, fg) { Icon(Symbols.DarkModeFilled, null, tint = accent, modifier = Modifier.size(15.dp)) }
-            ThemeChoice.Light -> FactChip("Light search", bg, fg) { Icon(Symbols.LightModeFilled, null, tint = accent, modifier = Modifier.size(15.dp)) }
+            ThemeChoice.Dark -> FactChip("Dark Search", bg, fg) { Icon(Symbols.DarkModeFilled, null, tint = accent, modifier = Modifier.size(15.dp)) }
+            ThemeChoice.Light -> FactChip("Light Search", bg, fg) { Icon(Symbols.LightModeFilled, null, tint = accent, modifier = Modifier.size(15.dp)) }
             ThemeChoice.Keep -> Unit
         }
         when (look.gChoice) {
             G_SYSTEM -> FactChip("Google G", bg, fg) { androidx.compose.foundation.Image(painterResource(R.drawable.ic_g_logo_colored), null, modifier = Modifier.size(14.dp)) }
             G_ACCENTED -> FactChip("Accented G", bg, fg) { Icon(painterResource(R.drawable.ic_g_logo), null, tint = accent, modifier = Modifier.size(14.dp)) }
             G_MATERIAL -> FactChip("Material G", bg, fg) { Icon(painterResource(R.drawable.ic_g_logo), null, tint = fg, modifier = Modifier.size(14.dp)) }
-            else -> FactChip("Keeps your G", bg, fg) { Icon(painterResource(R.drawable.ic_g_logo), null, tint = fg, modifier = Modifier.size(14.dp)) }
+            else -> FactChip("Keeps Your G", bg, fg) { Icon(painterResource(R.drawable.ic_g_logo), null, tint = fg, modifier = Modifier.size(14.dp)) }
         }
         look.note?.let { FactChip(it, bg, fg) { Icon(Symbols.Contrast, null, tint = accent, modifier = Modifier.size(15.dp)) } }
         look.season?.let { s -> if (s != Season.of(today)) FactChip(s.months, bg, fg) { Icon(Symbols.CalendarMonth, null, tint = accent, modifier = Modifier.size(15.dp)) } }

@@ -82,7 +82,7 @@ internal fun HistoryClearedSnackbar(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Search history cleared",
+                    text = "Search History Cleared",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,

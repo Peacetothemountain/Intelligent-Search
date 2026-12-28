@@ -49,10 +49,10 @@ class FileSearchScreenTest {
 
     @Test
     fun clearingChosenPhotosAsksFirst() {
-        compose.onNodeWithText("Clear chosen photos and videos").performScrollTo().performClick()
+        compose.onNodeWithText("Clear Chosen Photos and Videos").performScrollTo().performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithText("Stop searching chosen photos and videos?").assertExists()
+        compose.onNodeWithText("Stop Searching Chosen Photos and Videos?").assertExists()
         assertEquals(2, UserGrantedFiles.mediaUris(prefs).size)
 
         compose.onNodeWithText("Cancel").performClick()
@@ -62,13 +62,13 @@ class FileSearchScreenTest {
 
     @Test
     fun confirmingClearsThem() {
-        compose.onNodeWithText("Clear chosen photos and videos").performScrollTo().performClick()
+        compose.onNodeWithText("Clear Chosen Photos and Videos").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Clear").performClick()
         compose.settle(steps = 5)
 
         assertEquals(0, UserGrantedFiles.mediaUris(prefs).size)
-        compose.onNodeWithText("Clear chosen photos and videos").assertDoesNotExist()
+        compose.onNodeWithText("Clear Chosen Photos and Videos").assertDoesNotExist()
     }
 
     /** The note atop the page starts with an info icon in its top left corner, and reads in the rows' subtext style. */
@@ -78,6 +78,6 @@ class FileSearchScreenTest {
         val note = compose.onNodeWithText(FILE_SEARCH_SCOPE_NOTE).getUnclippedBoundsInRoot()
         assertTrue("the icon comes before the note", icon.right <= note.left)
         assertTrue("and sits at its top, not its middle", icon.top <= note.top + 4.dp)
-        assertTrue(FILE_SEARCH_SCOPE_NOTE.startsWith("Intelligent Search only searches the folders and photos you choose here."))
+        assertTrue(FILE_SEARCH_SCOPE_NOTE.startsWith("Intelligent Search Only Searches the Folders and Photos You Choose Here."))
     }
 }

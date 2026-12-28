@@ -51,7 +51,7 @@ internal fun WidgetSetupCodeDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
-        title = { Text("Widget setup code", fontWeight = FontWeight.Bold) },
+        title = { Text("Widget Setup Code", fontWeight = FontWeight.Bold) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
@@ -63,17 +63,17 @@ internal fun WidgetSetupCodeDialog(
                         val send = Intent(Intent.ACTION_SEND)
                             .setType("text/plain")
                             .putExtra(Intent.EXTRA_TEXT, "My Intelligent Search widget setup:\n${code()}")
-                        launchSafeIntent(context, Intent.createChooser(send, "Share setup").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        launchSafeIntent(context, Intent.createChooser(send, "Share Setup").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Share this setup")
+                    Text("Share This Setup")
                 }
                 OutlinedTextField(
                     state = pastedState,
                     // A paste far longer than any code is not kept.
                     inputTransformation = InputTransformation.maxLengthTrim(WidgetSetupCode.MAX_TEXT_LENGTH),
-                    label = { Text("Paste a setup code") },
+                    label = { Text("Paste a Setup Code") },
                     textStyle = MaterialTheme.typography.bodySmall,
                     lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
                     isError = pasted.isNotBlank() && incoming == null,

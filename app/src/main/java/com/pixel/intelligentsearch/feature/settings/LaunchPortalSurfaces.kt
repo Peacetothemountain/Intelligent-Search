@@ -36,11 +36,11 @@ import com.pixel.intelligentsearch.feature.launch.NotificationShortcut
 
 /** The Notification Shortcut's subtitle: what it offers ([lens] when Google Lens is installed) and what a swipe does. */
 internal fun notificationShortcutSubtitle(lens: Boolean): String =
-    "Search from your notifications, with voice${if (lens) " and Lens" else ""}. " +
-        "Swiped away, it returns the next time the app starts."
+    "Search from Your Notifications, with Voice${if (lens) " and Lens" else ""}. " +
+        "Swiped Away, It Returns the Next Time the App Starts."
 
 /**
- * Widget and shortcuts' "Always Within Reach" options: the Notification Shortcut and the floating search button. Each is
+ * Launch Portal's "Always Within Reach" options: the Notification Shortcut and the floating search button. Each is
  * off by default and asks for its permission when switched on, after explaining why; none shows as on
  * while its permission is missing, and one whose permission was revoked is switched off on the way back.
  */
@@ -100,7 +100,7 @@ fun AlwaysWithinReachSection() {
                 pendingOverlay = false
                 if (pendingNotification && canPost) notification = true
                 pendingNotification = false
-                // Follow a revoked permission downward, as Results does, so it can't come back on unasked.
+                // Follow a revoked permission downward, as Search Sources does, so it can't come back on unasked.
                 if (!canPost && notification) notification = false
                 if (!canDraw && button) button = false
                 LaunchSurfaces.sync(context)
@@ -123,11 +123,11 @@ fun AlwaysWithinReachSection() {
         }
     }
 
-    SettingsSectionHeader("Always within reach")
+    SettingsSectionHeader("Always Within Reach")
     SegmentedSettingsCard {
         item {
             SettingsRowToggle(
-                title = "Notification shortcut",
+                title = "Notification Shortcut",
                 subtitle = notificationShortcutSubtitle(lens),
                 icon = Symbols.Outlined.NotificationsActive,
                 isChecked = notification && canPost,
@@ -144,8 +144,8 @@ fun AlwaysWithinReachSection() {
         }
         item {
             SettingsRowToggle(
-                title = "Floating search button",
-                subtitle = "A bubble over other apps that opens search. Drag to move, hold to hide until you unlock.",
+                title = "Floating Search Button",
+                subtitle = "A Bubble over Other Apps That Opens Search. Drag to Move, Hold to Hide Until You Unlock.",
                 icon = Symbols.Outlined.BubbleChart,
                 isChecked = button && canDraw,
                 onCheckedChange = { on ->
@@ -162,8 +162,8 @@ fun AlwaysWithinReachSection() {
 
     if (showNotificationRationale) {
         PermissionRationaleDialog(
-            title = "Allow notifications?",
-            text = "The notification shortcut keeps search one tap away in your notifications, with voice" +
+            title = "Allow Notifications?",
+            text = "The Notification Shortcut keeps search one tap away in your notifications, with Voice" +
                 (if (lens) " and Lens" else "") + ". It is silent, and on the lock screen its content stays hidden. " +
                 "Android asks you to allow notifications for it.",
             confirm = "Allow",
@@ -180,8 +180,8 @@ fun AlwaysWithinReachSection() {
     }
     if (showNotificationSettings) {
         PermissionRationaleDialog(
-            title = "Notifications are off",
-            text = "Notifications for Intelligent Search are turned off. Allow them in Android settings to show the notification shortcut.",
+            title = "Notifications Are Off",
+            text = "Notifications for Intelligent Search are turned off. Allow them in Android settings to show the Notification Shortcut.",
             confirm = "Open Settings",
             onConfirm = {
                 showNotificationSettings = false
@@ -196,9 +196,9 @@ fun AlwaysWithinReachSection() {
     }
     if (showOverlayRationale) {
         PermissionRationaleDialog(
-            title = "Allow display over other apps?",
+            title = "Allow Display over Other Apps?",
             text = "The floating search button sits over the apps you use, so Android asks you to let Intelligent Search display over other apps. " +
-                "It only opens search: nothing on screen is read. On the next page, turn on Allow display over other apps.",
+                "It only opens search: nothing on screen is read. On the next page, turn on Allow Display over Other Apps.",
             confirm = "Open Settings",
             onConfirm = {
                 showOverlayRationale = false

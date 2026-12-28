@@ -502,8 +502,8 @@ internal fun TodayPage(
                     weatherBlock != null -> PartStatus(
                         when (weatherBlock) {
                             NetworkPolicy.Block.TOR -> "Off while Tor is your search engine"
-                            NetworkPolicy.Block.WEB_OFF -> "Needs Web on in Results"
-                            NetworkPolicy.Block.WEB_SUGGESTIONS_OFF -> "Needs Web suggestions on in Web and AI Answers"
+                            NetworkPolicy.Block.WEB_OFF -> "Needs Web on in Search Sources"
+                            NetworkPolicy.Block.WEB_SUGGESTIONS_OFF -> "Needs Web Suggestions on in Web Search"
                         }
                     )
                     !locationOk && homePlace.isBlank() -> PartStatus(

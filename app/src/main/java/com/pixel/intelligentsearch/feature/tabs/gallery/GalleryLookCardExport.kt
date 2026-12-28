@@ -96,11 +96,11 @@ internal object GalleryLookCardExport {
 
         // Description / facet line
         val metaParts = buildList {
-            add(if (look.dyn) "Dynamic colors" else "Fixed colors")
-            add(if (isMaterial) "Material bar" else "System bar")
+            add(if (look.dyn) "Dynamic Colors" else "Fixed Colors")
+            add(if (isMaterial) "Material Bar" else "System Bar")
             when (look.search.theme) {
-                ThemeChoice.Dark -> add("Dark theme")
-                ThemeChoice.Light -> add("Light theme")
+                ThemeChoice.Dark -> add("Dark Theme")
+                ThemeChoice.Light -> add("Light Theme")
                 ThemeChoice.Keep -> Unit
             }
         }

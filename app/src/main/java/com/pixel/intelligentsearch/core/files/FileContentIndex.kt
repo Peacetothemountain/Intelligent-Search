@@ -240,7 +240,7 @@ class FileContentIndex @Inject constructor(
     }
 
     /**
-     * Reconciles the persisted FTS5 database and periodic idle job with live Files settings.
+     * Reconciles the persisted FTS5 database and periodic idle job with live File Search settings.
      * Safe to invoke from cold Settings processes or [com.pixel.intelligentsearch.StartupSync.afterUnlock].
      * When [pruneRevoked] is true and a database already exists on disk, immediately prunes any URIs
      * belonging to removed folders or excluded subfolders (or deletes the DB if no files remain).

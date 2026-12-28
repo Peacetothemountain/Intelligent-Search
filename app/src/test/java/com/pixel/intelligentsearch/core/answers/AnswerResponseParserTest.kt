@@ -163,8 +163,8 @@ class AnswerResponseParserTest {
     @Test
     fun weatherCodesInWords() {
         assertEquals("Clear", WeatherCodes.describe(0))
-        assertEquals("Partly cloudy", WeatherCodes.describe(2))
-        assertEquals("Thunderstorms with hail", WeatherCodes.describe(99))
+        assertEquals("Partly Cloudy", WeatherCodes.describe(2))
+        assertEquals("Thunderstorms with Hail", WeatherCodes.describe(99))
         assertEquals(WeatherCodes.Kind.SNOW, WeatherCodes.kind(75))
         assertEquals(WeatherCodes.Kind.CLOUDY, WeatherCodes.kind(12345))
     }

@@ -216,7 +216,7 @@ class SearchOverlayWave5UxTest {
         mountOverlay { vm -> vm.onQueryChanged("zzqx99") }
         compose.onNodeWithTag(EMPTY_RESULTS_TAG).assertIsDisplayed()
         compose.onNodeWithText("No results for “zzqx99”", useUnmergedTree = true).assertExists()
-        compose.onNodeWithText("Open Results", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Open Search Sources", useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -224,8 +224,8 @@ class SearchOverlayWave5UxTest {
         val vm = mountOverlay { it.seedQuery("private snippet") }
         assertFalse(vm.queryConfirmed.value)
         compose.onNodeWithTag(UNCONFIRMED_QUERY_BANNER_TAG).assertIsDisplayed()
-        compose.onNodeWithText("On-device results only").assertExists()
-        compose.onNodeWithText("Look up online").performClick()
+        compose.onNodeWithText("On-Device Results Only").assertExists()
+        compose.onNodeWithText("Look Up Online").performClick()
         compose.settle()
 
         assertTrue(vm.queryConfirmed.value)
@@ -258,7 +258,7 @@ class SearchOverlayWave5UxTest {
         val vm = mountOverlay()
         // Zero-state scope pills and Suggested Apps are intentionally omitted to keep zero state clean.
         compose.onNodeWithText("= Calc").assertDoesNotExist()
-        compose.onNodeWithText("Suggested apps").assertDoesNotExist()
+        compose.onNodeWithText("Suggested Apps").assertDoesNotExist()
 
         vm.setCalculatorKeyboard(true)
         compose.settle()
@@ -406,7 +406,7 @@ class SearchOverlayWave5UxTest {
         compose.onNodeWithTag(AI_CODE_BLOCK_TAG).assertExists()
         compose.onNodeWithText("kotlin").assertExists()
         // Never clips an answer mid-stream while the user is reading incoming tokens.
-        compose.onNodeWithText("Show more").assertDoesNotExist()
+        compose.onNodeWithText("Show More").assertDoesNotExist()
         compose.onNodeWithText("Stop").performClick()
         assertEquals(1, cancelled)
 
@@ -418,8 +418,8 @@ class SearchOverlayWave5UxTest {
             done = true
         )
         compose.waitForIdle()
-        compose.onNodeWithText("Show more").performClick()
-        compose.onNodeWithText("Show less").assertExists()
+        compose.onNodeWithText("Show More").performClick()
+        compose.onNodeWithText("Show Less").assertExists()
     }
 
     @Test

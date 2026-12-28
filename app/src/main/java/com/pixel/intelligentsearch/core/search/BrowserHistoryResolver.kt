@@ -29,7 +29,7 @@ object BrowserHistoryResolver {
 
         /** Tor Browser isn't installed: offer to install it. */
         data object InstallTor : Destination {
-            override val subtitle = "Open Tor Browser"
+            override val subtitle = "Open Tor Browser."
         }
 
         /** Nothing suitable is installed. */
@@ -64,25 +64,25 @@ object BrowserHistoryResolver {
         fun privateEngine(appPackage: String?, name: String): Destination {
             val note = "$name doesn't keep a search history. Your history is in your browser."
             if (appPackage != null && isInstalled(appPackage)) {
-                return Destination.App(appPackage, "Open the $name app", "$name doesn't keep a search history in your account.")
+                return Destination.App(appPackage, "Open the $name App.", "$name doesn't keep a search history in your account.")
             }
             val browser = defaultBrowser()
-                ?: return Destination.Unavailable("$name doesn't keep a search history", note)
-            return Destination.App(browser.first, "Open ${browser.second}; $name keeps no history", note)
+                ?: return Destination.Unavailable("$name Doesn't Keep a Search History.", note)
+            return Destination.App(browser.first, "Open ${browser.second}; $name Keeps No History.", note)
         }
         return when (engine) {
-            Engine.GOOGLE -> Destination.WebPage(GOOGLE_HISTORY, "View your Chrome and Google history")
-            Engine.BING -> Destination.WebPage(BING_HISTORY, "View your Bing history")
+            Engine.GOOGLE -> Destination.WebPage(GOOGLE_HISTORY, "View Your Chrome and Google History.")
+            Engine.BING -> Destination.WebPage(BING_HISTORY, "View Your Bing History.")
             Engine.DUCKDUCKGO -> privateEngine(DUCKDUCKGO_APP, engine.label)
             Engine.BRAVE -> privateEngine(BRAVE_APP, engine.label)
             Engine.STARTPAGE, Engine.ECOSIA -> privateEngine(null, engine.label)
             Engine.TOR -> TOR_APPS.firstOrNull(isInstalled)
-                ?.let { Destination.App(it, "Open Tor Browser", "Tor Browser deletes its history when it closes.") }
+                ?.let { Destination.App(it, "Open Tor Browser.", "Tor Browser deletes its history when it closes.") }
                 ?: Destination.InstallTor
             Engine.OTHER -> {
                 val browser = defaultBrowser()
-                    ?: return Destination.Unavailable("View your browser history", "No browser is set as default.")
-                Destination.App(browser.first, "Open ${browser.second} to view your history", null)
+                    ?: return Destination.Unavailable("View Your Browser History.", "No browser is set as default.")
+                Destination.App(browser.first, "Open ${browser.second} to View Your History.", null)
             }
         }
     }

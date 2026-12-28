@@ -78,19 +78,19 @@ class LaunchPortalSurfacesTest {
     fun theSubtitlesSayWhatEachDoes() {
         showPortal()
         compose.onNodeWithText(notificationShortcutSubtitle(lens = false)).assertExists()
-        compose.onNodeWithText("hold to hide until you unlock", substring = true).assertExists()
-        assertTrue(notificationShortcutSubtitle(lens = true).contains("voice and Lens"))
+        compose.onNodeWithText("Hold to Hide Until You Unlock", substring = true).assertExists()
+        assertTrue(notificationShortcutSubtitle(lens = true).contains("Voice and Lens"))
     }
 
     @Test
     fun theNotificationExplainsFirstAndNotNowLeavesItOff() {
         showPortal()
-        switch("Notification shortcut").performScrollTo().performClick()
+        switch("Notification Shortcut").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Allow notifications?").assertExists()
-        compose.onNodeWithText("Not now").performClick()
+        compose.onNodeWithText("Allow Notifications?").assertExists()
+        compose.onNodeWithText("Not Now").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Allow notifications?").assertDoesNotExist()
+        compose.onNodeWithText("Allow Notifications?").assertDoesNotExist()
         assertFalse(prefs[SettingsManager.NOTIFICATION_SHORTCUT])
         assertEquals(null, shadowOf(manager).getNotification(NotificationShortcut.NOTIFICATION_ID))
     }
@@ -99,9 +99,9 @@ class LaunchPortalSurfacesTest {
     fun withNotificationsAllowedItSwitchesOnAndPosts() {
         shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         showPortal()
-        switch("Notification shortcut").performScrollTo().performClick()
+        switch("Notification Shortcut").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Allow notifications?").assertDoesNotExist()
+        compose.onNodeWithText("Allow Notifications?").assertDoesNotExist()
         assertTrue(prefs[SettingsManager.NOTIFICATION_SHORTCUT])
         assertNotNull(shadowOf(manager).getNotification(NotificationShortcut.NOTIFICATION_ID))
     }
@@ -112,7 +112,7 @@ class LaunchPortalSurfacesTest {
         prefs.edit().put(SettingsManager.NOTIFICATION_SHORTCUT, true).commit()
         showPortal()
         assertNotNull(shadowOf(manager).getNotification(NotificationShortcut.NOTIFICATION_ID))
-        switch("Notification shortcut").performScrollTo().performClick()
+        switch("Notification Shortcut").performScrollTo().performClick()
         compose.waitForIdle()
         assertFalse(prefs[SettingsManager.NOTIFICATION_SHORTCUT])
         assertEquals(null, shadowOf(manager).getNotification(NotificationShortcut.NOTIFICATION_ID))
@@ -121,9 +121,9 @@ class LaunchPortalSurfacesTest {
     @Test
     fun theFloatingButtonExplainsThenOpensDisplayOverOtherApps() {
         showPortal()
-        switch("Floating search button").performScrollTo().performClick()
+        switch("Floating Search Button").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Allow display over other apps?").assertExists()
+        compose.onNodeWithText("Allow Display over Other Apps?").assertExists()
         compose.onNodeWithText("nothing on screen is read", substring = true).assertExists()
         compose.onNodeWithText("Open Settings").performClick()
         compose.waitForIdle()
@@ -140,7 +140,7 @@ class LaunchPortalSurfacesTest {
     @Config(sdk = [33])
     fun onAndroid13TheFloatingButtonOpensAppInfoAtTheHighlightedRow() {
         showPortal()
-        switch("Floating search button").performScrollTo().performClick()
+        switch("Floating Search Button").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Open Settings").performClick()
         compose.waitForIdle()
@@ -165,16 +165,16 @@ class LaunchPortalSurfacesTest {
         compose.onNodeWithText("Edge").assertDoesNotExist()
         compose.onNodeWithText("Position").assertDoesNotExist()
         compose.onNodeWithText("Height").assertDoesNotExist()
-        switch("Floating search button").performScrollTo().assertIsOff()
+        switch("Floating Search Button").performScrollTo().assertIsOff()
     }
 
     @Test
     fun withDisplayOverOtherAppsTheFloatingButtonSwitchesOnAtOnce() {
         ShadowSettings.setCanDrawOverlays(true)
         showPortal()
-        switch("Floating search button").performScrollTo().performClick()
+        switch("Floating Search Button").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Allow display over other apps?").assertDoesNotExist()
+        compose.onNodeWithText("Allow Display over Other Apps?").assertDoesNotExist()
         assertTrue(prefs[SettingsManager.FLOATING_SEARCH_BUTTON])
         assertTrue(FloatingSearchOverlays.isButtonShowing)
     }
@@ -186,8 +186,8 @@ class LaunchPortalSurfacesTest {
             .put(SettingsManager.NOTIFICATION_SHORTCUT, true)
             .commit()
         showPortal()
-        switch("Floating search button").performScrollTo().assertIsOff()
-        switch("Notification shortcut").assertIsOff()
+        switch("Floating Search Button").performScrollTo().assertIsOff()
+        switch("Notification Shortcut").assertIsOff()
         assertFalse(prefs[SettingsManager.FLOATING_SEARCH_BUTTON])
         assertFalse(prefs[SettingsManager.NOTIFICATION_SHORTCUT])
         assertFalse(FloatingSearchOverlays.isButtonShowing)
@@ -198,7 +198,7 @@ class LaunchPortalSurfacesTest {
         ShadowSettings.setCanDrawOverlays(true)
         prefs.edit().put(SettingsManager.FLOATING_SEARCH_BUTTON, true).commit()
         showPortal()
-        switch("Floating search button").performScrollTo().assertIsOn()
+        switch("Floating Search Button").performScrollTo().assertIsOn()
         assertTrue(FloatingSearchOverlays.isButtonShowing)
     }
 }

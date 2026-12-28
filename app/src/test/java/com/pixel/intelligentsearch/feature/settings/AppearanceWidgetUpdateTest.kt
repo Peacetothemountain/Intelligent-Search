@@ -76,7 +76,7 @@ class AppearanceWidgetUpdateTest {
         val before = widgets.getViewFor(widgetId)
         assertNotNull(before)
 
-        compose.onNodeWithContentDescription("Background blur").performSemanticsAction(SemanticsActions.SetProgress) { it(80f) }
+        compose.onNodeWithContentDescription("Background Blur").performSemanticsAction(SemanticsActions.SetProgress) { it(80f) }
         compose.waitForIdle()
 
         assertEquals(80, prefs[SettingsManager.BACKGROUND_BLUR])
@@ -88,7 +88,7 @@ class AppearanceWidgetUpdateTest {
         val before = widgets.getViewFor(widgetId)
         assertNotNull(before)
 
-        compose.onNodeWithText("App theme").performClick()
+        compose.onNodeWithText("App Theme").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Material Dark").performClick()
         compose.waitForIdle()

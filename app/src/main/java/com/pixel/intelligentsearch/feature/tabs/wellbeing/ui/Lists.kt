@@ -179,7 +179,7 @@ internal fun LazyListScope.appsCardItems(
                     .padding(start = 12.dp, end = 12.dp, bottom = 16.dp)
             ) {
                 CompositionLocalProvider(LocalContentColor provides c.onSurface) {
-                    PreviewButton("Show fewer", ButtonKind.Text, onClick = { view.showAll = false })
+                    PreviewButton("Show Fewer", ButtonKind.Text, onClick = { view.showAll = false })
                 }
             }
         }
@@ -295,7 +295,7 @@ internal fun AppsCard(
                     FillRow(m, p, "apps", r, model.max, i, shown.size, view, actions, colors, 40.dp, showDelta = !model.scoped, effectiveSel = safeSel)
                 }
             }
-            if (!model.scoped && model.rows.size > 5) PreviewButton(if (view.showAll) "Show fewer" else "Show all ${model.rows.size} apps", ButtonKind.Text, onClick = { view.showAll = !view.showAll })
+            if (!model.scoped && model.rows.size > 5) PreviewButton(if (view.showAll) "Show Fewer" else "Show All ${model.rows.size} Apps", ButtonKind.Text, onClick = { view.showAll = !view.showAll })
         }
     }
 }
@@ -429,10 +429,10 @@ private fun Panel(m: WellbeingModel, p: Period, key: String, actions: WellbeingA
         }
         Gap(12.dp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (p.range != Range.Day) Fact(if (m.isCurrent(p)) "Total so far" else "Total", Fmt.dur(panel.totalSec), muted = muted)
+            if (p.range != Range.Day) Fact(if (m.isCurrent(p)) "Total So Far" else "Total", Fmt.dur(panel.totalSec), muted = muted)
             Fact("Opened", Fmt.pl(panel.opens, "time"), muted = muted)
-            if (panel.opens > 1) Fact("Average visit", Fmt.dur(panel.averageVisitSec), muted = muted)
-            Fact("Longest stretch", Fmt.dur(panel.longestSec), muted = muted)
+            if (panel.opens > 1) Fact("Average Visit", Fmt.dur(panel.averageVisitSec), muted = muted)
+            Fact("Longest Stretch", Fmt.dur(panel.longestSec), muted = muted)
             Fact("Notifications", Fmt.num(panel.received), if (panel.received > 0) openedAfterNote(panel.followed) else "", muted)
         }
         Gap(12.dp)
@@ -444,7 +444,7 @@ private fun Panel(m: WellbeingModel, p: Period, key: String, actions: WellbeingA
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // A timer is set in Digital Wellbeing: the button says it leaves for another app.
             actions.openTimer?.let { openTimer ->
-                PreviewButton("Set a timer", ButtonKind.Tonal, modifier = Modifier.weight(1f), icon = Symbols.Timer, trailingIcon = Symbols.OpenInNew, container = tonal, content = onTonal, onClick = { openTimer(timerPackage(context, key)) })
+                PreviewButton("Set a Timer", ButtonKind.Tonal, modifier = Modifier.weight(1f), icon = Symbols.Timer, trailingIcon = Symbols.OpenInNew, container = tonal, content = onTonal, onClick = { openTimer(timerPackage(context, key)) })
             }
             PreviewButton("Notifications", ButtonKind.Tonal, modifier = Modifier.weight(1f), icon = Symbols.Notifications, container = tonal, content = onTonal, onClick = { actions.openNotifications(timerPackage(context, key)) })
         }
@@ -475,7 +475,7 @@ internal fun AiCard(m: WellbeingModel, p: Period, view: ViewState, actions: Well
     val ai = m.ai(p)
     val (container, onContainer) = aiContainer()
     MatteCard(Modifier.fillMaxWidth(), color = container, contentColor = onContainer) {
-        CardTitle("AI apps", color = c.tertiary.takeIf { !c.isDark } ?: onContainer)
+        CardTitle("AI Apps", color = c.tertiary.takeIf { !c.isDark } ?: onContainer)
         if (ai == null) {
             Gap(4.dp)
             Text("No AI app use ${m.whenWords(p)}.", style = WbType.body14)
@@ -566,7 +566,7 @@ internal fun InterruptionsCard(m: WellbeingModel, p: Period, view: ViewState, ac
             val stacked = largeText()
             FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp), maxItemsInEachRow = if (stacked) 1 else 2) {
                 // Rarely Opened: the apps whose notifications you least often went to afterwards.
-                listOf(false to "Most received", true to "Rarely opened").forEachIndexed { i, (least, label) ->
+                listOf(false to "Most Received", true to "Rarely Opened").forEachIndexed { i, (least, label) ->
                     val on = view.leastFollowed == least
                     val shape = when {
                         on -> RoundedCornerShape(24.dp)
@@ -696,7 +696,7 @@ internal fun RecapEntry(m: WellbeingModel, weekStart: LocalDate? = null, onOpen:
     val baseLine = if (r.cmp.dir == Dir.None) "${Fmt.dur(r.avgSec)} a day." else "${Fmt.dur(r.avgSec)} a day, ${if (r.cmp.dir == Dir.Same) "about the same as the week before" else "${Fmt.durMin(abs(r.cmp.diffMin).toDouble())} ${if (r.cmp.dir == Dir.Less) "less" else "more"} than the week before"}."
     val goalNote = if (r.goalSec != null && r.underGoalDays != null) " ${r.underGoalDays} of 7 days under goal." else ""
     val line = baseLine + goalNote
-    val eyebrow = if (targetWeek != null) "Week in review" else "Your week in review"
+    val eyebrow = if (targetWeek != null) "Week in Review" else "Your Week in Review"
     val shape = RoundedCornerShape(28.dp)
     Row(
         Modifier.fillMaxWidth().matteCard(shape)

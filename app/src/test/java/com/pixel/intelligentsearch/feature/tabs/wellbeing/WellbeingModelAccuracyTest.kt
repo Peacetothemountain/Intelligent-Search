@@ -166,8 +166,8 @@ class WellbeingModelAccuracyTest {
         )
 
         val moments = model.moments(Period(Range.Day, springForward))
-        val onScreen = moments.first { it.label == "Longest stretch on screen" }
-        val away = moments.first { it.label == "Longest stretch away" }
+        val onScreen = moments.first { it.label == "Longest Stretch on Screen" }
+        val away = moments.first { it.label == "Longest Stretch Away" }
         assertEquals("1:30 to 3:30 AM", onScreen.note)
         assertEquals("1:00 to 4:00 AM", away.note)
     }
@@ -194,7 +194,7 @@ class WellbeingModelAccuracyTest {
             )
         )
 
-        val away = model.moments(Period(Range.Day, fallBack)).first { it.label == "Longest stretch away" }
+        val away = model.moments(Period(Range.Day, fallBack)).first { it.label == "Longest Stretch Away" }
         assertEquals("12:30 to 3:00 AM", away.note)
     }
 

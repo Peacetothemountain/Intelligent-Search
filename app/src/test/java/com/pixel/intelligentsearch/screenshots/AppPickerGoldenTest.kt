@@ -70,7 +70,7 @@ class AppPickerGoldenTest {
             }
         }
         compose.settle(steps = 5)
-        compose.onNodeWithContentDescription("Add app").performClick()
+        compose.onNodeWithContentDescription("Add Pill").performClick()
         compose.settle()
         compose.onRoot().captureRoboImage(
             filePath = "src/test/screenshots/settings/search_pills_picker_dark.png",
@@ -96,7 +96,7 @@ class AppPickerGoldenTest {
             }
         }
         compose.settle(steps = 5)
-        compose.onNodeWithContentDescription("Add app").performClick()
+        compose.onNodeWithContentDescription("Add Pill").performClick()
         compose.settle()
         compose.onNodeWithText("Bravo Maps").performTouchInput { longClick() }
         compose.settle()

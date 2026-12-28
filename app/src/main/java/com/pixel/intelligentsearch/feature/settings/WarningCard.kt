@@ -82,7 +82,7 @@ internal fun WarningCard(
                     dontShowAgain = {
                         TextButton(onClick = onDontShowAgain, contentPadding = PaddingValues(horizontal = 6.dp)) {
                             Text(
-                                text = "Don't show this again",
+                                text = "Don't Show This Again",
                                 // At the largest text it may need two lines: they break between words.
                                 style = MaterialTheme.typography.labelMedium.wholeWords(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant

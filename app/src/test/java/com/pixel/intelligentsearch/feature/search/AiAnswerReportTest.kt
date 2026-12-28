@@ -44,8 +44,8 @@ class AiAnswerReportTest {
         compose.onNodeWithText("Rayleigh scattering.").assertExists()
 
         compose.onNodeWithText("Report").performClick()
-        compose.onNodeWithText("Inaccurate or misleading").performClick()
-        compose.onNodeWithText("Open in email").performClick()
+        compose.onNodeWithText("Inaccurate or Misleading").performClick()
+        compose.onNodeWithText("Open in Email").performClick()
         compose.waitForIdle()
 
         compose.onNodeWithText("Rayleigh scattering.").assertDoesNotExist()
@@ -56,7 +56,7 @@ class AiAnswerReportTest {
         assertEquals(Intent.ACTION_SENDTO, sent.action)
         assertEquals("mailto", sent.data?.scheme)
         assertEquals(AI_REPORT_ADDRESS, sent.data?.schemeSpecificPart?.substringBefore('?'))
-        assertEquals("AI answer report: Inaccurate or misleading", sent.getStringExtra(Intent.EXTRA_SUBJECT))
+        assertEquals("AI Answer Report: Inaccurate or Misleading", sent.getStringExtra(Intent.EXTRA_SUBJECT))
         val body = sent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
         assertTrue(body.contains("Why is the sky blue?"))
         assertTrue(body.contains("Rayleigh scattering."))

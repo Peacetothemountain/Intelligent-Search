@@ -184,26 +184,26 @@ class BackupManager @Inject constructor(
          * the name its settings row shows, for telling the user which ones a restore left off.
          */
         private val PRIVACY_OPT_INS: Map<SettingKey<Boolean>, String> = mapOf(
-            SettingsManager.APP_FUNCTIONS_SHARE_CONTACTS to "Share contacts with assistants",
-            SettingsManager.APP_FUNCTIONS_SHARE_FILES to "Share files with assistants",
+            SettingsManager.APP_FUNCTIONS_SHARE_CONTACTS to "Share Contacts with Assistants",
+            SettingsManager.APP_FUNCTIONS_SHARE_FILES to "Share Files with Assistants",
             // Runs Google Play services' text reader, which sends Google usage statistics.
-            SettingsManager.FILES_IMAGE_TEXT to "Search text in images",
-            SettingsManager.SEARCH_WEB to "Web search",
-            SettingsManager.SMART_CLIPBOARD_SUGGESTIONS to "Smart clipboard suggestions",
-            SettingsManager.SEARCH_WEB_SUGGESTIONS to "Web suggestions",
-            SettingsManager.LIVE_CURRENCY_RATES to "Live currency rates",
+            SettingsManager.FILES_IMAGE_TEXT to "Search Text in Images",
+            SettingsManager.SEARCH_WEB to "Web Search",
+            SettingsManager.SMART_CLIPBOARD_SUGGESTIONS to "Smart Clipboard Suggestions",
+            SettingsManager.SEARCH_WEB_SUGGESTIONS to "Web Suggestions",
+            SettingsManager.LIVE_CURRENCY_RATES to "Live Currency Rates",
             SettingsManager.AI_ANSWERS_ENABLED to "AI Answers",
             // Off-device Calendar event address geocoding and immediate phone dialing require explicit user opt-in.
-            SettingsManager.TODAY_LEAVE_BY to "Leave-by time",
-            SettingsManager.CONTACT_DIRECT_CALL to "Direct call",
-            // Widget and shortcuts' notification and floating button need permissions this phone may not have granted, and
+            SettingsManager.TODAY_LEAVE_BY to "Leave-By Time",
+            SettingsManager.CONTACT_DIRECT_CALL to "Direct Call",
+            // Launch Portal's notification and floating button need permissions this phone may not have granted, and
             // the button draws over other apps; like the opt-ins above, only the user switches them on.
-            SettingsManager.NOTIFICATION_SHORTCUT to "Notification shortcut",
-            SettingsManager.FLOATING_SEARCH_BUTTON to "Floating search button",
+            SettingsManager.NOTIFICATION_SHORTCUT to "Notification Shortcut",
+            SettingsManager.FLOATING_SEARCH_BUTTON to "Floating Search Button",
             // Auto-starting voice listening on assistant invocation opens the microphone immediately; require user opt-in.
-            SettingsManager.ASSISTANT_STARTS_WITH_VOICE to "Start assistant with voice",
+            SettingsManager.ASSISTANT_STARTS_WITH_VOICE to "Start Assistant with Voice",
             // Retaining dismissed notifications in memory for 24h must never be silently re-enabled by a restored backup.
-            SettingsManager.RECALL_DISMISSED_NOTIFICATIONS to "Recall dismissed notifications"
+            SettingsManager.RECALL_DISMISSED_NOTIFICATIONS to "Recall Dismissed Notifications"
         )
         private val PRIVACY_OPT_IN_KEYS = PRIVACY_OPT_INS.keys.mapTo(HashSet()) { it.name }
 

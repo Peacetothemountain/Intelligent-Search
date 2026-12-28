@@ -134,11 +134,11 @@ class TypedFiltersEnterTest {
         assertNull(scopeNotice(scoped(SearchScope.CONTACTS, "jo").copy(scopedResultsIn = false)))
         // Off comes before everything else, and only for the kinds that have a switch.
         assertEquals(
-            ScopeNotice("Contact search is off. Turn it on in Results.", opensSearchSources = true),
+            ScopeNotice("Contact search is off. Turn it on in Search Sources.", opensSearchSources = true),
             scopeNotice(scoped(SearchScope.CONTACTS, "").copy(scopedSourceOff = true))
         )
         assertEquals(
-            ScopeNotice("File search is off. Turn it on in Results.", opensSearchSources = true),
+            ScopeNotice("File search is off. Turn it on in Search Sources.", opensSearchSources = true),
             scopeNotice(scoped(SearchScope.FILES, "tax").copy(scopedSourceOff = true))
         )
     }

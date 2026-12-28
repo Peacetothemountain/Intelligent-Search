@@ -86,7 +86,7 @@ internal fun buildClipboardSuggestions(
                     clipboardActions.add(
                         ClipboardSuggestionCache.ClipboardSuggestion(
                             DirectAction(
-                                title = "Track ${smartOffer.carrier} package",
+                                title = "Track ${smartOffer.carrier} Package",
                                 subtitle = subtitle,
                                 iconType = "package",
                                 intent = launch.intent,
@@ -105,7 +105,7 @@ internal fun buildClipboardSuggestions(
                     clipboardActions.add(
                         ClipboardSuggestionCache.ClipboardSuggestion(
                             DirectAction(
-                                title = "Check flight ${smartOffer.code}",
+                                title = "Check Flight ${smartOffer.code}",
                                 subtitle = subtitle,
                                 iconType = "flight",
                                 intent = launch.intent,
@@ -149,7 +149,7 @@ internal fun buildClipboardSuggestions(
                 // Same rules as a typed address: http(s) only, browsable apps only, Tor Browser under Tor.
                 val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.forAddress(context, trimmed, engine)
                 if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
-                    clipboardActions.add(ClipboardSuggestionCache.ClipboardSuggestion(DirectAction("Open link", subtitle, "link", launch.intent), key))
+                    clipboardActions.add(ClipboardSuggestionCache.ClipboardSuggestion(DirectAction("Open Link", subtitle, "link", launch.intent), key))
                 }
             }
         } else if (android.util.Patterns.PHONE.matcher(trimmed).matches() &&
@@ -158,7 +158,7 @@ internal fun buildClipboardSuggestions(
             " - " !in trimmed &&
             !('.' in trimmed && '-' in trimmed)
         ) {
-            clipboardActions.add(ClipboardSuggestionCache.ClipboardSuggestion(DirectAction("Call number", subtitle, "phone", ContactActions.callIntent(trimmed)), key))
+            clipboardActions.add(ClipboardSuggestionCache.ClipboardSuggestion(DirectAction("Call Number", subtitle, "phone", ContactActions.callIntent(trimmed)), key))
         } else if (webEnabled) {
             // The chosen engine, as for a typed search: the system web search would hand the copied text
             // to Google, and under Tor this opens Tor Browser or nothing.
@@ -166,7 +166,7 @@ internal fun buildClipboardSuggestions(
             if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
                 clipboardActions.add(
                     ClipboardSuggestionCache.ClipboardSuggestion(
-                        DirectAction("Search copied text", subtitle, "search", launch.intent, webSearchQuery = trimmed),
+                        DirectAction("Search Copied Text", subtitle, "search", launch.intent, webSearchQuery = trimmed),
                         key
                     )
                 )

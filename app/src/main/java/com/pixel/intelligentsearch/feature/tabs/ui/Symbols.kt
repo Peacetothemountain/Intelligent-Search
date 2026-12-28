@@ -176,7 +176,11 @@ internal object Symbols {
     private var _bookmarkAddFilled: ImageVector? = null
 
     val Add: ImageVector get() = CoreSymbols.Outlined.Add
-    val Remove: ImageVector get() = CoreSymbols.Outlined.Remove
+
+    /** Material Symbols Rounded "remove". */
+    val Remove: ImageVector
+        get() = _remove ?: symbol("Remove", "M240-440q-17 0-28.5-11.5T200-480q0-17 11.5-28.5T240-520h480q17 0 28.5 11.5T760-480q0 17-11.5 28.5T720-440H240Z").also { _remove = it }
+    private var _remove: ImageVector? = null
 
     val GridView: ImageVector get() = CoreSymbols.Outlined.Apps
     val ViewCarousel: ImageVector get() = CoreSymbols.Outlined.ViewCarousel

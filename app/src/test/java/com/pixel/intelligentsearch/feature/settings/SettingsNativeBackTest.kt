@@ -77,18 +77,18 @@ class SettingsNativeBackTest {
         assertTrue("animations on", android.animation.ValueAnimator.areAnimatorsEnabled())
         compose.onNodeWithText("Appearance").performClick()
         compose.settle(steps = 5)
-        compose.onNodeWithText("Custom icons").performClick()
+        compose.onNodeWithText("Custom Icons").performClick()
         compose.settle(steps = 5)
     }
 
     private fun assertOnAppearance() {
-        compose.onNodeWithText("Search overlay").assertExists()
-        compose.onNodeWithText("Widget and shortcuts").assertDoesNotExist()
+        compose.onNodeWithText("Search Overlay").assertExists()
+        compose.onNodeWithText("Launch Portal").assertDoesNotExist()
     }
 
     private fun assertOnMain() {
-        compose.onNodeWithText("Widget and shortcuts").assertExists()
-        compose.onNodeWithText("Search overlay").assertDoesNotExist()
+        compose.onNodeWithText("Launch Portal").assertExists()
+        compose.onNodeWithText("Search Overlay").assertDoesNotExist()
     }
 
     /**
@@ -102,7 +102,7 @@ class SettingsNativeBackTest {
         compose.settle(steps = 5)
         compose.onNodeWithText("Appearance").performClick()
         repeat(2) { compose.mainClock.advanceTimeByFrame() }
-        compose.onNodeWithText("Search overlay").assertExists()
+        compose.onNodeWithText("Search Overlay").assertExists()
     }
 
     /**
@@ -218,21 +218,21 @@ class SettingsNativeBackTest {
 
     /**
      * Just after letting go, Main is only a picture, and the real page under it is Appearance, leaving, invisible. A tap
-     * on one of Appearance's switches where it is now drawn, and one on Main's Widget and shortcuts row as the user sees it,
+     * on one of Appearance's switches where it is now drawn, and one on Main's Launch Portal row as the user sees it,
      * must change nothing and open nothing: the first used to flip a switch unseen.
      */
     @Test
     fun aTapAsThePageUnderneathSettlesReachesNoPage() {
         compose.mainClock.autoAdvance = false
         compose.settle(steps = 5)
-        val launchPortal = compose.onNodeWithText("Widget and shortcuts").fetchSemanticsNode().boundsInRoot.center
+        val launchPortal = compose.onNodeWithText("Launch Portal").fetchSemanticsNode().boundsInRoot.center
         compose.onNodeWithText("Appearance").performClick()
         compose.settle(steps = 5)
         val before = prefs().all
         swipeBack()
         // About 50 ms after letting go, while Appearance is still fading out.
         repeat(3) { compose.mainClock.advanceTimeByFrame() }
-        val wallpaper = compose.onNodeWithText("Show wallpaper").fetchSemanticsNode().boundsInRoot.center
+        val wallpaper = compose.onNodeWithText("Show Wallpaper").fetchSemanticsNode().boundsInRoot.center
         compose.onRoot().performTouchInput { click(wallpaper) }
         compose.onRoot().performTouchInput { click(launchPortal) }
         compose.settle(steps = 15)
@@ -242,21 +242,21 @@ class SettingsNativeBackTest {
 
     /**
      * Once the page that left is out of sight, the real page underneath settles the rest of the way itself, so a tap
-     * reaches it at once: about 260 ms after letting go, with part of the settle still to come, a tap on Widget and shortcuts
+     * reaches it at once: about 260 ms after letting go, with part of the settle still to come, a tap on Launch Portal
      * opens it. It used to be held back for the whole animation and the hand-over, which made the next tap feel slow.
      */
     @Test
     fun aTapWhileThePageUnderneathSettlesReachesIt() {
         compose.mainClock.autoAdvance = false
         compose.settle(steps = 5)
-        val launchPortal = compose.onNodeWithText("Widget and shortcuts").fetchSemanticsNode().boundsInRoot.center
+        val launchPortal = compose.onNodeWithText("Launch Portal").fetchSemanticsNode().boundsInRoot.center
         compose.onNodeWithText("Appearance").performClick()
         compose.settle(steps = 5)
         swipeBack()
         repeat(16) { compose.mainClock.advanceTimeByFrame() }
         compose.onRoot().performTouchInput { click(launchPortal) }
         compose.settle(steps = 15)
-        compose.onNodeWithText("Always within reach").assertExists()
+        compose.onNodeWithText("Always Within Reach").assertExists()
     }
 
     /** Once the page underneath is really shown, taps reach it again. */
@@ -264,14 +264,14 @@ class SettingsNativeBackTest {
     fun aTapOnceThePageHasSettledReachesIt() {
         compose.mainClock.autoAdvance = false
         compose.settle(steps = 5)
-        val launchPortal = compose.onNodeWithText("Widget and shortcuts").fetchSemanticsNode().boundsInRoot.center
+        val launchPortal = compose.onNodeWithText("Launch Portal").fetchSemanticsNode().boundsInRoot.center
         compose.onNodeWithText("Appearance").performClick()
         compose.settle(steps = 5)
         swipeBack()
         compose.settle(steps = 10)
         compose.onRoot().performTouchInput { click(launchPortal) }
         compose.settle(steps = 15)
-        compose.onNodeWithText("Always within reach").assertExists()
+        compose.onNodeWithText("Always Within Reach").assertExists()
     }
 
     /**
@@ -300,7 +300,7 @@ class SettingsNativeBackTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun aSecondQuickSwipeNeverShowsThePageTheFirstSentAway() {
         openCustomIcons()
-        val title = compose.onAllNodesWithText("Custom icons").fetchSemanticsNodes().single()
+        val title = compose.onAllNodesWithText("Custom Icons").fetchSemanticsNodes().single()
         val reference = crop(compose.onRoot().captureToImage().asAndroidBitmap(), title.boundsInRoot)
         swipeBack()
         repeat(18) { compose.mainClock.advanceTimeByFrame() }
@@ -313,7 +313,7 @@ class SettingsNativeBackTest {
             compose.mainClock.advanceTimeByFrame()
             val frame = compose.onRoot().captureToImage().asAndroidBitmap()
             // Only the title (Appearance's own Custom Icons row is laid out at another size).
-            compose.onAllNodesWithText("Custom icons").fetchSemanticsNodes().filter { it.size == title.size }.forEach {
+            compose.onAllNodesWithText("Custom Icons").fetchSemanticsNodes().filter { it.size == title.size }.forEach {
                 likeness += difference(reference, crop(frame, it.boundsInRoot))
             }
         }

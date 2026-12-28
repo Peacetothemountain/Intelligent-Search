@@ -101,7 +101,7 @@ internal fun webShortcutTriggerTaken(prefix: String, editing: SearchBang?, activ
     prefix != editing?.displayPrefix && active.any { it.displayPrefix == prefix }
 
 /**
- * The Quick Web Shortcuts card of Web and AI Answers settings: the on/off switch and trigger symbol, and the editor for
+ * The Quick Web Shortcuts card of Web Search settings: the on/off switch and trigger symbol, and the editor for
  * the shortcuts themselves (built-in ones to hide or restore, custom ones to add, edit and remove).
  */
 @Composable
@@ -244,8 +244,8 @@ internal fun WebQuickShortcutsCard() {
     ) {
         item {
             SettingsRowToggle(
-                title = "Use quick web shortcuts",
-                subtitle = "Start a search with ${shortcutTriggerSymbol}yt or another shortcut to search that site or app directly",
+                title = "Enable Quick Web Shortcuts",
+                subtitle = "Start a Search with ${shortcutTriggerSymbol}yt or Another Shortcut to Search That Site or App Directly.",
                 icon = Symbols.Outlined.TravelExplore,
                 isChecked = quickShortcutsEnabled,
                 onCheckedChange = { quickShortcutsEnabled = it },
@@ -256,8 +256,8 @@ internal fun WebQuickShortcutsCard() {
             item {
                 Column {
                     SettingsDropdownRow(
-                        title = "Shortcut trigger symbol",
-                        subtitle = "Start shortcuts with '$shortcutTriggerSymbol'",
+                        title = "Shortcut Trigger Symbol",
+                        subtitle = "Prefix Queries with '$shortcutTriggerSymbol'.",
                         icon = Symbols.Outlined.Tag,
                         options = triggerOptions,
                         selectedOption = if (customMode) "Custom" else shortcutTriggerSymbol,
@@ -291,7 +291,7 @@ internal fun WebQuickShortcutsCard() {
                                 val clean = current.filter { !it.isWhitespace() && !it.isISOControl() && !it.isLetterOrDigit() }.take(4)
                                 if (clean != current) replace(0, length, clean)
                             },
-                            label = { Text("Custom trigger symbol") },
+                            label = { Text("Custom Trigger Symbol") },
                             placeholder = { Text("e.g. @ or ?") },
                             lineLimits = TextFieldLineLimits.SingleLine,
                             shape = RoundedCornerShape(24.dp),
@@ -318,7 +318,7 @@ internal fun WebQuickShortcutsCard() {
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "Active shortcuts",
+                                "Active Shortcuts",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 // Primary, as every title inside a settings card is (SettingsCard's own title).
@@ -327,7 +327,7 @@ internal fun WebQuickShortcutsCard() {
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                "Web shortcuts. Swipe to remove.",
+                                "Web Shortcuts. Swipe to Remove.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -359,7 +359,7 @@ internal fun WebQuickShortcutsCard() {
                         border = null
                     ) {
                         Text(
-                            text = "No active shortcuts. Tap Add to make one.",
+                            text = "No Active Shortcuts. Tap Add to Make One.",
                             style = MaterialTheme.typography.bodyMedium,
                             fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -423,7 +423,7 @@ internal fun WebQuickShortcutsCard() {
                                         ) {
                                             Icon(
                                                 imageVector = Symbols.Outlined.Delete,
-                                                contentDescription = "Delete shortcut",
+                                                contentDescription = "Delete Shortcut",
                                                 tint = iconTint,
                                                 modifier = Modifier.size(24.dp)
                                             )
@@ -511,7 +511,7 @@ internal fun WebQuickShortcutsCard() {
                                             }
                                             Icon(
                                                 imageVector = Symbols.Outlined.Edit,
-                                                contentDescription = "Edit shortcut",
+                                                contentDescription = "Edit Shortcut",
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                                 modifier = Modifier.size(20.dp)
                                             )
@@ -528,8 +528,8 @@ internal fun WebQuickShortcutsCard() {
             item {
                 Column {
                     SettingsRowToggle(
-                        title = "Available direct shortcuts",
-                        subtitle = "List built-in shortcuts you removed, each with Add to bring it back",
+                        title = "Available Direct Shortcuts",
+                        subtitle = "List the Built-In Shortcuts You Removed, Each with Add to Bring It Back.",
                         icon = Symbols.Outlined.BookmarkBorder,
                         isChecked = showAvailableDirectShortcuts,
                         onCheckedChange = { showAvailableDirectShortcuts = it },
@@ -670,7 +670,7 @@ internal fun WebQuickShortcutsCard() {
                         properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
                         title = {
                             Text(
-                                "Select installed app",
+                                "Select Installed App",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -739,7 +739,7 @@ internal fun WebQuickShortcutsCard() {
                     properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
                     title = {
                         Text(
-                            if (editingBang != null) "Edit web shortcut" else "Add web shortcut",
+                            if (editingBang != null) "Edit Web Shortcut" else "Add Web Shortcut",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -757,7 +757,7 @@ internal fun WebQuickShortcutsCard() {
                                     if (clean != current) replace(0, length, clean)
                                     errorMsg = null
                                 },
-                                label = { Text("Shortcut trigger") },
+                                label = { Text("Shortcut Trigger") },
                                 placeholder = { Text("${shortcutTriggerSymbol}wiki") },
                                 lineLimits = TextFieldLineLimits.SingleLine,
                                 shape = RoundedCornerShape(16.dp),
@@ -767,7 +767,7 @@ internal fun WebQuickShortcutsCard() {
                             OutlinedTextField(
                                 state = targetPackageState,
                                 inputTransformation = InputTransformation { errorMsg = null },
-                                label = { Text("Package name") },
+                                label = { Text("Package Name") },
                                 placeholder = { Text("com.example.app") },
                                 trailingIcon = {
                                     IconButton(onClick = { showAppPicker = true }) {
@@ -868,7 +868,7 @@ internal fun WebQuickShortcutsCard() {
                                     urlTemplate = trimmedUrl,
                                     targetPackage = trimmedPackage.ifBlank { null },
                                     isBuiltIn = false,
-                                    description = "Custom shortcut for $derivedName"
+                                    description = "Custom Shortcut for $derivedName."
                                 )
 
                                 val canonical = SearchBangManager.canonicalBuiltInPrefix(newBang.displayPrefix)

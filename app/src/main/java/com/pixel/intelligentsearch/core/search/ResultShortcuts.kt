@@ -98,12 +98,6 @@ object ResultKeys {
      */
     fun kindOf(key: String): ResultKind? = ResultKind.entries.firstOrNull { key.startsWith(it.prefix + ":") && key.length > it.prefix.length + 1 }
 
-    /** [key], or for a page of the app's settings since merged into Results, the key of Results. */
-    fun renamed(key: String): String {
-        val id = settingId(key) ?: return key
-        return if (id == "app_page:app_search" || id == "app_page:contact_search") "${ResultKind.SETTING.prefix}:app_page:search_sources" else key
-    }
-
     /** The catalogue page id in a [setting] key. */
     fun settingId(key: String): String? =
         key.takeIf { kindOf(it) == ResultKind.SETTING }?.substringAfter(':')
@@ -210,7 +204,6 @@ class ResultShortcuts(val entries: List<ResultShortcut>) {
             }
             val seenKeys = HashSet<String>()
             val entries = stored.asSequence()
-                .map { it.copy(key = ResultKeys.renamed(it.key)) }
                 .filter { ResultKeys.isKept(it.key) && seenKeys.add(it.key) }
                 .map { ResultShortcut(it.key, it.title.take(200), it.pinned) }
                 .filterNot { it.isEmpty }

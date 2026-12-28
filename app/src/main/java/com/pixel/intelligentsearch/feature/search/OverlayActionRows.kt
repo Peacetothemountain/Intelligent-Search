@@ -186,7 +186,7 @@ internal fun AskAiRow(
     onAsk: () -> Unit
 ) {
     DirectActionRow(
-        title = if (onPhone) "Ask on this phone" else "Ask ${provider.displayName}",
+        title = if (onPhone) "Ask on This Phone" else "Ask ${provider.displayName}",
         subtitle = question,
         icon = Symbols.Filled.AutoAwesome,
         gestures = modifier,
@@ -377,14 +377,14 @@ internal fun AiAnswerCard(
             }
             if (isLongAnswer && !reported) {
                 AnswerChip(
-                    label = if (isExpanded) "Show less" else "Show more",
+                    label = if (isExpanded) "Show Less" else "Show More",
                     icon = if (isExpanded) Symbols.Filled.ExpandLess else Symbols.Filled.ExpandMore
                 ) { isExpanded = !isExpanded }
             }
             if (state is AiAnswerState.Answer && state.done && !reported) {
                 if (onFollowUp != null) {
                     AnswerChip(
-                        label = if (askingMore) "Cancel" else "Follow up",
+                        label = if (askingMore) "Cancel" else "Follow Up",
                         icon = if (askingMore) Symbols.Filled.Close else Symbols.AutoMirrored.Filled.Message
                     ) { askingMore = !askingMore }
                 }
@@ -398,7 +398,7 @@ internal fun AiAnswerCard(
                 if (page != null) {
                     AnswerChip(settingsPageName(page), Symbols.Outlined.Settings, emphasized = true) { onOpenSettings(page) }
                 } else if (state.problem.retryable && onRetry != null) {
-                    AnswerChip("Try again", Symbols.Filled.Refresh, emphasized = true, onClick = onRetry)
+                    AnswerChip("Try Again", Symbols.Filled.Refresh, emphasized = true, onClick = onRetry)
                 }
                 if (fallbackProvider != null && onTryFallback != null) {
                     AnswerChip(
@@ -537,7 +537,7 @@ private fun MarkdownCodeBlockCard(
                 IconButton(onClick = onCopy) {
                     Icon(
                         imageVector = Symbols.Outlined.ContentCopy,
-                        contentDescription = "Copy code",
+                        contentDescription = "Copy Code",
                         tint = scheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
@@ -812,8 +812,8 @@ private fun isBullet(line: String): Boolean = line.trimStart().let { it.startsWi
 /** The name a fix-it chip gives the settings page [page] (a route key). */
 private fun settingsPageName(page: String): String = when (page) {
     "ai_answers" -> "Open AI Answers"
-    "search_sources" -> "Open Results"
-    "web_search" -> "Open Web and AI Answers"
+    "search_sources" -> "Open Search Sources"
+    "web_search" -> "Open Web Search"
     else -> "Open Settings"
 }
 
@@ -822,9 +822,9 @@ internal const val AI_REPORT_ADDRESS = "support.ngdesigns@gmail.com"
 
 /** Why an AI answer is being reported. */
 internal enum class AiReportReason(val label: String) {
-    Offensive("Offensive or harmful"),
-    Inaccurate("Inaccurate or misleading"),
-    Other("Something else")
+    Offensive("Offensive or Harmful"),
+    Inaccurate("Inaccurate or Misleading"),
+    Other("Something Else")
 }
 
 /**
@@ -832,7 +832,7 @@ internal enum class AiReportReason(val label: String) {
  * the answer, for the user to read over and send from their email app.
  */
 internal fun aiAnswerReportIntent(answer: AiAnswerState.Answer, model: String, reason: AiReportReason): Intent {
-    val subject = "AI answer report: ${reason.label}"
+    val subject = "AI Answer Report: ${reason.label}"
     val body = "Reason: ${reason.label}\n" +
         "Provider: ${answer.provider.displayName} ($model)\n\n" +
         "Question:\n${answer.question}\n\n" +
@@ -852,7 +852,7 @@ internal fun ReportAiAnswerDialog(onDismiss: () -> Unit, onReport: (AiReportReas
         onDismissRequest = onDismiss,
         properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
         icon = { Icon(Symbols.Outlined.Flag, contentDescription = null) },
-        title = { Text("Report this answer", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge) },
+        title = { Text("Report This Answer", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
                 Text(
@@ -875,7 +875,7 @@ internal fun ReportAiAnswerDialog(onDismiss: () -> Unit, onReport: (AiReportReas
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onReport(reason) }) { Text("Open in email") } },
+        confirmButton = { TextButton(onClick = { onReport(reason) }) { Text("Open in Email") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

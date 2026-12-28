@@ -7,7 +7,7 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -72,12 +72,12 @@ class SearchSourcesPermissionTest {
         compose.setContent {
             IntelligentSearchTheme(darkTheme = false) {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides denyingOwner) {
-                    ResultsScreen(prefs, {}, {})
+                    SearchSourcesScreen({}, {})
                 }
             }
         }
         compose.waitForIdle()
-        compose.onNode(isToggleable() and hasText("Contacts")).performClick()
+        compose.onNode(isToggleable() and hasContentDescription("Contacts")).performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Allow").performClick()
         compose.waitForIdle()
@@ -86,14 +86,14 @@ class SearchSourcesPermissionTest {
     @Test
     fun decliningOnceJustLeavesContactsOff() {
         turnOnContactsAndDecline(androidWillAskAgain = true)
-        compose.onNodeWithText("Contacts access is off").assertDoesNotExist()
+        compose.onNodeWithText("Contacts Access Is Off").assertDoesNotExist()
         assertFalse(prefs[SettingsManager.SEARCH_CONTACTS])
     }
 
     @Test
     fun decliningForGoodOffersAndroidSettings() {
         turnOnContactsAndDecline(androidWillAskAgain = false)
-        compose.onNodeWithText("Contacts access is off").assertExists()
+        compose.onNodeWithText("Contacts Access Is Off").assertExists()
         assertFalse(prefs[SettingsManager.SEARCH_CONTACTS])
     }
 }

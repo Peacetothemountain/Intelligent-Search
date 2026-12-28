@@ -47,17 +47,17 @@ class SettingsSliderGestureTest {
         hilt.inject()
         prefs.edit().clear().commit()
         compose.setContent { IntelligentSearchTheme(darkTheme = false) { AppearanceScreen(prefs, {}, {}) } }
-        compose.onNodeWithContentDescription("Background blur").performScrollTo()
+        compose.onNodeWithContentDescription("Background Blur").performScrollTo()
         compose.waitForIdle()
     }
 
     // Unclipped, so it still moves while the row is below the visible part of the page.
-    private fun lowerRowTop() = compose.onNodeWithText("Search pill opacity").fetchSemanticsNode().positionInRoot.y
+    private fun lowerRowTop() = compose.onNodeWithText("Search Pill Opacity").fetchSemanticsNode().positionInRoot.y
 
     @Test
     fun aVerticalSwipeStartingOnASliderScrollsThePage() {
         val topBefore = lowerRowTop()
-        compose.onNodeWithContentDescription("Background blur").performTouchInput {
+        compose.onNodeWithContentDescription("Background Blur").performTouchInput {
             val start = Offset(width * 0.1f, centerY)
             down(start)
             repeat(10) { moveBy(Offset(0f, -30f)) }
@@ -71,7 +71,7 @@ class SettingsSliderGestureTest {
 
     @Test
     fun aTapStillSetsTheValue() {
-        compose.onNodeWithContentDescription("Background blur").performTouchInput { click(Offset(width * 0.1f, centerY)) }
+        compose.onNodeWithContentDescription("Background Blur").performTouchInput { click(Offset(width * 0.1f, centerY)) }
         compose.waitForIdle()
 
         assertEquals(10, prefs[SettingsManager.BACKGROUND_BLUR])
@@ -79,7 +79,7 @@ class SettingsSliderGestureTest {
 
     @Test
     fun aSidewaysDragStillMovesTheSlider() {
-        compose.onNodeWithContentDescription("Background blur").performTouchInput {
+        compose.onNodeWithContentDescription("Background Blur").performTouchInput {
             down(Offset(width * 0.5f, centerY))
             repeat(10) { moveBy(Offset(-width * 0.04f, 0f)) }
             up()

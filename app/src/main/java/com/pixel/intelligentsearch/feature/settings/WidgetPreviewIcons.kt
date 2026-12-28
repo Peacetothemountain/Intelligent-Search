@@ -343,7 +343,7 @@ fun ComposeGIcon(
     if (useOriginalColors) {
         Image(
             painter = androidx.compose.ui.res.painterResource(id = com.pixel.intelligentsearch.R.drawable.ic_g_logo_colored),
-            contentDescription = "G logo",
+            contentDescription = "G Logo",
             modifier = modifier
         )
         return
@@ -351,7 +351,7 @@ fun ComposeGIcon(
     if (fallbackTint != androidx.compose.ui.graphics.Color.Unspecified) {
         Icon(
             painter = androidx.compose.ui.res.painterResource(id = com.pixel.intelligentsearch.R.drawable.ic_g_logo),
-            contentDescription = "G logo",
+            contentDescription = "G Logo",
             modifier = modifier,
             tint = fallbackTint
         )
@@ -361,7 +361,7 @@ fun ComposeGIcon(
         val effectiveColor = if (accentColor != androidx.compose.ui.graphics.Color.Unspecified) accentColor else primaryColor
         Icon(
             painter = androidx.compose.ui.res.painterResource(id = com.pixel.intelligentsearch.R.drawable.ic_g_logo),
-            contentDescription = "G logo",
+            contentDescription = "G Logo",
             modifier = modifier,
             tint = effectiveColor
         )

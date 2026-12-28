@@ -46,8 +46,6 @@ data class SearchUiState(
     val query: String = "",
     val allApps: List<AppItem> = emptyList(),
     val recentApps: List<AppItem> = emptyList(),
-    /** How many of [recentApps], from the first, are there because of what the user opens. */
-    val likelyApps: Int = 0,
     val filteredApps: List<AppItem> = emptyList(),
     val contacts: List<ContactItem> = emptyList(),
     val files: List<FileItem> = emptyList(),

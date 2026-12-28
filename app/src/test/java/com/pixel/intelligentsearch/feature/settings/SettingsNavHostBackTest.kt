@@ -108,7 +108,7 @@ class SettingsNavHostBackTest {
         compose.settle(steps = 5)
 
         compose.onNode(hasText("Settings") and isHeading()).assertExists()
-        compose.onNodeWithText("Widget and shortcuts").assertExists()
+        compose.onNodeWithText("Launch Portal").assertExists()
         assertFalse(compose.activity.isFinishing)
     }
 
@@ -126,13 +126,13 @@ class SettingsNavHostBackTest {
         }
         compose.settle(steps = 2)
         // Mid-swipe the page is still Appearance, only moved.
-        compose.onNodeWithText("Search overlay").assertExists()
+        compose.onNodeWithText("Search Overlay").assertExists()
 
         compose.runOnIdle { dispatcher.onBackPressed() }
         compose.settle(steps = 10)
 
-        compose.onNodeWithText("Widget and shortcuts").assertExists()
-        compose.onNodeWithText("Search overlay").assertDoesNotExist()
+        compose.onNodeWithText("Launch Portal").assertExists()
+        compose.onNodeWithText("Search Overlay").assertDoesNotExist()
         assertFalse(compose.activity.isFinishing)
     }
 
@@ -142,7 +142,7 @@ class SettingsNavHostBackTest {
         compose.settle(steps = 5)
         compose.onNodeWithText("Appearance").performClick()
         compose.settle(steps = 5)
-        val section = compose.onNodeWithText("Search overlay")
+        val section = compose.onNodeWithText("Search Overlay")
         val before = section.fetchSemanticsNode().boundsInRoot
 
         val dispatcher = compose.activity.onBackPressedDispatcher
@@ -155,7 +155,7 @@ class SettingsNavHostBackTest {
         compose.settle(steps = 10)
 
         assertEquals(before, section.fetchSemanticsNode().boundsInRoot)
-        compose.onNodeWithText("Widget and shortcuts").assertDoesNotExist()
+        compose.onNodeWithText("Launch Portal").assertDoesNotExist()
     }
 
     @Test
@@ -171,7 +171,7 @@ class SettingsNavHostBackTest {
         compose.settle(steps = 5)
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.settle(steps = 5)
-        compose.onNodeWithText("Widget and shortcuts").assertExists()
+        compose.onNodeWithText("Launch Portal").assertExists()
 
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.settle(steps = 5)

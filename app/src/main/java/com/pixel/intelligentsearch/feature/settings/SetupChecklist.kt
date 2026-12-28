@@ -156,7 +156,7 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Reuse the shared Contacts rationale + App info return-grant flow used across Results & At a Glance.
+    // Reuse the shared Contacts rationale + App info return-grant flow used across Search Sources & At a Glance.
     val contactsRequest = rememberContactsRequest { granted ->
         if (granted) {
             prefs.edit { put(SettingsManager.SEARCH_CONTACTS, true) }
@@ -183,7 +183,7 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
         AlertDialog(
             onDismissRequest = { showSearchBarHelp = false },
             properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
-            title = { Text("Home screen search bar", fontWeight = FontWeight.Bold) },
+            title = { Text("Home Screen Search Bar", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
                     "Choosing Intelligent Search takes a few steps on a computer:\n\n" +
@@ -199,10 +199,10 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
             confirmButton = {
                 TextButton(onClick = {
                     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("ADB commands", SearchRoleManager.ADB_ACTIVATION_COMMANDS))
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("ADB Commands", SearchRoleManager.ADB_ACTIVATION_COMMANDS))
                     Toast.makeText(context, "ADB commands copied to clipboard.", Toast.LENGTH_SHORT).show()
                     showSearchBarHelp = false
-                }) { Text("Copy commands") }
+                }) { Text("Copy Commands") }
             },
             dismissButton = { TextButton(onClick = { showSearchBarHelp = false }) { Text("Close") } }
         )
@@ -211,7 +211,7 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            SettingsTopBar("Finish setting up", onBack)
+            SettingsTopBar("Finish Setting Up", onBack)
         }
     ) { padding ->
         Column(
@@ -223,7 +223,7 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
-                "${done.values.count { it }} of ${steps.size} done. Each one is optional, and everything Intelligent Search reads stays on this phone.",
+                "${done.values.count { it }} of ${steps.size} Done. Each One Is Optional, and Everything Intelligent Search Reads Stays on This Phone.",
                 style = MaterialTheme.typography.bodyMedium,
                 fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -233,11 +233,11 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
                 steps.forEach { step ->
                     val isDone = done[step] == true
                     val (title, why, icon) = when (step) {
-                        SetupStep.WIDGET -> Triple("Search bar widget", "Add the search bar to your home screen", Symbols.Outlined.Widgets)
-                        SetupStep.CONTACTS -> Triple("Contacts", "Find people as you type, then call or message them", Symbols.Outlined.Contacts)
-                        SetupStep.NOTIFICATIONS -> Triple("Notifications", "Search your notifications. Then turn on timers and media controls in At a Glance.", Symbols.Outlined.Notifications)
-                        SetupStep.FILES -> Triple("Files", "Choose the folders to search. Nothing else is read.", Symbols.Outlined.Folder)
-                        SetupStep.SEARCH_BAR -> Triple("Home screen search bar", "Use Intelligent Search in your home screen's search bar", Symbols.Outlined.Search)
+                        SetupStep.WIDGET -> Triple("Search Bar Widget", "Add the Search Bar to Your Home Screen.", Symbols.Outlined.Widgets)
+                        SetupStep.CONTACTS -> Triple("Contacts", "Find People as You Type, Then Call or Message Them.", Symbols.Outlined.Contacts)
+                        SetupStep.NOTIFICATIONS -> Triple("Notifications", "Search Your Notifications. Then Turn On Timers and Media Controls in At a Glance.", Symbols.Outlined.Notifications)
+                        SetupStep.FILES -> Triple("Files", "Choose the Folders to Search. Nothing Else Is Read.", Symbols.Outlined.Folder)
+                        SetupStep.SEARCH_BAR -> Triple("Home Screen Search Bar", "Use Intelligent Search in Your Home Screen's Search Bar.", Symbols.Outlined.Search)
                     }
                     item {
                         SettingsRow(
@@ -259,7 +259,7 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
                                     }
                                     SetupStep.CONTACTS ->
                                         if (isDone) {
-                                            onNavigate(Route.SearchSources)
+                                            onNavigate(Route.ContactSearch)
                                         } else {
                                             contactsRequest.request()
                                         }
@@ -287,7 +287,7 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
                     onBack()
                 },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("I'm done for now") }
+            ) { Text("I'm Done for Now") }
         }
     }
 }

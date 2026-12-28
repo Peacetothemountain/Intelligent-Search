@@ -48,13 +48,13 @@ class WholeWordTextTest {
     fun aWordTooWideForItsRoomShrinksInsteadOfSplitting() {
         compose.setContent {
             Column {
-                Box(Modifier.width(110.dp)) { WholeWordText("More definitions", TextStyle(fontSize = 32.sp)) }
+                Box(Modifier.width(110.dp)) { WholeWordText("More Definitions", TextStyle(fontSize = 32.sp)) }
                 Box(Modifier.width(600.dp)) { WholeWordText("Full Definitions", TextStyle(fontSize = 32.sp)) }
             }
         }
         compose.waitForIdle()
-        val narrow = layoutOf("More definitions")
-        assertFalse("a word was split", splitsAWord("More definitions", narrow))
+        val narrow = layoutOf("More Definitions")
+        assertFalse("a word was split", splitsAWord("More Definitions", narrow))
         assertTrue("it shrank to fit", lineHeight(narrow) < lineHeight(layoutOf("Full Definitions")))
     }
 
@@ -76,14 +76,14 @@ class WholeWordTextTest {
     fun moreRoomBringsAShrunkLabelBackToFullSize() {
         var width by mutableStateOf(110.dp)
         compose.setContent {
-            Box(Modifier.width(width)) { WholeWordText("More definitions", TextStyle(fontSize = 32.sp)) }
+            Box(Modifier.width(width)) { WholeWordText("More Definitions", TextStyle(fontSize = 32.sp)) }
         }
         compose.waitForIdle()
-        val shrunk = lineHeight(layoutOf("More definitions"))
+        val shrunk = lineHeight(layoutOf("More Definitions"))
 
         // A rotation or a wider split-screen window.
         width = 600.dp
         compose.waitForIdle()
-        assertTrue("it grew back", lineHeight(layoutOf("More definitions")) > shrunk)
+        assertTrue("it grew back", lineHeight(layoutOf("More Definitions")) > shrunk)
     }
 }

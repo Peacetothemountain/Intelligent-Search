@@ -209,7 +209,7 @@ internal fun SavedSearchCard(query: String, sources: TodaySources, active: Boole
         )
         if (found != null && found.files.isEmpty()) {
             Text(
-                if (found.filesOff) "Turn on Files in Results to see your files here." else "No matching files. New ones show up here.",
+                if (found.filesOff) "Turn on Files in Search Sources to see your files here." else "No matching files. New ones show up here.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 4.dp)

@@ -87,7 +87,7 @@ class LiveUpdateNotifier @Inject constructor(
             .setChronometerCountDown(true)
             .setDeleteIntent(actionPendingIntent(ACTION_DISMISS_MODE, REQ_DISMISS_MODE))
             .addAction(Notification.Action.Builder(null, "+5 min", extendPending).build())
-            .addAction(Notification.Action.Builder(null, "End & restore", endPending).build())
+            .addAction(Notification.Action.Builder(null, "End & Restore", endPending).build())
         if (useChronometer) {
             // Auto-expire shortly past endsAtMs so Doze/App Freezer deferral never leaves a negative countdown pill.
             builder.setTimeoutAfter((endsAtMs - nowMs).coerceAtLeast(1_000L) + 15_000L)
@@ -229,7 +229,7 @@ class LiveUpdateNotifier @Inject constructor(
         // silent while remaining in Android 16-18's non-silent promotable status-bar chip tier.
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Live sessions & countdowns",
+            "Live Sessions & Countdowns",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
             description = "Shows live countdown progress for Focus sessions and pinned departure alerts"

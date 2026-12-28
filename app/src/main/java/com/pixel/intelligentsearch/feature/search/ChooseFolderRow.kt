@@ -60,7 +60,7 @@ internal fun ChooseFolderRow(s: OverlayScope) {
     }
     val hasFolders = UserGrantedFiles.folderUris(s.prefs).isNotEmpty()
     DirectActionRow(
-        title = if (hasFolders) "Add another folder" else "Choose a folder to search",
+        title = if (hasFolders) "Add Another Folder" else "Choose a Folder to Search",
         subtitle = if (hasFolders) "Search a folder you haven't added yet" else "File search only sees folders you pick",
         icon = Symbols.Outlined.FolderOpen
     ) {

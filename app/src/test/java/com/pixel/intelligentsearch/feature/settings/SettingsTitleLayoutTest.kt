@@ -50,11 +50,11 @@ class SettingsTitleLayoutTest {
     }
 
     @Test
-    fun theResultsTitleFitsOnOneLine() {
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ResultsScreen(prefs, {}) {} } }
+    fun thePriorityTitleFitsOnOneLine() {
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ContactSearchScreen(prefs) {} } }
         compose.waitForIdle()
         val layouts = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithText("Contact results")
+        compose.onNodeWithText("Contact Priority Weight", substring = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals(1, layouts.single().lineCount)
         // The title leaves room for its reset button instead of pushing it out of the row.
@@ -64,20 +64,22 @@ class SettingsTitleLayoutTest {
     /** Values sit at the title's end, as every SettingsSliderRow shows them, not in the title ("Results: 5"). */
     @Test
     fun sliderValuesSitApartFromTheirTitles() {
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ResultsScreen(prefs, {}) {} } }
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ContactSearchScreen(prefs) {} } }
         compose.waitForIdle()
-        compose.onNodeWithText("Contact results", useUnmergedTree = true).assertExists()
-        // Contacts, Web and Files each show five.
-        compose.onAllNodesWithText("5", useUnmergedTree = true).assertCountEquals(3)
-        compose.onAllNodesWithText("results:", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithText("Contact Results", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("5", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Contact Priority Weight", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Medium", useUnmergedTree = true).assertExists()
+        compose.onAllNodesWithText("Results:", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithText("Weight:", substring = true, useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test
-    fun resultsHeadersUseSentenceCase() {
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ResultsScreen(prefs, {}, {}) } }
+    fun appSearchHeadersUseTitleCase() {
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { AppSearchScreen(prefs, {}, {}) } }
         compose.waitForIdle()
-        compose.onNodeWithText("What to search").assertExists()
-        compose.onNodeWithText("How many to show").assertExists()
-        compose.onNodeWithText("Quick app panel").assertExists()
+        compose.onNodeWithText("Quick Panel Apps").assertExists()
+        compose.onNodeWithText("Results Preferences").assertExists()
+        compose.onNodeWithText("Max Quick Panel Apps").assertExists()
     }
 }

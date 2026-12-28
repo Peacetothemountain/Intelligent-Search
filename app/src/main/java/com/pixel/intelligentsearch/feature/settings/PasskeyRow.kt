@@ -45,7 +45,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The passkey part of the Backup page's Encryption card, above the passphrase: backups encrypted with a
+ * The passkey part of the Encrypted Backup page's Encryption card, above the passphrase: backups encrypted with a
  * passkey restore on any phone signed in to the password manager that holds it, unlocked with the screen lock, with no
  * passphrase to remember. [passkeySetUp] is whether one is set up; [onChanged] tells the page when that changes. Below
  * Android 14 ([supported] false) it shows nothing: the passphrase is the way to restore elsewhere there.
@@ -96,7 +96,7 @@ internal fun PasskeyRow(
             title = {
                 ProtectedDialogWindowEffect(alwaysProtect = true)
                 Text(
-                    "Remove passkey from this phone?",
+                    "Remove Passkey from This Phone?",
                     fontWeight = FontWeight.Bold,
                     fontFamily = GoogleSansFlex
                 )
@@ -150,8 +150,8 @@ internal fun PasskeyRow(
                     Text(
                         when {
                             removing -> "Removing…"
-                            autoBackupDependsOnPasskey -> "Remove and turn off"
-                            else -> "Remove passkey"
+                            autoBackupDependsOnPasskey -> "Remove and Turn Off"
+                            else -> "Remove Passkey"
                         },
                         fontFamily = GoogleSansFlex
                     )
@@ -202,7 +202,7 @@ internal fun PasskeyRow(
                     Icon(Symbols.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        if (creating) "Creating…" else "Create passkey",
+                        if (creating) "Creating…" else "Create Passkey",
                         fontFamily = GoogleSansFlex,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
@@ -232,7 +232,7 @@ internal fun PasskeyRow(
                     shape = RoundedCornerShape(percent = 50)
                 ) {
                     Text(
-                        if (linking) "Linking…" else "Use existing",
+                        if (linking) "Linking…" else "Use Existing",
                         fontFamily = GoogleSansFlex,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
@@ -256,7 +256,7 @@ internal fun PasskeyRow(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    "Passkey on",
+                    "Passkey On",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f)

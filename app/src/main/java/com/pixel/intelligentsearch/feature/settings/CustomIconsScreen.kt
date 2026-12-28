@@ -192,13 +192,13 @@ fun CustomIconsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            SettingsTopBar("Custom icons", onBack)
+            SettingsTopBar("Custom Icons", onBack)
         }
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize()) {
             pendingIconPack?.let { pack ->
                 WarningCard(
-                    title = "Change icon pack?",
+                    title = "Change Icon Pack?",
                     message = "App icons in search use this pack from now on.",
                     acceptLabel = "Change",
                     dismissLabel = "Cancel",
@@ -362,7 +362,7 @@ fun CustomIconsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
-                                                text = if (packageName == "system_default") "Your phone's own icons" else packageName,
+                                                text = if (packageName == "system_default") "Your Phone's Own Icons." else packageName,
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -453,7 +453,7 @@ fun CustomIconsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     if (installedPacks.isEmpty()) {
                         item(key = "no_icon_packs_hint", contentType = "hint") {
                             Text(
-                                text = "Install an icon pack from Google Play and it shows up here",
+                                text = "Install an Icon Pack from Google Play and It Shows Up Here.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

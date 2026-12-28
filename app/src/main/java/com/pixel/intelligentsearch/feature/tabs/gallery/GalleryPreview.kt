@@ -1157,7 +1157,7 @@ private fun PreviewControlsStrip(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(Symbols.Visibility, null, tint = compareFg, modifier = Modifier.size(18.dp))
-                Text("Hold to compare", style = MaterialTheme.typography.labelLarge, color = compareFg)
+                Text("Hold to Compare", style = MaterialTheme.typography.labelLarge, color = compareFg)
             }
         }
         if (showThemePeek) {
@@ -1177,7 +1177,7 @@ private fun PreviewControlsStrip(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(if (isDark) Symbols.LightMode else Symbols.DarkMode, null, tint = peekFg, modifier = Modifier.size(18.dp))
-                Text(if (isDark) "Peek light" else "Peek dark", style = MaterialTheme.typography.labelLarge, color = peekFg)
+                Text(if (isDark) "Peek Light" else "Peek Dark", style = MaterialTheme.typography.labelLarge, color = peekFg)
             }
         }
         if (showWallpaper) {
@@ -1202,7 +1202,7 @@ private fun SetWallpaperButton(enabled: Boolean = true, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Icon(Symbols.Wallpaper, null, tint = scheme.onSecondaryContainer, modifier = Modifier.size(20.dp))
-        Text("Set wallpaper", style = MaterialTheme.typography.labelLarge, color = scheme.onSecondaryContainer, textAlign = TextAlign.Center)
+        Text("Set Wallpaper", style = MaterialTheme.typography.labelLarge, color = scheme.onSecondaryContainer, textAlign = TextAlign.Center)
     }
 }
 
@@ -1251,7 +1251,7 @@ private fun TopRow(
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Segment("Home screen", !pv.search, first = true, lg, Modifier.weight(1f)) { onSearch(false) }
+            Segment("Home Screen", !pv.search, first = true, lg, Modifier.weight(1f)) { onSearch(false) }
             Segment("Search", pv.search, first = false, lg, Modifier.weight(1f)) { onSearch(true) }
         }
     }

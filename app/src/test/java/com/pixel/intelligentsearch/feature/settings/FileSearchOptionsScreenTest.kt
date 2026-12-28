@@ -60,7 +60,7 @@ class FileSearchOptionsScreenTest {
             putStringSet(UserGrantedFiles.KEY_FOLDER_URIS, setOf(documents))
             putStringSet(SettingsManager.FILES_EXCLUDED_FOLDERS.name, setOf(documentsOld))
         }
-        compose.onNodeWithText("Skip a subfolder").assertExists()
+        compose.onNodeWithText("Skip a Subfolder").assertExists()
         compose.onNodeWithText("Documents/Old").performScrollTo().performClick()
         compose.settle(steps = 3)
         assertEquals(emptySet<String>(), UserGrantedFiles.excludedFolderUris(prefs))
@@ -70,7 +70,7 @@ class FileSearchOptionsScreenTest {
     @Test
     fun withoutAChosenFolderThereIsNoSubfolderToSkip() {
         show()
-        compose.onNodeWithText("Skip a subfolder").assertDoesNotExist()
+        compose.onNodeWithText("Skip a Subfolder").assertDoesNotExist()
     }
 
     @Test
@@ -78,17 +78,17 @@ class FileSearchOptionsScreenTest {
         show()
         // One row on the page, not a menu per type.
         compose.onNodeWithText("Presentations").assertDoesNotExist()
-        compose.onNodeWithText("Open files with").performScrollTo().performClick()
+        compose.onNodeWithText("Open Files With").performScrollTo().performClick()
         compose.settle(steps = 3)
         for (group in FileTypeGroup.entries) compose.onNodeWithText(group.label).assertExists()
-        compose.onNode(hasText("Presentations") and hasText("Default app")).performScrollTo().performClick()
+        compose.onNode(hasText("Presentations") and hasText("Default App")).performScrollTo().performClick()
         compose.settle(steps = 3)
-        compose.onNodeWithText("Ask every time").performClick()
+        compose.onNodeWithText("Ask Every Time").performClick()
         compose.settle(steps = 3)
         assertEquals("ask", prefs[SettingsManager.FILES_OPEN_WITH.getValue(FileTypeGroup.PRESENTATIONS)])
         assertEquals("default", prefs[SettingsManager.FILES_OPEN_WITH.getValue(FileTypeGroup.PDF)])
         // Back on the list of types, with the new choice under Presentations.
-        compose.onNode(hasText("Presentations") and hasText("Ask every time")).assertExists()
+        compose.onNode(hasText("Presentations") and hasText("Ask Every Time")).assertExists()
         compose.onNodeWithText("Done").performClick()
         compose.settle(steps = 3)
         compose.onNodeWithText("Presentations").assertDoesNotExist()

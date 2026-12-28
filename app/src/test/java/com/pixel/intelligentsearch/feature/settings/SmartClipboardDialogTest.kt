@@ -45,13 +45,15 @@ class SmartClipboardDialogTest {
 
     @Test
     fun theDialogSaysWhatTheUserGetsWithoutAndroidInternals() {
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { SearchPageScreen(prefs) {} } }
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { SearchBehaviorScreen(prefs) {} } }
+        compose.waitForIdle()
+        compose.onNodeWithText("More Options").performClick()
         compose.waitForIdle()
 
-        compose.onNode(isToggleable() and hasText("Smart clipboard suggestions")).performScrollTo().performClick()
+        compose.onNode(isToggleable() and hasText("Smart Clipboard Suggestions")).performScrollTo().performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithText("Turn on smart clipboard?").assertExists()
+        compose.onNodeWithText("Turn On Smart Clipboard?").assertExists()
         compose.onNodeWithText(SMART_CLIPBOARD_DIALOG_TEXT).assertExists()
         // It used to explain itself with "a foreground lifecycle observer" and "Android 10+ restrictions".
         for (internal in listOf("lifecycle", "observer", "foreground", "Android", "restriction")) {
@@ -59,7 +61,7 @@ class SmartClipboardDialogTest {
         }
         assertFalse(prefs[SettingsManager.SMART_CLIPBOARD_SUGGESTIONS])
 
-        compose.onNodeWithText("Turn on").performClick()
+        compose.onNodeWithText("Turn On").performClick()
         compose.waitForIdle()
         assertTrue(prefs[SettingsManager.SMART_CLIPBOARD_SUGGESTIONS])
     }

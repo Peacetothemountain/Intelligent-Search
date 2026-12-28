@@ -358,8 +358,8 @@ class BackupPasskey internal constructor(
                         suspendCancellableCoroutine { cont ->
                             val signal = gate.authenticate(
                                 activity = activity,
-                                title = "Verify it’s you",
-                                subtitle = "To restore with your backup passkey",
+                                title = "Verify It’s You",
+                                subtitle = "To Restore with Your Backup Passkey.",
                                 onSuccess = {
                                     if (cont.isActive) cont.resume(LocalUnlockAuth.VERIFIED)
                                 },

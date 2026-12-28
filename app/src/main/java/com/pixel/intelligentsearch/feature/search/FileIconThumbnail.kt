@@ -24,7 +24,7 @@ internal fun fileThumbnailSource(uri: String, mimeType: String): ThumbnailSource
     if (mimeType.startsWith("image/") || mimeType.startsWith("video/")) ThumbnailSource.MediaFile(uri, mimeType) else null
 
 /**
- * A file's picture in the overlay. Files' Show Thumbnails switch is read here and nowhere else in the overlay, and
+ * A file's picture in the overlay. File Search's Show Thumbnails switch is read here and nowhere else in the overlay, and
  * only for a [FileItem], so it can't reach the pictures of people, songs or web suggestions. [whenOff] is what each place
  * shows with the switch off.
  */

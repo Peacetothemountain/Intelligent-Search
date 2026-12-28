@@ -112,14 +112,14 @@ class SettingsSectionHeaderTest {
 
     @Test
     fun appSearchHeadersUseTheSharedStyle() {
-        show { ResultsScreen(prefs, {}, {}) }
-        listOf("What to search", "How many to show", "Order").forEach(::assertSectionHeader)
+        show { AppSearchScreen(prefs, {}, {}) }
+        listOf("App Settings", "Quick Panel Apps", "Results Preferences").forEach(::assertSectionHeader)
     }
 
     @Test
     fun webSearchHeaderUsesTheSharedStyle() {
         show { WebSearchScreen(prefs, onBack = {}) }
-        assertSectionHeader("Quick web shortcuts")
+        assertSectionHeader("Quick Web Shortcuts")
     }
 
     /** Pages whose later groups are titled title their first one too, as Appearance does. */
@@ -129,21 +129,23 @@ class SettingsSectionHeaderTest {
         var page by mutableIntStateOf(0)
         show {
             when (page) {
-                0 -> SearchPageScreen(prefs) {}
+                0 -> SearchBehaviorScreen(prefs) {}
                 1 -> LaunchPortalScreen(prefs) {}
                 else -> AiAnswersScreen {}
             }
         }
         assertSectionHeader("Layout")
-        assertSectionHeader("Voice and keyboard")
+        compose.onNodeWithText("More Options").performClick()
+        compose.settle()
+        assertSectionHeader("Voice and Keyboard")
         page = 1
         compose.settle()
-        assertSectionHeader("Add to your phone")
-        assertSectionHeader("Always within reach")
+        assertSectionHeader("Add to Your Phone")
+        assertSectionHeader("Always Within Reach")
         page = 2
         compose.settle()
-        assertSectionHeader("Answers in search")
-        assertSectionHeader("Provider and key")
+        assertSectionHeader("Answers in Search")
+        assertSectionHeader("Provider and Key")
     }
 
     @Test
@@ -167,12 +169,12 @@ class SettingsSectionHeaderTest {
             .putString("widget_system_material_g_icon", "Custom G Icon")
             .commit()
         show { WidgetSettingsScreen(prefs) {} }
-        assertSectionHeader("G icon style")
-        assertSectionHeader("Bar shape")
+        assertSectionHeader("G Icon Style")
+        assertSectionHeader("Bar Shape")
         tap("Material Design")
-        assertSectionHeader("Widget action icon")
+        assertSectionHeader("Widget Action Icon")
         tap("Colors")
-        assertSectionHeader("Custom icon colors")
+        assertSectionHeader("Custom Icon Colors")
     }
 
     @Test
@@ -180,8 +182,8 @@ class SettingsSectionHeaderTest {
         prefs.edit().putBoolean("widget_system_design_saved", true).putString("widget_system_subtheme", "Custom").commit()
         show { WidgetSettingsScreen(prefs) {} }
         tap("Colors")
-        assertSectionHeader("Search bar color palette")
+        assertSectionHeader("Search Bar Color Palette")
         tap("Shortcuts")
-        assertSectionHeader("Widget shortcuts")
+        assertSectionHeader("Widget Shortcuts")
     }
 }

@@ -60,11 +60,10 @@ class AppSearchQuickPanelRowsTest {
 
     @Test
     fun theRowsSayWhatTheyDo() {
-        prefs.edit().put(SettingsManager.QUICK_SEARCH_HORIZONTAL, true).commit()
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ResultsScreen(prefs, {}, {}) } }
-        compose.onNodeWithText("Quick app panel").assertExists()
-        compose.onNodeWithText("Show your chosen apps above the bar before you type").assertExists()
-        compose.onNodeWithText("Max quick panel apps").assertExists()
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { AppSearchScreen(prefs, {}, {}) } }
+        compose.onNodeWithText("Quick App Panel").assertExists()
+        compose.onNodeWithText("The Apps You Chose for the Quick App Panel. Open Your Favorites Without Searching.").assertExists()
+        compose.onNodeWithText("Max Quick Panel Apps").assertExists()
         compose.onAllNodesWithText("Manage Shortcuts for 20 Apps.").assertCountEquals(0)
         compose.onAllNodesWithText("Max Shortcut Suggestions").assertCountEquals(0)
     }
@@ -72,29 +71,28 @@ class AppSearchQuickPanelRowsTest {
     @Test
     fun theSwitchIsSearchBehaviorsQuickAppPanel() {
         prefs.edit().put(SettingsManager.QUICK_SEARCH_HORIZONTAL, true).commit()
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ResultsScreen(prefs, {}, {}) } }
-        compose.onNodeWithText("Quick app panel").assertIsOn()
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { AppSearchScreen(prefs, {}, {}) } }
+        compose.onNodeWithText("Quick App Panel").assertIsOn()
 
-        tap("Quick app panel")
+        tap("Quick App Panel")
 
         assertEquals(false, prefs[SettingsManager.QUICK_SEARCH_HORIZONTAL])
-        compose.onNodeWithText("Quick app panel").assertIsOff()
+        compose.onNodeWithText("Quick App Panel").assertIsOff()
     }
 
     @Test
     fun theSwitchStartsOffLikeThePanel() {
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ResultsScreen(prefs, {}, {}) } }
-        compose.onNodeWithText("Quick app panel").assertIsOff()
-        // How many it shows is asked only once it is on.
-        compose.onNodeWithText("Max quick panel apps").assertDoesNotExist()
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { AppSearchScreen(prefs, {}, {}) } }
+        compose.onNodeWithText("Quick App Panel").assertIsOff()
+        compose.onNodeWithText("6").assertExists()
     }
 
     @Test
     fun theSliderStaysWithinOneToTwentyAndResetsToSix() {
         // One chosen app, so no max on the slider removes any and the remove-apps card stays out of the way.
-        prefs.edit().put(SettingsManager.QUICK_SEARCH_HORIZONTAL, true).put(SettingsManager.SEARCH_PILLS, "com.example.one").commit()
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ResultsScreen(prefs, {}, {}) } }
-        val slider = compose.onNodeWithContentDescription("Max quick panel apps")
+        prefs.edit().put(SettingsManager.SEARCH_PILLS, "com.example.one").commit()
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { AppSearchScreen(prefs, {}, {}) } }
+        val slider = compose.onNodeWithContentDescription("Max Quick Panel Apps")
 
         slider.performSemanticsAction(SemanticsActions.SetProgress) { it(40f) }
         compose.waitForIdle()
@@ -104,13 +102,13 @@ class AppSearchQuickPanelRowsTest {
         compose.waitForIdle()
         assertEquals(1, prefs[SettingsManager.SHORTCUT_RESULTS_COUNT])
 
-        compose.onNodeWithContentDescription("Reset max quick panel apps").performClick()
+        compose.onNodeWithContentDescription("Reset Max Quick Panel Apps").performClick()
         compose.waitForIdle()
         assertEquals(6, prefs[SettingsManager.SHORTCUT_RESULTS_COUNT])
     }
 
     private fun setMaxWithSlider(max: Int) {
-        compose.onNodeWithContentDescription("Max quick panel apps").performSemanticsAction(SemanticsActions.SetProgress) { it(max.toFloat()) }
+        compose.onNodeWithContentDescription("Max Quick Panel Apps").performSemanticsAction(SemanticsActions.SetProgress) { it(max.toFloat()) }
         settleDialogs()
     }
 
@@ -118,23 +116,23 @@ class AppSearchQuickPanelRowsTest {
     private fun settleDialogs() = compose.settle(steps = 5)
 
     private fun chooseApps(vararg packages: String) {
-        prefs.edit().put(SettingsManager.QUICK_SEARCH_HORIZONTAL, true).put(SettingsManager.SEARCH_PILLS, packages.joinToString(",")).put(SettingsManager.SHORTCUT_RESULTS_COUNT, packages.size).commit()
+        prefs.edit().put(SettingsManager.SEARCH_PILLS, packages.joinToString(",")).put(SettingsManager.SHORTCUT_RESULTS_COUNT, packages.size).commit()
     }
 
     @Test
     fun aMaxBelowTheChosenAppsAsksBeforeRemovingThemAndDiscardKeepsThem() {
         chooseApps("a", "b", "c", "d")
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ResultsScreen(prefs, {}, {}) } }
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { AppSearchScreen(prefs, {}, {}) } }
 
         setMaxWithSlider(2)
 
-        compose.onNodeWithText("Remove apps from the quick app panel?").assertExists()
+        compose.onNodeWithText("Remove Apps from the Quick App Panel?").assertExists()
         assertEquals("nothing changes before Accept", 4, prefs[SettingsManager.SHORTCUT_RESULTS_COUNT])
         assertEquals("a,b,c,d", prefs[SettingsManager.SEARCH_PILLS])
 
         compose.onNodeWithText("Discard").performClick()
         settleDialogs()
-        compose.onAllNodesWithText("Remove apps from the quick app panel?").assertCountEquals(0)
+        compose.onAllNodesWithText("Remove Apps from the Quick App Panel?").assertCountEquals(0)
         assertEquals(4, prefs[SettingsManager.SHORTCUT_RESULTS_COUNT])
         assertEquals("a,b,c,d", prefs[SettingsManager.SEARCH_PILLS])
         compose.onNodeWithText("4").assertExists()
@@ -143,7 +141,7 @@ class AppSearchQuickPanelRowsTest {
     @Test
     fun acceptRemovesTheLastAppsFromTheBottomUp() {
         chooseApps("a", "b", "c", "d")
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ResultsScreen(prefs, {}, {}) } }
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { AppSearchScreen(prefs, {}, {}) } }
 
         setMaxWithSlider(2)
         compose.onNodeWithText("Remove").performClick()
@@ -156,15 +154,15 @@ class AppSearchQuickPanelRowsTest {
     @Test
     fun dontShowAgainRemovesThemAndStopsAsking() {
         chooseApps("a", "b", "c", "d")
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ResultsScreen(prefs, {}, {}) } }
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { AppSearchScreen(prefs, {}, {}) } }
 
         setMaxWithSlider(3)
-        compose.onNodeWithText("Don't show this again").performClick()
+        compose.onNodeWithText("Don't Show This Again").performClick()
         settleDialogs()
         assertEquals("a,b,c", prefs[SettingsManager.SEARCH_PILLS])
 
         setMaxWithSlider(1)
-        compose.onAllNodesWithText("Remove apps from the quick app panel?").assertCountEquals(0)
+        compose.onAllNodesWithText("Remove Apps from the Quick App Panel?").assertCountEquals(0)
         assertEquals("a", prefs[SettingsManager.SEARCH_PILLS])
         assertEquals(1, prefs[SettingsManager.SHORTCUT_RESULTS_COUNT])
     }
@@ -172,11 +170,11 @@ class AppSearchQuickPanelRowsTest {
     @Test
     fun aMaxThatKeepsEveryChosenAppDoesNotAsk() {
         chooseApps("a", "b")
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ResultsScreen(prefs, {}, {}) } }
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { AppSearchScreen(prefs, {}, {}) } }
 
         setMaxWithSlider(2)
         setMaxWithSlider(9)
-        compose.onAllNodesWithText("Remove apps from the quick app panel?").assertCountEquals(0)
+        compose.onAllNodesWithText("Remove Apps from the Quick App Panel?").assertCountEquals(0)
         assertEquals(9, prefs[SettingsManager.SHORTCUT_RESULTS_COUNT])
         assertEquals("a,b", prefs[SettingsManager.SEARCH_PILLS])
     }
@@ -184,11 +182,11 @@ class AppSearchQuickPanelRowsTest {
     @Test
     fun theCardNamesTheAppsItRemoves() {
         assertEquals(
-            "The quick app panel can then hold only 2 apps, so its last 2 apps will be removed, starting from the bottom: Maps and YouTube.",
+            "The Quick App Panel can then hold only 2 apps, so its last 2 apps will be removed, starting from the bottom: Maps and YouTube.",
             quickPanelTrimMessage(2, listOf("Maps", "YouTube"))
         )
         assertEquals(
-            "The quick app panel can then hold only 1 app, so the last app in its list, Maps, will be removed.",
+            "The Quick App Panel can then hold only 1 app, so the last app in its list, Maps, will be removed.",
             quickPanelTrimMessage(1, listOf("Maps"))
         )
     }

@@ -622,12 +622,12 @@ private fun fileMatchTier(file: FileItem, rawNeedle: String, foldedNeedle: Strin
 
 /** Maps an [com.pixel.intelligentsearch.core.search.AndroidSettingsCatalog] `iconType` key to a readable Android Settings category label. */
 internal fun androidSettingCategoryFor(iconType: String): String = when (iconType) {
-    "wifi", "network", "mobile_network", "data_usage", "airplane", "vpn" -> "Network & internet"
-    "bluetooth", "nfc", "contactless", "cast" -> "Connected devices"
+    "wifi", "network", "mobile_network", "data_usage", "airplane", "vpn" -> "Network & Internet"
+    "bluetooth", "nfc", "contactless", "cast" -> "Connected Devices"
     "battery", "battery_saver" -> "Battery"
     "display", "night_light", "auto_rotate", "screen_saver" -> "Display"
-    "wallpaper" -> "Wallpaper & style"
-    "sound", "dnd" -> "Sound & vibration"
+    "wallpaper" -> "Wallpaper & Style"
+    "sound", "dnd" -> "Sound & Vibration"
     "notifications", "notification_access" -> "Notifications"
     "apps", "default_apps", "is_web", "home_app", "overlay", "write_settings",
     "unknown_apps", "all_files_access", "usage_access", "is_contacts" -> "Apps"
@@ -635,10 +635,10 @@ internal fun androidSettingCategoryFor(iconType: String): String = when (iconTyp
     "location" -> "Location"
     "privacy" -> "Privacy"
     "security" -> "Security"
-    "passwords", "accounts" -> "Passwords & accounts"
+    "passwords", "accounts" -> "Passwords & Accounts"
     "wallet" -> "Wallet"
     "accessibility", "captions" -> "Accessibility"
-    "languages", "regional", "keyboard", "dictionary", "voice_input", "tts" -> "System & input"
+    "languages", "regional", "keyboard", "dictionary", "voice_input", "tts" -> "System & Input"
     "date_time", "printing", "developer", "about", "system_update", "satellite" -> "System"
     else -> "Settings"
 }

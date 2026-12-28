@@ -34,7 +34,7 @@ data class WidgetProfileDesign(
 }
 
 /**
- * The widget's design profiles, as the quick app panel's pill profiles work ([com.pixel.intelligentsearch.core.data.settings.SearchPillProfiles]).
+ * The widget's design profiles, as the Application Search pill profiles work ([com.pixel.intelligentsearch.core.data.settings.SearchPillProfiles]).
  * The active profile's design is the widget's own settings ([WidgetSettingsStore] and [SettingsManager.WIDGET_THEME_STYLE]),
  * so a restored backup shows on the widget; each other profile keeps a copy of its design while another is active,
  * and every profile has a saved state its Reset returns to. The one place that knows how they're stored.

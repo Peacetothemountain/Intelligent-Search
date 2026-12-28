@@ -403,9 +403,7 @@ internal class OverlayScope(
     @androidx.compose.runtime.Immutable
     internal data class QuickAppsSlice(
         val isScoped: Boolean,
-        val isEmpty: Boolean,
         val recentApps: List<AppItem>,
-        val likelyApps: Int,
         val allApps: List<AppItem>
     )
 
@@ -435,9 +433,7 @@ internal class OverlayScope(
 
         fun toQuickAppsSlice(state: SearchUiState): QuickAppsSlice = QuickAppsSlice(
             isScoped = state.scoped != null,
-            isEmpty = state.query.isEmpty(),
             recentApps = state.recentApps,
-            likelyApps = state.likelyApps,
             allApps = state.allApps
         )
     }

@@ -32,24 +32,18 @@ internal fun OverlayQuickAppPanel(s: OverlayScope) {
     val openApp = s.openApp
     val context = LocalContext.current
 
-    // With the panel off, the empty search still offers the apps likely to be opened next, until typing starts.
-    val suggesting = !settingsState.quickSearchHorizontal && settingsState.suggestedApps && quickApps.isEmpty
-    if (settingsState.quickSearchHorizontal || suggesting) {
+    if (settingsState.quickSearchHorizontal) {
         // Keyed on plain scope values (not snapshot state), so it follows recent apps and settings as they change.
         val pillPackages = remember(
-            suggesting,
             settingsState.contextAwareQuickApps,
             settingsState.searchPills,
             settingsState.shortcutResultsCount,
             settingsState.hiddenApps,
-            quickApps.recentApps,
-            quickApps.likelyApps
+            quickApps.recentApps
         ) {
-            // Suggested: the apps the user opens, then the panel's chosen apps until there are enough of those.
-            val likely = quickApps.recentApps.take(quickApps.likelyApps).map { it.packageName }
             quickPanelApps(
-                !suggesting && settingsState.contextAwareQuickApps,
-                if (suggesting) (likely + settingsState.searchPills.split(",")).joinToString(",") else settingsState.searchPills,
+                settingsState.contextAwareQuickApps,
+                settingsState.searchPills,
                 quickApps.recentApps.map { it.packageName },
                 settingsState.shortcutResultsCount,
                 settingsState.hiddenApps
@@ -69,8 +63,6 @@ internal fun OverlayQuickAppPanel(s: OverlayScope) {
             }
         }
         val dynamicScale = if (pillPackages.size > 6) (6f / pillPackages.size.toFloat()).coerceIn(0.6f, 1f) else 1f
-        // No empty row holding space above the bar while there is nothing to suggest yet.
-        if (suggesting && pillPackages.isEmpty()) return
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()

@@ -129,7 +129,7 @@ class SubmitQueryTest {
         showOverlay()
         viewModel.onQueryChanged("15 min")
         compose.settle()
-        assertEquals("Start 15 min timer", viewModel.uiState.value.directActions.first().title)
+        assertEquals("Start 15 min Timer", viewModel.uiState.value.directActions.first().title)
 
         compose.onNode(hasSetTextAction()).performImeAction()
         compose.settle()
@@ -156,7 +156,7 @@ class SubmitQueryTest {
         showOverlay()
         viewModel.onQueryChanged("7:30")
         compose.settle()
-        assertTrue(viewModel.uiState.value.directActions.first().title.startsWith("Set alarm for "))
+        assertTrue(viewModel.uiState.value.directActions.first().title.startsWith("Set Alarm for "))
 
         compose.onNode(hasSetTextAction()).performImeAction()
         compose.settle()
@@ -171,7 +171,7 @@ class SubmitQueryTest {
         showOverlay()
         viewModel.onQueryChanged("remind me to call mom at 5")
         compose.settle()
-        assertEquals("Set reminder", viewModel.uiState.value.directActions.first().title)
+        assertEquals("Set Reminder", viewModel.uiState.value.directActions.first().title)
         assertEquals(null, viewModel.uiState.value.enterAction)
 
         compose.onNode(hasSetTextAction()).performImeAction()

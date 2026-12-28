@@ -80,7 +80,7 @@ class WidgetEditorAccessibilityTest {
     fun designSwitcherAnnouncesTheSelectedDesign() {
         openEditor()
 
-        compose.onNodeWithText("System design").assertIsSelected()
+        compose.onNodeWithText("System Design").assertIsSelected()
         compose.onNodeWithText("Material Design").assertIsNotSelected()
     }
 
@@ -103,7 +103,7 @@ class WidgetEditorAccessibilityTest {
         compose.onNodeWithText("Dark").assertIsSelected()
         compose.onNodeWithText("Light").assertIsNotSelected()
         compose.onNodeWithText("Accented").assertIsSelected()
-        compose.onNodeWithText("G icon style").assert(isHeading)
+        compose.onNodeWithText("G Icon Style").assert(isHeading)
     }
 
     @Test
@@ -113,7 +113,7 @@ class WidgetEditorAccessibilityTest {
 
         compose.onNodeWithText("Search").assertIsSelected()
         compose.onNodeWithText("Playing").assertIsNotSelected()
-        compose.onNodeWithText("Widget action icon").assert(isHeading)
+        compose.onNodeWithText("Widget Action Icon").assert(isHeading)
     }
 
     @Test
@@ -122,12 +122,12 @@ class WidgetEditorAccessibilityTest {
         tap("Custom")
         tap("Colors")
 
-        for (name in listOf("Hue", "Saturation", "Lightness", "Color opacity", "Transparency")) {
+        for (name in listOf("Hue", "Saturation", "Lightness", "Color Opacity", "Transparency")) {
             compose.onNode(hasContentDescription(name) and isAdjustable).assertExists()
         }
         // The 36dp thumb was drawn inside an 8dp box, over the value text above it.
         compose.onNodeWithContentDescription("Hue").assertHeightIsAtLeast(48.dp)
-        compose.onNodeWithText("Search bar color palette").assert(isHeading)
+        compose.onNodeWithText("Search Bar Color Palette").assert(isHeading)
     }
 
     @Test
@@ -172,13 +172,13 @@ class WidgetEditorAccessibilityTest {
         openEditor()
         tap("Colors")
 
-        compose.onNode(hasText("Sync all colors") and isToggleable()).assertExists()
-        compose.onNode(hasText("Default Google colors") and isToggleable()).assertExists()
-        compose.onNodeWithText("Default Google colors").assertExists()
+        compose.onNode(hasText("Sync All Colors") and isToggleable()).assertExists()
+        compose.onNode(hasText("Default Google Color Palette") and isToggleable()).assertExists()
+        compose.onNodeWithText("Default Google Color Palette").assertExists()
         for (name in listOf("Hue", "Saturation", "Brightness")) {
             compose.onNode(hasContentDescription(name) and isAdjustable).assertExists()
         }
-        compose.onNodeWithText("Custom icon colors").assert(isHeading)
+        compose.onNodeWithText("Custom Icon Colors").assert(isHeading)
     }
 
     @Test
@@ -190,10 +190,10 @@ class WidgetEditorAccessibilityTest {
             .commit()
         openEditor()
         tap("Shortcuts")
-        tap("System design")
+        tap("System Design")
 
-        compose.onNode(hasText("Widget shortcuts") and isHeading).assertExists()
-        compose.onNodeWithText("Search bar color palette").assertDoesNotExist()
+        compose.onNode(hasText("Widget Shortcuts") and isHeading).assertExists()
+        compose.onNodeWithText("Search Bar Color Palette").assertDoesNotExist()
     }
 
     @Test
@@ -202,17 +202,17 @@ class WidgetEditorAccessibilityTest {
         tap("Material Design")
         tap("Colors")
         compose.onNodeWithText("Colors").assertIsSelected()
-        compose.onNodeWithText("Bar transparency").assertExists()
+        compose.onNodeWithText("Bar Transparency").assertExists()
 
         // Switching back to System keeps the Colors tab open with always-available Transparency.
-        tap("System design")
+        tap("System Design")
         compose.onNodeWithText("Colors").assertIsSelected()
         compose.onNode(hasContentDescription("Transparency") and isAdjustable).assertExists()
 
         // Picking Custom subtheme reveals the full Search Bar Color Palette right inside Colors.
         tap("Custom")
         compose.onNodeWithText("Colors").assertIsSelected()
-        compose.onNodeWithText("Search bar color palette").assertExists()
+        compose.onNodeWithText("Search Bar Color Palette").assertExists()
     }
 
     @Test
@@ -220,7 +220,7 @@ class WidgetEditorAccessibilityTest {
         openEditor()
         tap("Shortcuts")
 
-        compose.onNode(hasText("Widget shortcuts") and isHeading).assert(isHeading)
+        compose.onNode(hasText("Widget Shortcuts") and isHeading).assert(isHeading)
     }
 
     @Test
@@ -241,8 +241,8 @@ class WidgetEditorAccessibilityTest {
         tap("Shortcuts")
 
         // Default shortcuts 2 and 3 are empty: tapping one picks a shortcut, so its icon says Add.
-        compose.onAllNodesWithContentDescription("Add shortcut", useUnmergedTree = true).assertCountEquals(2)
-        compose.onAllNodesWithText("Tap to add a shortcut", useUnmergedTree = true).assertCountEquals(2)
+        compose.onAllNodesWithContentDescription("Add Shortcut", useUnmergedTree = true).assertCountEquals(2)
+        compose.onAllNodesWithText("Tap to Add a Shortcut", useUnmergedTree = true).assertCountEquals(2)
     }
 
     @OptIn(ExperimentalTestApi::class)

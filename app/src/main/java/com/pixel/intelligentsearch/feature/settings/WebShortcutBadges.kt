@@ -163,7 +163,7 @@ fun SlideToRemoveAllBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isThresholdReached) "Release to remove all" else "Slide to remove all",
+                    text = if (isThresholdReached) "Release to Remove All" else "Slide to Remove All",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = if (isThresholdReached) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = (1f - dragFraction * 0.7f).coerceIn(0.2f, 1f))

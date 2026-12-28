@@ -69,7 +69,7 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                         val themeMode = ThemeMode.resolve(rawThemeMode, includeHolidayThemes).storedValue
 
                         SettingsDropdownRow(
-                            title = "App theme",
+                            title = "App Theme",
                             subtitle = themeMode,
                             icon = Symbols.Outlined.BrightnessMedium,
                             options = selectableThemes.map { it.storedValue },
@@ -94,7 +94,7 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                         SettingsDropdownRow(
                             title = "Temperature",
                             subtitle = if (temperature == TemperatureChoice.AUTOMATIC) {
-                                "Automatic (${TemperatureUnit.forLocale(androidx.compose.ui.platform.LocalLocale.current.platformLocale).symbol}), from your region"
+                                "Automatic (${TemperatureUnit.forLocale(androidx.compose.ui.platform.LocalLocale.current.platformLocale).symbol}), From Your Region"
                             } else temperature.label,
                             icon = Symbols.Outlined.Thermostat,
                             options = TemperatureChoice.entries.map { it.label },
@@ -138,7 +138,7 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                             }
                         }
                         SettingsRow(
-                            title = "Custom icons",
+                            title = "Custom Icons",
                             subtitle = activeIconPackLabel,
                             icon = Symbols.Outlined.Palette,
                             onClick = { onNavigate(Route.CustomIcons) },
@@ -148,8 +148,8 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                     item {
                         var vibrationEnabled by rememberSetting(SettingsManager.VIBRATION)
                         SettingsRowToggle(
-                            title = "System vibration",
-                            subtitle = "A light vibration as you tap and swipe in Intelligent Search",
+                            title = "System Vibration",
+                            subtitle = "A Light Vibration as You Tap and Swipe in Intelligent Search.",
                             icon = Symbols.Outlined.Vibration,
                             isChecked = vibrationEnabled,
                             // The haptic engines read this setting on every haptic, so saving it is enough.
@@ -161,13 +161,13 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
 
                 // Read by the Search Overlay section (its switch) and the Background one (blur and transparency show with it).
                 var showWall by rememberSetting(SettingsManager.SHOW_WALLPAPER)
-                SettingsSectionHeader("Search overlay")
+                SettingsSectionHeader("Search Overlay")
                 SegmentedSettingsCard {
                     item {
                         var overlayShowMic by rememberSetting(SettingsManager.OVERLAY_SHOW_MIC)
                         SettingsRowToggle(
-                            title = "Show microphone in search bar",
-                            subtitle = "Search by voice from the search bar",
+                            title = "Show Microphone in Search Bar",
+                            subtitle = "Search by Voice from the Search Overlay Page's Search Bar.",
                             icon = Symbols.Outlined.Mic,
                             isChecked = overlayShowMic,
                             onCheckedChange = { overlayShowMic = it },
@@ -177,8 +177,8 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                     item {
                         var matrixAnimationEnabled by rememberSetting(SettingsManager.MATRIX_ANIMATION_ENABLED) {}
                         SettingsRowToggle(
-                            title = "Drifting stars",
-                            subtitle = "Small stars drift behind the search page",
+                            title = "Drifting Stars on Search Overlay Page",
+                            subtitle = "Small Stars Drift Behind the Search Overlay Page.",
                             icon = Symbols.Outlined.AutoAwesome,
                             isChecked = matrixAnimationEnabled,
                             onCheckedChange = { matrixAnimationEnabled = it },
@@ -188,8 +188,8 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                     item {
                         var morphAnimationEnabled by rememberSetting(SettingsManager.MORPH_ANIMATION_ENABLED) {}
                         SettingsRowToggle(
-                            title = "Morphing shapes",
-                            subtitle = "Shapes bounce below the cards on AI Answers and Widget and shortcuts",
+                            title = "Enable Material Morph Animation",
+                            subtitle = "Shapes Bounce Below the Cards on Search Sources, AI Answers and Launch Portal.",
                             icon = Symbols.Outlined.Animation,
                             isChecked = morphAnimationEnabled,
                             onCheckedChange = { morphAnimationEnabled = it },
@@ -198,8 +198,8 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                     }
                     item {
                         SettingsRowToggle(
-                            title = "Show wallpaper",
-                            subtitle = "Show your wallpaper behind the search page",
+                            title = "Show Wallpaper",
+                            subtitle = "Show Your Wallpaper Behind the Search Overlay Page.",
                             icon = Symbols.Outlined.Wallpaper,
                             isChecked = showWall,
                             onCheckedChange = { showWall = it },
@@ -219,7 +219,7 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                     attached(visible = showWall) {
                         item {
                             SettingsSliderRow(
-                                title = "Background blur",
+                                title = "Background Blur",
                                 value = blur.toFloat(),
                                 onValueChange = { blur = it.toInt() },
                                 valueRange = 0f..100f,
@@ -232,7 +232,7 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                         }
                         item {
                             SettingsSliderRow(
-                                title = "Background transparency",
+                                title = "Background Transparency",
                                 value = transparency.toFloat(),
                                 onValueChange = { transparency = it.toInt() },
                                 valueRange = 0f..100f,
@@ -246,7 +246,7 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                     }
                     item {
                         SettingsSliderRow(
-                            title = "Search pill opacity",
+                            title = "Search Pill Opacity",
                             value = pillOpacity.toFloat(),
                             onValueChange = { pillOpacity = it.toInt() },
                             valueRange = 0f..100f,

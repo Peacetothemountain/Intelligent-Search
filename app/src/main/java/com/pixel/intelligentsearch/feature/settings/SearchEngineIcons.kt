@@ -242,7 +242,7 @@ fun CustomSearchAppIcon(modifier: Modifier = Modifier) {
     ) {
         Icon(
             imageVector = Symbols.Outlined.Search,
-            contentDescription = "Custom search",
+            contentDescription = "Custom Search",
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(3.dp)
         )

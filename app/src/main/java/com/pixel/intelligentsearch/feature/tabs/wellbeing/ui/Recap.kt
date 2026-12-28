@@ -157,7 +157,7 @@ internal fun RecapLayer(m: WellbeingModel, view: ViewState, actions: WellbeingAc
             .clickable(remember { MutableInteractionSource() }, null) {}
             .focusRequester(focusRequester)
             .focusable()
-            .semantics { contentDescription = Fmt.say("Your week in review, ${m.recapName(activeWeekStart)}") }
+            .semantics { contentDescription = Fmt.say("Your Week in Review, ${m.recapName(activeWeekStart)}") }
     ) {
         val w = constraints.maxWidth.toFloat()
         // The floating tab pill is hidden while the recap covers the page, so the toolbar sits above the navigation bar.
@@ -336,7 +336,7 @@ internal fun RecapLayer(m: WellbeingModel, view: ViewState, actions: WellbeingAc
                                                 bitmap = bmp,
                                                 fileBaseName = "wellbeing_recap_slide_${slideIndex + 1}",
                                                 fallbackText = fallback,
-                                                chooserTitle = "Share recap slide"
+                                                chooserTitle = "Share Recap Slide"
                                             )
                                         } finally {
                                             bmp.recycle()
@@ -401,11 +401,11 @@ private fun recapSlides(m: WellbeingModel, weekStartDate: LocalDate, view: ViewS
 
     return listOf(
         Slide(
-            title = "Your week",
+            title = "Your Week",
             tone = Tone.P,
             share = SlideShareData(
                 eyebrow = "YOUR WEEK · ${r.name.uppercase()}",
-                title = "Average screen time",
+                title = "Average Screen Time",
                 heroValue = "${Fmt.dur(r.avgSec)} / day",
                 subtitle = r.cmp.text,
                 detailLines = listOfNotNull(
@@ -415,7 +415,7 @@ private fun recapSlides(m: WellbeingModel, weekStartDate: LocalDate, view: ViewS
             )
         ) {
             val c = MaterialTheme.colorScheme
-            Eye("Your week · ${r.name}")
+            Eye("Your Week · ${r.name}")
             Text(bigNumber(r.avgSec, 0.45f), style = WbType.display57, maxLines = 1)
             Unit("a day")
             if (r.cmp.text.isNotEmpty()) Line(r.cmp.text)
@@ -448,7 +448,7 @@ private fun recapSlides(m: WellbeingModel, weekStartDate: LocalDate, view: ViewS
             Small("${Fmt.dur(r.totalSec)} in all. ${Fmt.weekday(r.lightest)} was the lightest.")
         },
         Slide(
-            title = "Lightest day",
+            title = "Lightest Day",
             tone = Tone.T,
             share = SlideShareData(
                 eyebrow = "LIGHTEST DAY · ${r.name.uppercase()}",
@@ -458,7 +458,7 @@ private fun recapSlides(m: WellbeingModel, weekStartDate: LocalDate, view: ViewS
                 detailLines = listOf(ldDetails)
             )
         ) {
-            Eye("Lightest day")
+            Eye("Lightest Day")
             // The day's time inside its shape, at a scale that fills the slide and shrinks to stay inside at large text.
             InShape(Range.Week, MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.onTertiary) {
                 Text(bigNumber(ld.totalSec, 0.45f), style = WbType.display36, maxLines = 1, autoSize = oneLineAutoSize(WbType.display36), modifier = Modifier.padding(horizontal = 16.dp))
@@ -470,11 +470,11 @@ private fun recapSlides(m: WellbeingModel, weekStartDate: LocalDate, view: ViewS
             Small(ldDetails)
         },
         Slide(
-            title = "Most opened",
+            title = "Most Opened",
             tone = Tone.S,
             share = SlideShareData(
                 eyebrow = "MOST OPENED · ${r.name.uppercase()}",
-                title = topOpenKey?.let { m.h.label(it) } ?: "No app opens",
+                title = topOpenKey?.let { m.h.label(it) } ?: "No App Opens",
                 heroValue = if (topOpenKey != null) Fmt.pl(topOpenOpens, "open") else "None",
                 subtitle = if (topOpenKey != null) "About ${(topOpenOpens / 7.0).roundToInt()} times a day." else "No app opens recorded that week.",
                 detailLines = listOfNotNull(
@@ -483,7 +483,7 @@ private fun recapSlides(m: WellbeingModel, weekStartDate: LocalDate, view: ViewS
             )
         ) {
             val k = r.topOpen
-            Eye("Most opened")
+            Eye("Most Opened")
             if (k != null) {
                 InShape(Range.Month, MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.onSecondary) { AppIcon(k, 96.dp) }
                 Gap(20.dp)
@@ -498,17 +498,17 @@ private fun recapSlides(m: WellbeingModel, weekStartDate: LocalDate, view: ViewS
             }
         },
         Slide(
-            title = "AI apps",
+            title = "AI Apps",
             tone = Tone.T,
             share = SlideShareData(
                 eyebrow = "AI APPS · ${r.name.uppercase()}",
-                title = "AI app screen time",
+                title = "AI App Screen Time",
                 heroValue = if (r.aiSec < 60) "None" else Fmt.dur(r.aiSec),
                 subtitle = if (r.aiSec < 60) "No time in AI apps that week." else if (r.aiPct == 0) "Under 1% of your screen time" else "${r.aiPct}% of your screen time",
                 detailLines = r.aiRows.map { "${m.h.label(it.key)}: ${Fmt.dur(it.sec)}" }
             )
         ) {
-            Eye("AI apps")
+            Eye("AI Apps")
             if (r.aiSec < 60) {
                 Text("None", style = WbType.display57)
                 Line("No time in AI apps that week.")
@@ -530,7 +530,7 @@ private fun recapSlides(m: WellbeingModel, weekStartDate: LocalDate, view: ViewS
             tone = Tone.S,
             share = SlideShareData(
                 eyebrow = "INTERRUPTIONS · ${r.name.uppercase()}",
-                title = "Weekly notifications",
+                title = "Weekly Notifications",
                 heroValue = Fmt.pl(r.received, "notification"),
                 subtitle = openedAfter(m, r.followed, r.senders),
                 detailLines = r.senders.map { "${m.h.label(it.key)}: ${Fmt.num(it.received)}" }
@@ -551,11 +551,11 @@ private fun recapSlides(m: WellbeingModel, weekStartDate: LocalDate, view: ViewS
             }
         },
         Slide(
-            title = "That's your week",
+            title = "That's Your Week",
             tone = Tone.H,
             share = SlideShareData(
                 eyebrow = "WEEK IN REVIEW · ${r.name.uppercase()}",
-                title = "Weekly summary",
+                title = "Weekly Summary",
                 heroValue = "${Fmt.dur(r.avgSec)} / day",
                 subtitle = "${Fmt.dur(r.totalSec)} total · ${Fmt.pl(r.received, "notification")}",
                 detailLines = listOfNotNull(
@@ -566,10 +566,10 @@ private fun recapSlides(m: WellbeingModel, weekStartDate: LocalDate, view: ViewS
         ) {
             StillShape(Range.Day, 168.dp, MaterialTheme.colorScheme.primary)
             Gap(20.dp)
-            Text("That's your week", style = WbType.display36, modifier = Modifier.semantics { heading() })
+            Text("That's Your Week", style = WbType.display36, modifier = Modifier.semantics { heading() })
             Line("Your next recap is ready ${Fmt.weekday(r.nextOn)}, ${Fmt.shortDate(r.nextOn)}.")
             Gap(24.dp)
-            PreviewButton("See the week's details", ButtonKind.Filled, modifier = Modifier.fillMaxWidth(), tall = true, onClick = { view.recap = false; view.go(Period(Range.Week, days[0])) })
+            PreviewButton("See the Week's Details", ButtonKind.Filled, modifier = Modifier.fillMaxWidth(), tall = true, onClick = { view.recap = false; view.go(Period(Range.Week, days[0])) })
             Gap(12.dp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Symbols.Lock, null, Modifier.size(16.dp))

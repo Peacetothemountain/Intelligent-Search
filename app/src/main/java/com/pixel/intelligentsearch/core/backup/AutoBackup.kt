@@ -575,7 +575,7 @@ class AutoBackup internal constructor(
             if (AutoBackup(context).isEnabled) schedule(context)
         }
 
-        /** The weekly job. A failure is recorded for the Backup page and tried again at the next run. */
+        /** The weekly job. A failure is recorded for the Encrypted Backup page and tried again at the next run. */
         suspend fun runScheduled(context: Context) {
             val autoBackup = AutoBackup(context)
             if (autoBackup.isEnabled) autoBackup.runOnce(context.appEntryPoint.backupManager())

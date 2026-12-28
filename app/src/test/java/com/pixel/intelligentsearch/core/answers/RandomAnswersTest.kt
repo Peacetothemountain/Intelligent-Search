@@ -117,9 +117,9 @@ class RandomAnswersTest {
     fun kindOfAndKindFromSubtitleIdentifyEachChanceType() {
         val randomAnswers = RandomAnswers(Scripted(1), Locale.US)
         assertEquals(RandomAnswers.Kind.COIN, randomAnswers.kindOf("flip a coin"))
-        assertEquals("Flip again", RandomAnswers.Kind.COIN.actionLabel)
+        assertEquals("Flip Again", RandomAnswers.Kind.COIN.actionLabel)
         assertEquals(RandomAnswers.Kind.DICE, randomAnswers.kindOf("roll 2d6"))
-        assertEquals("Roll again", RandomAnswers.Kind.DICE.actionLabel)
+        assertEquals("Roll Again", RandomAnswers.Kind.DICE.actionLabel)
         assertEquals(RandomAnswers.Kind.NUMBER, randomAnswers.kindOf("pick a number between 1 and 10"))
         assertEquals("Re-Roll", RandomAnswers.Kind.NUMBER.actionLabel)
         assertNull(randomAnswers.kindOf("random"))

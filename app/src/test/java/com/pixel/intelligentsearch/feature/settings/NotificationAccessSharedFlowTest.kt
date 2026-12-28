@@ -72,18 +72,18 @@ class NotificationAccessSharedFlowTest {
         compose.waitForIdle()
     }
 
-    private val mediaControls = isToggleable() and hasText("Media controls")
+    private val mediaControls = isToggleable() and hasText("Media Controls")
 
     @Test
     fun atAGlanceHasASwitchForEachItemAndShowClock() {
         grant(true)
         showGlanceSettings()
-        val switches = listOf("At a Glance", "Timers and stopwatches", "Next alarm", "Media controls", "Calendar events", "Birthdays", "Show clock")
+        val switches = listOf("At a Glance", "Timers and Stopwatches", "Next Alarm", "Media Controls", "Calendar Events", "Birthdays", "Show Clock")
         compose.onAllNodes(isToggleable()).assertCountEquals(switches.size)
         for (title in switches) compose.onNode(isToggleable() and hasText(title)).assertExists()
         // The battery was removed at the owner's request and stays gone.
         compose.onNodeWithText("Battery").assertDoesNotExist()
-        compose.onNodeWithText("Clock style").assertExists()
+        compose.onNodeWithText("Clock Style").assertExists()
     }
 
     @Test
@@ -94,7 +94,7 @@ class NotificationAccessSharedFlowTest {
         compose.onNode(mediaControls).assertIsOff()
         compose.onNode(mediaControls).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Allow notification access?").assertExists()
+        compose.onNodeWithText("Allow Notification Access?").assertExists()
         compose.onNodeWithText("Open Settings").performClick()
         compose.waitForIdle()
         val opened = shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).nextStartedActivity
@@ -108,7 +108,7 @@ class NotificationAccessSharedFlowTest {
         showGlanceSettings()
         compose.onNode(mediaControls).assertIsOn().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Allow notification access?").assertDoesNotExist()
+        compose.onNodeWithText("Allow Notification Access?").assertDoesNotExist()
         assertFalse(prefs[SettingsManager.GLANCE_MEDIA])
         // Past the rows' tap debounce.
         shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
@@ -121,7 +121,7 @@ class NotificationAccessSharedFlowTest {
     fun clockStyleHidesWithShowClockOff() {
         prefs.edit().put(SettingsManager.GLANCE_CLOCK, false).commit()
         showGlanceSettings()
-        compose.onNodeWithText("Clock style").assertDoesNotExist()
+        compose.onNodeWithText("Clock Style").assertDoesNotExist()
     }
 
     @Test
@@ -129,6 +129,6 @@ class NotificationAccessSharedFlowTest {
         prefs.edit().put(SettingsManager.GLANCE_ENABLED, false).commit()
         compose.setContent { IntelligentSearchTheme(darkTheme = false) { androidx.compose.foundation.layout.Column { AtAGlanceSettingsCard() } } }
         compose.waitForIdle()
-        compose.onNodeWithText("Show clock").assertDoesNotExist()
+        compose.onNodeWithText("Show Clock").assertDoesNotExist()
     }
 }

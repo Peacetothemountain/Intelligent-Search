@@ -1,9 +1,5 @@
 package com.pixel.intelligentsearch.feature.settings
 
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.foundation.layout.widthIn
 import android.os.SystemClock
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -196,56 +192,49 @@ internal fun SliderLeadingIcon(icon: ImageVector) {
     Spacer(modifier = Modifier.width(16.dp))
 }
 
-/** How many "[label] results" a search shows, 1 to 20, on one line: fewer, the count, more, and back to [defaultCount]. */
+/**
+ * The "<label> Results" block shared by the Contact, File and Web search screens: title with the count and a reset
+ * button (back to [defaultCount]) at its end, as [SettingsSliderRow] shows its value, and a 1 to 20 slider. The title
+ * uses the settings row title style, like [PrioritySetting] below it, and both carry a leading icon so they line up
+ * with the rows above them.
+ */
 @Composable
 fun ResultsCountSetting(key: SettingKey<Int>, label: String, defaultCount: Int) {
     var count by rememberSetting(key)
-    val title = "$label results"
     Row(
-        modifier = Modifier.fillMaxWidth().settingHighlightPulse(title).padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SliderLeadingIcon(Symbols.Outlined.ViewAgenda)
-        TitleWithTrailing {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CountButton(Symbols.Outlined.Remove, "Fewer ${label.lowercase()} results", enabled = count > 1) { count-- }
+        Column(modifier = Modifier.weight(1f)) {
+            TitleWithTrailing {
                 Text(
-                    text = "$count",
-                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    modifier = Modifier.widthIn(min = 28.dp).semantics {
-                        contentDescription = if (count == 1) "1 result" else "$count results"
-                        liveRegion = LiveRegionMode.Polite
-                    }
+                    text = "$label Results",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                CountButton(Symbols.Outlined.Add, "More ${label.lowercase()} results", enabled = count < 20) { count++ }
-                ResetSettingIconButton(contentDescription = "Reset $title", onClick = { count = defaultCount }, modifier = Modifier.width(40.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "$count",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    ResetSettingIconButton(contentDescription = "Reset $label Results", onClick = { count = defaultCount })
+                }
             }
+            Android17Slider(
+                label = "$label results",
+                valueDescription = if (count == 1) "1 result" else "$count results",
+                value = count.toFloat(),
+                onValueChange = { count = it.toInt() },
+                valueRange = 1f..20f,
+                steps = 18,
+                isSquiggly = false,
+                modifier = Modifier.padding(top = 16.dp, bottom = 16.dp)
+            )
         }
-    }
-}
-
-@Composable
-private fun CountButton(icon: ImageVector, contentDescription: String, enabled: Boolean, onClick: () -> Unit) {
-    val context = LocalContext.current
-    IconButton(
-        onClick = {
-            performClickHaptic(context)
-            onClick()
-        },
-        enabled = enabled,
-        shapes = IconButtonDefaults.shapes(),
-        modifier = Modifier.width(40.dp).height(48.dp)
-    ) {
-        Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(20.dp))
     }
 }
 

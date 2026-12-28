@@ -95,11 +95,11 @@ class OverlayAccessibilityTest {
     private val eightSearches = (1..8).map { "search $it" }
 
     private fun clearHistory() {
-        compose.onNodeWithText("Clear all").performClick()
+        compose.onNodeWithText("Clear All").performClick()
         compose.settle(steps = 5)
     }
 
-    private val historyClearedBar = hasAnyDescendant(hasText("Search history cleared"))
+    private val historyClearedBar = hasAnyDescendant(hasText("Search History Cleared"))
 
     @Test
     fun theHistoryClearedBarIsAnnounced() {
@@ -115,6 +115,6 @@ class OverlayAccessibilityTest {
         clearHistory()
         // Well past the usual five seconds.
         compose.settle(steps = 80)
-        compose.onAllNodes(hasText("Search history cleared")).assertCountEquals(1)
+        compose.onAllNodes(hasText("Search History Cleared")).assertCountEquals(1)
     }
 }

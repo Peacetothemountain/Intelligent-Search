@@ -623,7 +623,7 @@ internal class AndroidSiteCards private constructor(
         const val NOT_A_PAGE = "That address isn't a web page. Try the site's main address."
         const val OFFLINE = "You're offline. Connect to the internet and try again."
         const val TOR_ON = "Website cards can't be added while Tor is your search engine."
-        const val WEB_OFF = "Turn on Web in Results to add a website card."
+        const val WEB_OFF = "Turn on Web in Search Sources to add a website card."
 
         @SuppressLint("StaticFieldLeak") // the application context, which lives as long as the process
         @Volatile

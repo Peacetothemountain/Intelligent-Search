@@ -245,7 +245,7 @@ internal fun SecurityPostureCard(axes: List<SecurityPosture.AxisScore>, modifier
     val ordered = POSTURE_ORDER.mapNotNull { axis -> axes.firstOrNull { it.axis == axis } }
     DiagnosticsCard(
         icon = Symbols.Outlined.Shield,
-        title = "Security posture",
+        title = "Security Posture",
         accent = scheme.primary,
         modifier = modifier,
         trailing = {
@@ -676,7 +676,7 @@ private fun ImprovementList(
             }
         }
         if (plan.isNotEmpty()) {
-            Text("To improve", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = scheme.onSurface)
+            Text("To Improve", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = scheme.onSurface)
             plan.forEach { (score, gain) ->
                 val color = ratingColor(score.rating, scheme)
                 val isSelected = score.axis == selected

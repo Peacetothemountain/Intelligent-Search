@@ -94,7 +94,7 @@ internal object ChargingStatus {
         if (plugged == 0 || chargeState == BatteryReadings.ChargeState.Discharging) {
             // Running on battery; a USB device the phone powers (OTG) is still worth naming.
             return if (usb?.hostConnected == true) {
-                Status("USB device connected (OTG)", "USB device", Source.UsbDevice)
+                Status("USB Device Connected (OTG)", "USB Device", Source.UsbDevice)
             } else {
                 null
             }
@@ -117,47 +117,46 @@ internal object ChargingStatus {
             formatComputerModesStatus(usb, adbEnabled, charge.short, source)?.let { return it }
         }
 
-        val held = charge.short.replaceFirstChar(Char::lowercase)
         val label = when (source) {
             Source.WallCharger -> when (charge.kind) {
-                ChargeKind.Adding -> "${charge.short} (wall charger)"
-                ChargeKind.Full -> "Fully charged"
-                ChargeKind.Held -> "Plugged in, $held"
-                ChargeKind.Unknown -> "Plugged in"
+                ChargeKind.Adding -> "${charge.short} (Wall Charger)"
+                ChargeKind.Full -> "Fully Charged"
+                ChargeKind.Held -> "Plugged In, ${charge.short}"
+                ChargeKind.Unknown -> "Plugged In"
             }
             Source.Computer -> when (charge.kind) {
-                ChargeKind.Adding -> if (charge.short == "Charging") "Charging over USB (computer)" else "${charge.short} (computer)"
-                ChargeKind.Full -> "Fully charged (computer)"
-                ChargeKind.Held -> "Plugged into computer, $held"
-                ChargeKind.Unknown -> "Plugged into computer"
+                ChargeKind.Adding -> if (charge.short == "Charging") "Charging over USB (Computer)" else "${charge.short} (Computer)"
+                ChargeKind.Full -> "Fully Charged (Computer)"
+                ChargeKind.Held -> "Plugged Into Computer, ${charge.short}"
+                ChargeKind.Unknown -> "Plugged Into Computer"
             }
             Source.UsbCharger -> when (charge.kind) {
                 ChargeKind.Adding -> if (charge.short == "Charging") "Charging over USB" else "${charge.short} (USB)"
-                ChargeKind.Full -> "Fully charged"
-                ChargeKind.Held -> "Plugged in, $held"
-                ChargeKind.Unknown -> "Plugged in over USB"
+                ChargeKind.Full -> "Fully Charged"
+                ChargeKind.Held -> "Plugged In, ${charge.short}"
+                ChargeKind.Unknown -> "Plugged In over USB"
             }
             Source.Wireless -> when (charge.kind) {
-                ChargeKind.Adding -> if (charge.short == "Charging") "Wireless charging" else "${charge.short} (wireless)"
-                ChargeKind.Full -> "Fully charged (wireless)"
-                ChargeKind.Held -> "On wireless charger, $held"
-                ChargeKind.Unknown -> "On wireless charger"
+                ChargeKind.Adding -> if (charge.short == "Charging") "Wireless Charging" else "${charge.short} (Wireless)"
+                ChargeKind.Full -> "Fully Charged (Wireless)"
+                ChargeKind.Held -> "On Wireless Charger, ${charge.short}"
+                ChargeKind.Unknown -> "On Wireless Charger"
             }
             Source.Dock -> when (charge.kind) {
                 ChargeKind.Unknown -> "Docked"
-                ChargeKind.Held -> "Docked, $held"
+                ChargeKind.Held -> "Docked, ${charge.short}"
                 else -> "Docked · ${charge.short}"
             }
             Source.Unknown, Source.UsbDevice -> when (charge.kind) {
-                ChargeKind.Held -> "Plugged in, $held"
-                ChargeKind.Unknown -> "Plugged in"
+                ChargeKind.Held -> "Plugged In, ${charge.short}"
+                ChargeKind.Unknown -> "Plugged In"
                 else -> charge.short
             }
         }
         val shortLabel = when (source) {
-            Source.Wireless -> if (charge.kind == ChargeKind.Adding) "Wireless charging" else charge.short
+            Source.Wireless -> if (charge.kind == ChargeKind.Adding) "Wireless Charging" else charge.short
             Source.Dock -> "Docked"
-            else -> if (charge.kind == ChargeKind.Unknown) "Plugged in" else charge.short
+            else -> if (charge.kind == ChargeKind.Unknown) "Plugged In" else charge.short
         }
         return Status(label, shortLabel, source)
     }
@@ -181,25 +180,25 @@ internal object ChargingStatus {
         val audioSource = usb?.audioSource == true
         val debugging = usb?.adb ?: adbEnabled
         val firstMode = when {
-            tethering -> "USB tethering"
-            mtp -> "File transfer"
-            ptp -> "Photo transfer"
+            tethering -> "USB Tethering"
+            mtp -> "File Transfer"
+            ptp -> "Photo Transfer"
             midi -> "MIDI"
             uvc -> "Webcam"
-            accessory -> "USB accessory"
-            audioSource -> "USB audio"
-            debugging -> "USB debugging"
+            accessory -> "USB Accessory"
+            audioSource -> "USB Audio"
+            debugging -> "USB Debugging"
             else -> return null
         }
         val sb = StringBuilder(48)
-        if (tethering) appendPart(sb, "USB tethering")
-        if (mtp) appendPart(sb, "File transfer")
-        if (ptp) appendPart(sb, "Photo transfer")
+        if (tethering) appendPart(sb, "USB Tethering")
+        if (mtp) appendPart(sb, "File Transfer")
+        if (ptp) appendPart(sb, "Photo Transfer")
         if (midi) appendPart(sb, "MIDI")
         if (uvc) appendPart(sb, "Webcam")
-        if (accessory) appendPart(sb, "USB accessory")
-        if (audioSource) appendPart(sb, "USB audio")
-        if (debugging) appendPart(sb, "USB debugging")
+        if (accessory) appendPart(sb, "USB Accessory")
+        if (audioSource) appendPart(sb, "USB Audio")
+        if (debugging) appendPart(sb, "USB Debugging")
         sb.append(" · ").append(chargeShort)
         return Status(sb.toString(), firstMode, source)
     }
@@ -212,19 +211,19 @@ internal object ChargingStatus {
     private enum class ChargeKind { Adding, Full, Held, Unknown }
 
     private enum class ChargePhrase(val short: String, val kind: ChargeKind) {
-        ChargingTooHot("Charging slowly, too warm", ChargeKind.Adding),
-        ChargingTooCold("Charging slowly, too cold", ChargeKind.Adding),
-        AdaptiveCharging("Adaptive charging", ChargeKind.Adding),
-        ChargingOptimized("Charging optimized", ChargeKind.Adding),
-        FastCharging("Fast charging", ChargeKind.Adding),
+        ChargingTooHot("Charging Slowly, Too Warm", ChargeKind.Adding),
+        ChargingTooCold("Charging Slowly, Too Cold", ChargeKind.Adding),
+        AdaptiveCharging("Adaptive Charging", ChargeKind.Adding),
+        ChargingOptimized("Charging Optimized", ChargeKind.Adding),
+        FastCharging("Fast Charging", ChargeKind.Adding),
         Charging("Charging", ChargeKind.Adding),
-        Full("Fully charged", ChargeKind.Full),
-        PausedLongLife("Paused to protect battery", ChargeKind.Held),
-        PausedAdaptive("Paused by adaptive charging", ChargeKind.Held),
-        PausedTooHot("Paused, too warm", ChargeKind.Held),
-        PausedTooCold("Paused, too cold", ChargeKind.Held),
-        NotCharging("Not charging", ChargeKind.Held),
-        PluggedIn("Plugged in", ChargeKind.Unknown)
+        Full("Fully Charged", ChargeKind.Full),
+        PausedLongLife("Paused to Protect Battery", ChargeKind.Held),
+        PausedAdaptive("Paused by Adaptive Charging", ChargeKind.Held),
+        PausedTooHot("Paused, Too Warm", ChargeKind.Held),
+        PausedTooCold("Paused, Too Cold", ChargeKind.Held),
+        NotCharging("Not Charging", ChargeKind.Held),
+        PluggedIn("Plugged In", ChargeKind.Unknown)
     }
 
     private fun chargePhrase(state: BatteryReadings.ChargeState, chargingState: Int, fast: Boolean): ChargePhrase = when (state) {

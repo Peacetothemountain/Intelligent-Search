@@ -4,7 +4,7 @@ import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.pixel.intelligentsearch.core.data.FileTypeGroup
 
-/** The outlined icon for a file type, in Files settings and on the results' filter chip. */
+/** The outlined icon for a file type, in File Search settings and on the results' filter chip. */
 fun fileTypeIcon(group: FileTypeGroup): ImageVector = when (group) {
     FileTypeGroup.PDF -> Symbols.Outlined.PictureAsPdf
     FileTypeGroup.IMAGES -> Symbols.Outlined.Image

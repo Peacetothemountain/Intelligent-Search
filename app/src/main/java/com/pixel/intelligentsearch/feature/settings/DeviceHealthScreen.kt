@@ -129,7 +129,7 @@ fun DeviceHealthScreen(
         containerColor = Color.Transparent,
         topBar = {
             SettingsTopBar(
-                title = "Device health and security",
+                title = "Device Health and Security",
                 onBack = onBack
             )
         }
@@ -174,7 +174,7 @@ fun DeviceHealthScreen(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            SettingsSectionHeader("Hardware security")
+                            SettingsSectionHeader("Hardware Security")
                             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                 HardwareSecurityPage(
                                     hardwareInfo = hardwareInfo,
@@ -215,7 +215,7 @@ fun DeviceHealthScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = if (tab == DEVICE_HEALTH_TAB_DIAGNOSTICS) "Diagnostics" else "Hardware security",
+                                text = if (tab == DEVICE_HEALTH_TAB_DIAGNOSTICS) "Diagnostics" else "Hardware Security",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,

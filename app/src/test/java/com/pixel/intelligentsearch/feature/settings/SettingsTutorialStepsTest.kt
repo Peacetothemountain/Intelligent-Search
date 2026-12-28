@@ -25,7 +25,7 @@ class SettingsTutorialStepsTest {
 
     @Test
     fun titlesUseTitleCase() {
-        assertEquals("Just type it", overlaySteps.getValue(3).title)
+        assertEquals("Just Type It", overlaySteps.getValue(3).title)
         assertEquals("Discover", overlaySteps.getValue(4).title)
         assertEquals("Gallery", steps.getValue(TutorialManager.GALLERY_STEP).title)
         assertEquals("Wellbeing", steps.getValue(TutorialManager.WELLBEING_STEP).title)

@@ -68,14 +68,14 @@ class SettingsHapticsTest {
     @Test
     fun openingADropdownGivesOneHaptic() {
         show { AppearanceScreen(prefs, {}, {}) }
-        compose.onNodeWithText("App theme").performClick()
+        compose.onNodeWithText("App Theme").performClick()
         compose.waitForIdle()
         assertEquals(1, haptics)
     }
 
     @Test
     fun aPriorityWeightResetGivesOneHaptic() {
-        show { ResultsScreen(prefs, {}) {} }
+        show { ContactSearchScreen(prefs) {} }
         // The priority weight block is the last one on the page, so its reset button is the last reset.
         compose.onAllNodesWithContentDescription("Reset", substring = true).onLast().performClick()
         compose.waitForIdle()
@@ -147,7 +147,7 @@ class SettingsHapticsTest {
             .commit()
         showWidgetEditor()
         clickHapticsOf("Colors")
-        assertEquals(1, clickHapticsOf("G icon"))
+        assertEquals(1, clickHapticsOf("G Icon"))
     }
 
     /** A settings row, which taps through [bouncyClickable] and so also shows a ripple. */
@@ -186,7 +186,7 @@ class SettingsHapticsTest {
 
     @Test
     fun backGivesThePredictiveBackHaptic() {
-        show { ResultsScreen(prefs, {}, {}) }
+        show { AppSearchScreen(prefs, {}, {}) }
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitForIdle()
         assertEquals(1, haptics)

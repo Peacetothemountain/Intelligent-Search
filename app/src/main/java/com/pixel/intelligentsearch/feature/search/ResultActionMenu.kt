@@ -118,15 +118,15 @@ private fun ResultMenuTarget.search(query: String): String? = when (this) {
 
 /** One thing a long-press menu can do, with its Title Case label and outlined icon. */
 internal enum class ResultCommand(val label: String, val icon: ImageVector) {
-    PIN("Pin to top", Symbols.Outlined.PushPin),
+    PIN("Pin to Top", Symbols.Outlined.PushPin),
     UNPIN("Unpin", Symbols.Filled.PushPin),
-    SPLIT_SCREEN("Open in split screen", Symbols.Outlined.VerticalSplit),
-    APP_INFO("App info", Symbols.Outlined.Info),
-    HIDE("Hide from results", Symbols.Outlined.VisibilityOff),
+    SPLIT_SCREEN("Open in Split Screen", Symbols.Outlined.VerticalSplit),
+    APP_INFO("App Info", Symbols.Outlined.Info),
+    HIDE("Hide from Results", Symbols.Outlined.VisibilityOff),
     UNINSTALL("Uninstall", Symbols.Outlined.Delete),
-    SAVE_SEARCH("Pin search to Discover", Symbols.Outlined.SavedSearch),
-    UNSAVE_SEARCH("Unpin search from Discover", Symbols.Outlined.SavedSearch),
-    REMOVE_FROM_HISTORY("Remove from history", Symbols.Outlined.HistoryToggleOff)
+    SAVE_SEARCH("Pin Search to Discover", Symbols.Outlined.SavedSearch),
+    UNSAVE_SEARCH("Unpin Search from Discover", Symbols.Outlined.SavedSearch),
+    REMOVE_FROM_HISTORY("Remove from History", Symbols.Outlined.HistoryToggleOff)
 }
 
 /**
@@ -214,7 +214,7 @@ internal fun openAppInfo(context: Context, app: AppItem) {
     } else {
         launchSafeIntent(context, AndroidSettingsSearch.appDetailsIntent(app.packageName))
     }
-    if (!opened) Toast.makeText(context, "Couldn't open app info for ${app.name}.", Toast.LENGTH_SHORT).show()
+    if (!opened) Toast.makeText(context, "Couldn't open App Info for ${app.name}.", Toast.LENGTH_SHORT).show()
 }
 
 /** Exposes [onOpen] (a result's long-press menu) to TalkBack as "More options"; nothing when there is no menu. */

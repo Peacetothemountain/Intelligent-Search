@@ -90,7 +90,7 @@ class TypedFiltersOverlayTest {
     private val camille = ContactItem("Camille Roy", "+1 202-555-0143", "content://contacts/camille")
 
     private val contactsChip = "Showing only contacts. Remove filter"
-    private val contactSearchOff = "Contact search is off. Turn it on in Results."
+    private val contactSearchOff = "Contact search is off. Turn it on in Search Sources."
 
     @Before fun setUp() {
         hilt.inject()

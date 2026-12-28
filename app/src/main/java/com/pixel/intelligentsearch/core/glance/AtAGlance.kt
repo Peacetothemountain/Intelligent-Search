@@ -78,7 +78,7 @@ data class GlanceSnapshot(
 }
 
 /**
- * What decides which At a Glance items can show: the section's switch and each item's own in Discover's settings, and
+ * What decides which At a Glance items can show: the section's switch and each item's own in Search Behavior, and
  * the sources the items read from: timers need notification access, calendar events the calendar permission,
  * birthdays contact search, and media notification access too (checked where the sessions are read).
  */
@@ -92,7 +92,7 @@ data class GlanceToggles(
     val birthdays: Boolean = true,
     /** Android's notification access: timers are read from the clock's notifications. */
     val notifications: Boolean = false,
-    /** Results -> Contacts: birthdays come from the contacts, so they show only while contact search is on. */
+    /** Search Sources -> Contacts: birthdays come from the contacts, so they show only while contact search is on. */
     val contacts: Boolean = false,
     /**
      * Android's calendar permission. It is asked for only as Calendar Events is turned on, and checked again here so
@@ -161,7 +161,7 @@ const val GLANCE_EVENT_WINDOW_MS = 24 * 60 * 60 * 1000L
 /**
  * What At a Glance shows at [now], in order: running timers and stopwatches, the next alarm within
  * [GLANCE_ALARM_WINDOW_MS], what is playing, the next day's calendar events and birthdays this week, the order of
- * their switches in Discover's settings. Each only with its switch on; timers also need notification access, calendar
+ * their switches in Search Behavior. Each only with its switch on; timers also need notification access, calendar
  * events the calendar permission and birthdays contact search ([GlanceToggles]).
  */
 fun glanceItems(

@@ -56,7 +56,7 @@ internal fun ownWellbeingIntent(context: Context): Intent =
 /**
  * The overlay's live instant answer for the current query, with its actions: web searches and addresses go through
  * the overlay's own launchers (so Tor is honoured), and permissions are asked for at the moment of use, after a
- * dialog saying why, as Results does.
+ * dialog saying why, as Search Sources does.
  */
 @Composable
 internal fun OverlayLiveAnswer(s: OverlayScope, answer: LiveAnswer) {
@@ -213,9 +213,9 @@ private fun ScreenTimePrompt(s: OverlayScope, answer: LiveAnswer.ScreenTime) {
     )
     if (showRationale) {
         PermissionRationaleDialog(
-            title = "Allow usage access?",
+            title = "Allow Usage Access?",
             text = "Intelligent Search reads how long you've used each app today to show your screen time, and to " +
-                "suggest the apps you use most. It stays on your phone. Turn on usage access for Intelligent " +
+                "suggest the apps you use most. It stays on your phone. Turn on Usage Access for Intelligent " +
                 "Search on the next screen.",
             confirm = "Open Settings",
             onConfirm = {

@@ -335,7 +335,7 @@ class GalleryAndWellbeingWave5UxTest {
 
         val hero = model.hero(Period(Range.Day, today))
         assertEquals(10_800.0, hero.goalSec!!, 0.01)
-        assertTrue(hero.captions.any { it.glyph == Glyph.Goal && it.label == "Daily goal" && it.value == "3 hr" })
+        assertTrue(hero.captions.any { it.glyph == Glyph.Goal && it.label == "Daily Goal" && it.value == "3 hr" })
 
         val streak = model.goalStreak(days.keys.toList())
         assertNotNull(streak)

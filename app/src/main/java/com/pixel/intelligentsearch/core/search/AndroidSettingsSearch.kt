@@ -700,7 +700,7 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
             .map { app ->
                 AndroidSettingResult(
                     id = "$APP_INFO_ID:${app.packageName}:${app.userHandle?.hashCode() ?: 0}",
-                    title = "${app.name} app info",
+                    title = "${app.name} App Info",
                     subtitle = APP_INFO_SUBTITLE,
                     iconType = APP_INFO_ID,
                     intent = appDetailsIntent(app.packageName),

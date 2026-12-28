@@ -63,7 +63,7 @@ class NotificationAccessSetupTest {
     fun searchSourcesHasNoSwitchForWhatAndroidAlreadyAsksAbout() {
         // The page's Material Morph animation (on by default) never idles; this test is about the page's rows.
         prefs.edit().putBoolean(SettingsManager.MORPH_ANIMATION_ENABLED.name, false).commit()
-        compose.setContent { IntelligentSearchTheme(darkTheme = false) { ResultsScreen(prefs, {}, {}) } }
+        compose.setContent { IntelligentSearchTheme(darkTheme = false) { SearchSourcesScreen({}, {}) } }
         compose.waitForIdle()
         for (title in listOf("Notifications", "Calendar", "Android Settings")) {
             compose.onNode(isToggleable() and hasText(title)).assertDoesNotExist()
@@ -87,7 +87,7 @@ class NotificationAccessSetupTest {
         assertFalse(SetupStep.entries.any { it.name == "CALENDAR" })
         showSetup()
         compose.onNodeWithText("Calendar").assertDoesNotExist()
-        compose.onNodeWithText("See upcoming events", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("See Upcoming Events", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Contacts").assertExists()
     }
 
@@ -95,9 +95,9 @@ class NotificationAccessSetupTest {
     fun withoutAccessTheStepExplainsThenOpensNotificationAccess() {
         grant(false)
         showSetup()
-        compose.onNodeWithText("Search your notifications", substring = true).performScrollTo().performClick()
+        compose.onNodeWithText("Search Your Notifications", substring = true).performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Allow notification access?").assertExists()
+        compose.onNodeWithText("Allow Notification Access?").assertExists()
         compose.onNodeWithText("not the messages or emails behind it", substring = true).assertExists()
         compose.onNodeWithText("Open Settings").performClick()
         compose.waitForIdle()
@@ -109,10 +109,10 @@ class NotificationAccessSetupTest {
     fun notNowClosesTheExplanation() {
         grant(false)
         showSetup()
-        compose.onNodeWithText("Search your notifications", substring = true).performScrollTo().performClick()
+        compose.onNodeWithText("Search Your Notifications", substring = true).performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Not now").performClick()
+        compose.onNodeWithText("Not Now").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Allow notification access?").assertDoesNotExist()
+        compose.onNodeWithText("Allow Notification Access?").assertDoesNotExist()
     }
 }

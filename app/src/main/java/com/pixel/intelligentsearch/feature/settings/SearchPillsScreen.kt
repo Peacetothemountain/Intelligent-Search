@@ -248,8 +248,8 @@ fun SearchPillsScreen(
             SettingsTopBar(
                 when {
                     showAppPicker && multiSelectMode -> "${selectedApps.size} Selected"
-                    showAppPicker -> "Add apps"
-                    else -> "Quick panel apps"
+                    showAppPicker -> "Add Applications"
+                    else -> "Quick Panel Apps"
                 },
                 onBack = {
                     if (showAppPicker && multiSelectMode) {
@@ -282,7 +282,7 @@ fun SearchPillsScreen(
                                 showAppPicker = false
                             }
                         }) {
-                            Icon(Symbols.Outlined.Check, contentDescription = "Add selected")
+                            Icon(Symbols.Outlined.Check, contentDescription = "Add Selected")
                         }
                     } else if (showAppPicker) {
                         SearchToggleButton(open = pickerSearching, onToggle = {
@@ -324,7 +324,7 @@ fun SearchPillsScreen(
                                 }
                             }
                         ) {
-                            Icon(Symbols.Outlined.Add, contentDescription = "Add app")
+                            Icon(Symbols.Outlined.Add, contentDescription = "Add Pill")
                         }
                     }
                 }
@@ -335,7 +335,7 @@ fun SearchPillsScreen(
             AlertDialog(
                 onDismissRequest = { showMaxWarning = false },
                 properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
-                title = { Text("Quick app panel is full", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge) },
+                title = { Text("Quick App Panel Is Full", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge) },
                 text = { Text("It holds up to ${SearchPillProfiles.MAX_PILLS} apps. Remove one to add another.", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.verticalScroll(rememberScrollState())) },
                 confirmButton = {
                     TextButton(onClick = { showMaxWarning = false }) {
@@ -392,8 +392,8 @@ fun SearchPillsScreen(
                             SettingsAppRow(
                                 title = appItem.label,
                                 subtitle = when {
-                                    isAlreadyAdded -> "Already added"
-                                    com.pixel.intelligentsearch.core.bangs.AiAssistants.forPackage(packageName) != null -> "AI assistant. Its pill asks it your search."
+                                    isAlreadyAdded -> "Already Added."
+                                    com.pixel.intelligentsearch.core.bangs.AiAssistants.forPackage(packageName) != null -> "AI Assistant. Its Pill Asks It Your Search."
                                     // An app without a label of its own is already titled by its package name.
                                     appItem.label == packageName -> ""
                                     else -> packageName.breakableAtDots()
@@ -443,7 +443,7 @@ fun SearchPillsScreen(
             BottomSearchPill(
                 open = pickerSearching,
                 query = appSearchField,
-                placeholder = "Search apps",
+                placeholder = "Search Apps",
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
             }
@@ -490,13 +490,13 @@ fun SearchPillsScreen(
                                     modifier = Modifier.size(48.dp)
                                 )
                                 Text(
-                                    "Profile $activeProfile is empty",
+                                    "Profile $activeProfile Is Empty",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    "Tap + to add apps to Profile $activeProfile. Changes apply right away.",
+                                    "Tap + to Add Apps to Profile $activeProfile. Changes Apply Right Away.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -515,7 +515,7 @@ fun SearchPillsScreen(
                                 ) {
                                     Icon(Symbols.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Add apps")
+                                    Text("Add Applications")
                                 }
                             }
                         }

@@ -1,6 +1,14 @@
 package com.pixel.intelligentsearch.feature.settings
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
+import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import android.content.SharedPreferences
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.ui.TorBrowserInstallDialog
+import com.pixel.intelligentsearch.core.ui.progressiveEdgeBlur
+import com.pixel.intelligentsearch.di.appEntryPoint
+import com.pixel.intelligentsearch.feature.tabs.ui.rememberProgressiveBlurOn
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -20,15 +28,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import com.pixel.intelligentsearch.core.data.SettingsManager
-import com.pixel.intelligentsearch.core.data.settings.rememberSetting
-import com.pixel.intelligentsearch.core.ui.FoldablePosture
-import com.pixel.intelligentsearch.core.ui.TorBrowserInstallDialog
-import com.pixel.intelligentsearch.core.ui.progressiveEdgeBlur
-import com.pixel.intelligentsearch.core.ui.symbols.Symbols
-import com.pixel.intelligentsearch.core.util.isRobolectricTest
-import com.pixel.intelligentsearch.di.appEntryPoint
-import com.pixel.intelligentsearch.feature.tabs.ui.rememberProgressiveBlurOn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -55,7 +54,7 @@ fun WebSearchScreen(
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets.systemBars.union(imeInsets),
         topBar = {
-            SettingsTopBar("Web and AI Answers", onBack)
+            SettingsTopBar("Web Search", onBack)
         }
     ) { padding ->
         val scroll = rememberScrollState()
@@ -112,7 +111,7 @@ fun WebSearchScreen(
                 item {
                     Column {
                         SettingsDropdownRow(
-                            title = "Search engine",
+                            title = "Search Engine",
                             subtitle = effectiveSearchEngineName,
                             icon = Symbols.Outlined.Search,
                             options = listOf("Google", "DuckDuckGo", "Bing", "Tor Project", "Custom"),
@@ -165,7 +164,7 @@ fun WebSearchScreen(
                                         if (sanitized != current) replace(0, length, sanitized)
                                     },
                                     lineLimits = TextFieldLineLimits.SingleLine,
-                                    label = { Text("Search app name") },
+                                    label = { Text("Search App Name") },
                                     shape = RoundedCornerShape(24.dp),
                                     modifier = Modifier.weight(1f)
                                 )
@@ -189,7 +188,7 @@ fun WebSearchScreen(
                             androidx.compose.material3.OutlinedTextField(
                                 state = urlState,
                                 inputTransformation = InputTransformation.maxLengthTrim(com.pixel.intelligentsearch.core.security.CustomSearchUrl.MAX_LENGTH),
-                                label = { Text("Custom search URL (use %s for query)") },
+                                label = { Text("Custom Search URL (use %s for query)") },
                                 lineLimits = TextFieldLineLimits.SingleLine,
                                 isError = urlText.isNotBlank() && urlCheck is com.pixel.intelligentsearch.core.security.CustomSearchUrl.Validation.Invalid,
                                 supportingText = (urlCheck as? com.pixel.intelligentsearch.core.security.CustomSearchUrl.Validation.Invalid)
@@ -211,7 +210,7 @@ fun WebSearchScreen(
                     var webSuggestions by rememberSetting(SettingsManager.SEARCH_WEB_SUGGESTIONS)
                     val torBlocked = com.pixel.intelligentsearch.core.security.NetworkPolicy.isTorEngine(searchEngine)
                     SettingsRowToggle(
-                        title = "Web suggestions",
+                        title = "Web Suggestions",
                         subtitle = if (torBlocked) {
                             com.pixel.intelligentsearch.core.security.NetworkPolicy.blockSubtitle(
                                 com.pixel.intelligentsearch.core.security.NetworkPolicy.Block.TOR
@@ -229,8 +228,8 @@ fun WebSearchScreen(
                 item {
                     var searchPreviousSearches by rememberSetting(SettingsManager.SEARCH_PREVIOUS_SEARCHES)
                     SettingsRowToggle(
-                        title = "Search history",
-                        subtitle = "Keep your searches on this phone and show recent ones before you type",
+                        title = "Search History",
+                        subtitle = "Keep Your Searches on This Phone and Show Recent Ones Before You Type.",
                         icon = Symbols.Outlined.History,
                         isChecked = searchPreviousSearches,
                         onCheckedChange = { searchPreviousSearches = it },
@@ -243,9 +242,15 @@ fun WebSearchScreen(
                 item {
                     AiAnswersRow(onOpen = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.AiAnswers) })
                 }
+                item {
+                    ResultsCountSetting(SettingsManager.WEB_RESULTS_COUNT, "Web", defaultCount = 5)
+                }
+                item {
+                    PrioritySetting(SettingsManager.SEARCH_WEIGHT_WEB, "Web")
+                }
             }
 
-            SettingsSectionHeader("Quick web shortcuts")
+            SettingsSectionHeader("Quick Web Shortcuts")
             WebQuickShortcutsCard()
         }
         }
@@ -258,8 +263,8 @@ private fun ClearSearchHistoryRow(onClear: () -> Unit) {
     val context = LocalContext.current
     var confirming by remember { mutableStateOf(false) }
     SettingsRow(
-        title = "Clear search history",
-        subtitle = "Delete the searches kept on this phone",
+        title = "Clear Search History",
+        subtitle = "Delete the Searches Kept on This Phone.",
         icon = Symbols.Outlined.Delete,
         onClick = { confirming = true },
         showDivider = false,
@@ -269,7 +274,7 @@ private fun ClearSearchHistoryRow(onClear: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirming = false },
             properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
-            title = { Text("Clear search history?") },
+            title = { Text("Clear Search History?") },
             text = {
                 Text(
                     "Your recent searches and earlier calculations will be deleted from this phone. This can’t be undone.",
@@ -295,7 +300,7 @@ private fun ClearSearchHistoryRow(onClear: () -> Unit) {
  * Suggestions is on (and never under Tor), so the services they use are named here.
  */
 internal const val WEB_SUGGESTIONS_SUBTITLE =
-    "Sends what you type to your search engine for suggestions, and to dictionaryapi.dev, Open-Meteo and en.wikipedia.org for definitions, weather and summaries"
+    "Sends What You Type to Your Search Engine for Suggestions, and to dictionaryapi.dev, Open-Meteo, and en.wikipedia.org for Definitions, Weather, and Summaries."
 
 /** AI Answers' row: what it does, or why it can't ask right now; it opens the page where it is set up. */
 @Composable
@@ -327,10 +332,10 @@ private fun AiAnswersRow(onOpen: () -> Unit) {
         title = "AI Answers",
         subtitle = com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(web, searchEngine)
             ?.let(com.pixel.intelligentsearch.core.security.NetworkPolicy::blockSubtitle)
-            ?: if (aiOn && onPhone) "On. Questions are answered on this phone."
-            else if (aiOn && !hasKey) "On, but needs your ${provider.displayName} API key to ask"
-            else if (aiOn) "On. A question is sent only when you tap Ask."
-            else "Answer questions with Claude, ChatGPT or Gemini using your own key",
+            ?: if (aiOn && onPhone) "On. Questions Are Answered on This Phone."
+            else if (aiOn && !hasKey) "On, but Needs Your ${provider.displayName} API Key to Ask."
+            else if (aiOn) "On. A Question Is Sent Only When You Tap Ask."
+            else "Answer Questions with Claude, ChatGPT or Gemini Using Your Own Key.",
         icon = Symbols.Outlined.AutoAwesome,
         onClick = onOpen,
         showDivider = true

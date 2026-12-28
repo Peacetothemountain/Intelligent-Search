@@ -268,11 +268,11 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
 
     fun askKeep(onReplace: () -> Unit, onAnyway: () -> Unit) {
         pop = Pop.Dialog(
-            "Keep your current look?",
+            "Keep Your Current Look?",
             "Your saved looks are full. Applying replaces your current search bar and search page. You can still undo right after.",
             listOf(
-                DialogAction("Replace a saved look", ButtonKind.Filled) { onReplace(); false },
-                DialogAction("Apply anyway", ButtonKind.Tonal) { onAnyway(); true },
+                DialogAction("Replace a Saved Look", ButtonKind.Filled) { onReplace(); false },
+                DialogAction("Apply Anyway", ButtonKind.Tonal) { onAnyway(); true },
                 DialogAction("Cancel")
             ),
             stacked = true
@@ -281,7 +281,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
 
     fun pickSlot(look: Look, after: (Look) -> Unit) {
         pop = Pop.Dialog(
-            "Saved looks are full", "You can keep up to $MAX_SAVED_LOOKS looks. Replace one to save another.", listOf(DialogAction("Cancel")),
+            "Saved Looks Are Full", "You can keep up to $MAX_SAVED_LOOKS looks. Replace one to save another.", listOf(DialogAction("Cancel")),
             picks = state.saved.toList(),
             onPick = { k ->
                 val old = state.saved[k]
@@ -297,7 +297,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
         if (state.isSaved(look)) return show(Snack("Saved to Yours."))
         if (state.savedFull) return pickSlot(look) { show(Snack("Saved to Yours.")) }
         pop = Pop.Dialog(
-            "Name this look", null, listOf(DialogAction("Cancel"), DialogAction("Save", ButtonKind.Filled)),
+            "Name This Look", null, listOf(DialogAction("Cancel"), DialogAction("Save", ButtonKind.Filled)),
             input = state.defaultName(look),
             onInput = { name ->
                 state.validateName(name) ?: run {
@@ -372,13 +372,13 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
 
     fun paste() {
         pop = Pop.Dialog(
-            "Paste a code", "Got a look from a friend? Paste it here and it's yours.", listOf(DialogAction("Cancel"), DialogAction("Try it", ButtonKind.Filled)),
+            "Paste a Code", "Got a look from a friend? Paste it here and it's yours.", listOf(DialogAction("Cancel"), DialogAction("Try It", ButtonKind.Filled)),
             input = "", inputHint = "IS2.…",
             onInput = { text ->
                 val look = LookCode.decode(text)
                 if (look == null) {
                     // A widget setup code is a code too, for another screen: say which.
-                    if (text.contains("IS1.", ignoreCase = true) && !text.contains("IS2.", ignoreCase = true)) "That's a widget setup code. Paste it in Widget and shortcuts."
+                    if (text.contains("IS1.", ignoreCase = true) && !text.contains("IS2.", ignoreCase = true)) "That's a widget setup code. Paste it in Widget Customization."
                     else "That isn't a look code, or part of it is missing."
                 }
                 else {
@@ -401,7 +401,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
             "now" -> {
                 if (state.saved.any { it.id == state.current.id }) items += rename(state.current)
                 else if (!state.isSaved(state.current)) items += MenuItem(Symbols.BookmarkAdd, "Save") { save(state.current) }
-                items += MenuItem(Symbols.IosShare, "Share look code") { share(state.current) }
+                items += MenuItem(Symbols.IosShare, "Share Look Code") { share(state.current) }
                 items += MenuItem(Symbols.Tune, "Customize") { customize() }
             }
             "before" -> {
@@ -412,18 +412,18 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                 items += rename(look)
                 val savedIdx = state.saved.indexOfFirst { it.id == look.id }
                 if (state.saved.size > 1 && savedIdx > 0) {
-                    items += MenuItem(Symbols.ChevronLeft, "Move earlier") { state.moveSavedById(look.id, -1) }
+                    items += MenuItem(Symbols.ChevronLeft, "Move Earlier") { state.moveSavedById(look.id, -1) }
                 }
                 if (state.saved.size > 1 && savedIdx in 0 until state.saved.lastIndex) {
-                    items += MenuItem(Symbols.ChevronRight, "Move later") { state.moveSavedById(look.id, 1) }
+                    items += MenuItem(Symbols.ChevronRight, "Move Later") { state.moveSavedById(look.id, 1) }
                 }
-                if (!state.isSaved(state.current)) items += MenuItem(Symbols.SwapHoriz, "Replace with current look") {
+                if (!state.isSaved(state.current)) items += MenuItem(Symbols.SwapHoriz, "Replace with Current Look") {
                     val k = state.saved.indexOfFirst { it.id == look.id }
                     if (k >= 0) pop = Pop.Dialog("Replace “${look.name}”?", null, listOf(DialogAction("Cancel"), DialogAction("Replace", ButtonKind.Filled) {
                         state.store(state.current, look.name, k); show(Snack("Saved to Yours.")); true
                     }))
                 }
-                items += MenuItem(Symbols.IosShare, "Share look code") { share(look) }
+                items += MenuItem(Symbols.IosShare, "Share Look Code") { share(look) }
                 items += MenuItem(Symbols.Delete, "Delete") {
                     val k = state.saved.indexOfFirst { it.id == look.id }
                     if (k >= 0) {
@@ -802,7 +802,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                         showTitle,
                         onBack = chrome.onBack,
                         onTitle = { scope.launch { scrollToTop(listState) } },
-                        more = { TopBarAction(Symbols.Info, "How looks work", { info() }) },
+                        more = { TopBarAction(Symbols.Info, "How Looks Work", { info() }) },
                         modifier = m.padding(top = statusTop).semantics { isTraversalGroup = true; traversalIndex = -2f }
                     )
                 }
@@ -828,7 +828,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                                 )
                                 "yoursHead" -> SectionTitle("Yours", count = state.saved.size.takeIf { it > 0 }) {
                                     Box(Modifier.onGloballyPositioned { scenes["paste"] = it; bars.remove("paste") }) {
-                                        TonalIconButton("Paste a code", Symbols.ContentPaste, ::paste)
+                                        TonalIconButton("Paste a Code", Symbols.ContentPaste, ::paste)
                                     }
                                 }
                                 "yours" -> YoursRowB(
@@ -848,7 +848,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                                 )
                                 // The counter says where the fan is in the deck; the toggle switches between Fan and Grid views.
                                 "allHead" -> SectionTitle(
-                                    title = "All looks",
+                                    title = "All Looks",
                                     count = if (showGrid) filteredLooks.size else null,
                                     badge = if (showGrid) null else ({
                                         FanCounter(fan, { rootCoords }) { anchor ->

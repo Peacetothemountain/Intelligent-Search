@@ -85,7 +85,7 @@ class AtAGlanceCalendarSettingTest {
         }
     }
 
-    private val calendarSwitch = isToggleable() and hasText("Calendar events")
+    private val calendarSwitch = isToggleable() and hasText("Calendar Events")
 
     @Before fun setUp() {
         hilt.inject()
@@ -124,11 +124,11 @@ class AtAGlanceCalendarSettingTest {
     @Test
     fun calendarEventsSitsDirectlyAboveBirthdays() {
         show()
-        compose.onNodeWithText("Show your calendar events for the next 24 hours").assertExists()
+        compose.onNodeWithText("Show Your Calendar Events for the Next 24 Hours.").assertExists()
         val switches = compose.onAllNodes(isToggleable()).fetchSemanticsNodes()
             .sortedBy { it.boundsInRoot.top }
             .map { node -> node.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() }.joinToString() }
-        val titles = listOf("Media controls", "Calendar events", "Birthdays")
+        val titles = listOf("Media Controls", "Calendar Events", "Birthdays")
         val at = titles.map { title -> switches.indexOfFirst { it.contains(title) } }
         assertTrue("found each of $titles in $switches", at.none { it < 0 })
         assertEquals("Media Controls, then Calendar Events, then Birthdays in $switches", listOf(at[0], at[0] + 1, at[0] + 2), at)
@@ -148,7 +148,7 @@ class AtAGlanceCalendarSettingTest {
         show()
         compose.onNode(calendarSwitch).assertIsOff()
         tapSwitch()
-        compose.onNodeWithText("Allow calendar access?").assertExists()
+        compose.onNodeWithText("Allow Calendar Access?").assertExists()
         assertTrue("nothing is asked of Android before the explanation", asked.isEmpty())
         answer = true to {}
         tap("Allow")
@@ -165,14 +165,14 @@ class AtAGlanceCalendarSettingTest {
         tap("Allow")
         assertFalse(prefs[SettingsManager.GLANCE_CALENDAR])
         compose.onNode(calendarSwitch).assertIsOff()
-        compose.onNodeWithText("Calendar access is off").assertDoesNotExist()
+        compose.onNodeWithText("Calendar Access Is Off").assertDoesNotExist()
     }
 
     @Test
     fun notNowLeavesItOffWithoutAsking() {
         show()
         tapSwitch()
-        tap("Not now")
+        tap("Not Now")
         assertTrue(asked.isEmpty())
         assertFalse(prefs[SettingsManager.GLANCE_CALENDAR])
         compose.onNode(calendarSwitch).assertIsOff()
@@ -186,7 +186,7 @@ class AtAGlanceCalendarSettingTest {
         show()
         tapSwitch()
         tap("Allow")
-        compose.onNodeWithText("Calendar access is off").assertExists()
+        compose.onNodeWithText("Calendar Access Is Off").assertExists()
         shadowOf(context).clearNextStartedActivities()
         tap("Open Settings")
         assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, shadowOf(context).nextStartedActivity?.action)
@@ -206,7 +206,7 @@ class AtAGlanceCalendarSettingTest {
         shadowOf(context).grantPermissions(Manifest.permission.READ_CALENDAR)
         show()
         tapSwitch()
-        compose.onNodeWithText("Allow calendar access?").assertDoesNotExist()
+        compose.onNodeWithText("Allow Calendar Access?").assertDoesNotExist()
         assertTrue(asked.isEmpty())
         assertTrue(prefs[SettingsManager.GLANCE_CALENDAR])
         compose.onNode(calendarSwitch).assertIsOn()
@@ -231,6 +231,6 @@ class AtAGlanceCalendarSettingTest {
         compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
         compose.onNode(calendarSwitch).assertIsOff()
-        assertNull(compose.onAllNodes(hasText("Allow calendar access?")).fetchSemanticsNodes().firstOrNull())
+        assertNull(compose.onAllNodes(hasText("Allow Calendar Access?")).fetchSemanticsNodes().firstOrNull())
     }
 }

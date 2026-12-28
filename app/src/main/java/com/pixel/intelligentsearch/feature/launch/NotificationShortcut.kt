@@ -42,9 +42,9 @@ import java.lang.ref.WeakReference
 object NotificationShortcut {
 
     const val CHANNEL_ID = "search_shortcut"
-    const val CHANNEL_NAME = "Notification shortcut"
+    const val CHANNEL_NAME = "Notification Shortcut"
     const val NOTIFICATION_ID = 0x5EA2C4
-    const val TITLE = "Search phone and web"
+    const val TITLE = "Search Phone and Web"
 
     private const val TAG = "SearchNotification"
     private const val ACTION_TITLE_LENS = "Lens"

@@ -211,8 +211,8 @@ object ShortActionPhrasing {
         if (total <= 0 || total > MAX_TIMER_SECONDS) return null
         return Suggestion(
             kind = Kind.TIMER,
-            title = "Start ${Durations.short(total.toLong())} timer",
-            subtitle = "Clock timer",
+            title = "Start ${Durations.short(total.toLong())} Timer",
+            subtitle = "Clock Timer",
             intent = NaturalLanguageIntentParser.timerIntent(total),
             runsOnEnter = true,
             durationSeconds = total
@@ -276,9 +276,9 @@ object ShortActionPhrasing {
         if (rings.timeInMillis <= nowMs) rings.add(Calendar.DAY_OF_YEAR, 1)
         return Suggestion(
             kind = Kind.ALARM,
-            title = "Set alarm for ${Durations.timeOfDay(hour24, time.minute, is24Hour, locale)}",
+            title = "Set Alarm for ${Durations.timeOfDay(hour24, time.minute, is24Hour, locale)}",
             // The day and time first, as the region writes them, so a narrow row cuts the source, never when.
-            subtitle = "${Durations.dayAndTime(rings.timeInMillis, nowMs, is24Hour, locale, zone.toZoneId())} · Clock alarm",
+            subtitle = "${Durations.dayAndTime(rings.timeInMillis, nowMs, is24Hour, locale, zone.toZoneId())} · Clock Alarm",
             intent = NaturalLanguageIntentParser.alarmIntent(hour24, time.minute),
             // "7:30" alone may be meant as a search; "7:30am", "at 7:30" and "7:30 alarm" can't be. "At 6" is AM or PM
             // by a guess, so it is a tap away too.
@@ -451,7 +451,7 @@ object ShortActionPhrasing {
         return Suggestion(
             kind = Kind.REMINDER,
             title = "Remind: $task",
-            subtitle = "$setFor · Calendar reminder",
+            subtitle = "$setFor · Calendar Reminder",
             intent = NaturalLanguageIntentParser.reminderIntent(task, at.timeInMillis),
             runsOnEnter = runsOnEnter,
             hour = at.get(Calendar.HOUR_OF_DAY),

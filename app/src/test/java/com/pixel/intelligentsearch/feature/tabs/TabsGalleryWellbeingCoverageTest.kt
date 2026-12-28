@@ -535,7 +535,7 @@ class TabsGalleryWellbeingCoverageTest {
             zone = ny
         )
         val dstMoments = WellbeingModel(dstHistory).moments(Period(Range.Day, dstDate))
-        val stretch = dstMoments.firstOrNull { it.label == "Longest stretch on screen" }
+        val stretch = dstMoments.firstOrNull { it.label == "Longest Stretch on Screen" }
         assertNotNull(stretch)
         assertTrue("Expected spring-forward end 03:30 in '${stretch!!.note}'", stretch.note.contains("03:30"))
     }

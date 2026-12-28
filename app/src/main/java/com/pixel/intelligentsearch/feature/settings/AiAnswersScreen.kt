@@ -88,7 +88,7 @@ internal const val AI_ANSWERS_SPEED_ROW_TAG = "ai_answers_speed_row"
 private var cachedAiKeyStates: Pair<java.lang.ref.WeakReference<AiKeyVault>, Map<AiProvider, AiKeyVault.KeyState>>? = null
 
 /**
- * AI Answers, reached from Web and AI Answers: the opt-in switch, the provider and model, and the user's own API key, saved
+ * AI Answers, reached from Web Search: the opt-in switch, the provider and model, and the user's own API key, saved
  * encrypted on the phone (never in backups) and shown masked, with Remove. Off while Tor is the search engine or Web
  * is off.
  *
@@ -160,7 +160,7 @@ internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
             AiProvider.entries.forEach { add(missingKeySubtitle(it)) }
         }
     }
-    val providerSubtitles = remember { AiProvider.entries.map { "Answers come from ${it.label}" } }
+    val providerSubtitles = remember { AiProvider.entries.map { "Answers Come from ${it.label}." } }
     val modelSubtitles = remember { AiProvider.entries.flatMap { it.models } }
     val reasoningSubtitles = remember { AiReasoning.entries.map { "${it.label}: ${it.hint}" } }
     val speedSubtitles = remember {
@@ -190,7 +190,7 @@ internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
         ) { padding ->
             CardsAboveMorphAnimation(morphAnimationEnabled = morphAnimationEnabled, modifier = Modifier.fillMaxSize().padding(padding)) {
                 Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    SettingsSectionHeader("Answers in search")
+                    SettingsSectionHeader("Answers in Search")
                     SettingsCard {
                         SettingsRowToggle(
                             title = "AI Answers",
@@ -219,7 +219,7 @@ internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
                         )
                         if (phone.readiness != PhoneAi.Readiness.UNSUPPORTED) {
                             SettingsRowToggle(
-                                title = "Use this phone's AI",
+                                title = "Use This Phone's AI",
                                 subtitle = phoneAiSubtitle(phone),
                                 subtitleCandidates = PHONE_AI_SUBTITLES,
                                 icon = Symbols.Outlined.Memory,
@@ -234,7 +234,7 @@ internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
                         }
                     }
 
-                    SettingsSectionHeader("Provider and key")
+                    SettingsSectionHeader("Provider and Key")
                     val providerPillBase = MaterialTheme.colorScheme.primaryContainer
                     // Taps on each provider, so every tap, the chosen one's included, replays that logo's reveal.
                     val providerTaps = remember { mutableStateMapOf<AiProvider, Int>() }
@@ -242,7 +242,7 @@ internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
                         item {
                             SettingsSelectorRow(
                                 title = "Provider",
-                                subtitle = "Answers come from ${provider.label}",
+                                subtitle = "Answers Come from ${provider.label}.",
                                 subtitleCandidates = providerSubtitles,
                                 icon = Symbols.Outlined.Hub,
                                 options = AiProvider.entries.toList(),
@@ -327,7 +327,7 @@ internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
                         }
                         item {
                             SettingsRowToggle(
-                                title = "Look things up on the web",
+                                title = "Look Things Up on the Web",
                                 subtitle = if (provider.looksUpWeb) WEB_LOOKUP_SUBTITLE else WEB_LOOKUP_UNAVAILABLE_SUBTITLE,
                                 subtitleCandidates = listOf(WEB_LOOKUP_SUBTITLE, WEB_LOOKUP_UNAVAILABLE_SUBTITLE),
                                 icon = Symbols.Outlined.TravelExplore,
@@ -377,22 +377,22 @@ private fun FavoriteStar(model: String, isFavorite: Boolean, onToggle: () -> Uni
 }
 
 private const val DEFAULT_AI_ANSWERS_SUBTITLE =
-    "Questions ending in ? or starting with Ask show an Ask row. Only the question you tap Ask on is sent."
+    "Questions Ending in ? or Starting with Ask Show an Ask Row. Only the Question You Tap Ask on Is Sent."
 
 private const val ON_PHONE_AI_ANSWERS_SUBTITLE =
-    "Questions ending in ? or starting with Ask are answered on this phone"
+    "Questions Ending in ? or Starting with Ask Are Answered on This Phone."
 
 private const val WEB_LOOKUP_SUBTITLE =
-    "Checks the web when needed and links sources. Your provider charges about 1¢ a search."
+    "Checks the Web When Needed and Links Sources. Your Provider Charges About 1¢ a Search."
 
-private const val WEB_LOOKUP_UNAVAILABLE_SUBTITLE = "Works with Claude and ChatGPT"
+private const val WEB_LOOKUP_UNAVAILABLE_SUBTITLE = "Works with Claude and ChatGPT."
 
 private const val PHONE_AI_READY_SUBTITLE =
-    "No key needed. Answers questions and requests in your words on this phone; Google gets usage stats."
+    "No Key Needed. Answers Questions and Requests in Your Words on This Phone; Google Gets Usage Stats."
 
-private const val PHONE_AI_DOWNLOAD_SUBTITLE = "Turn on to download Google's Gemini Nano. Best on Wi-Fi."
+private const val PHONE_AI_DOWNLOAD_SUBTITLE = "Turn On to Download Google's Gemini Nano. Best on Wi-Fi."
 
-private const val PHONE_AI_FAILED_SUBTITLE = "The download didn't finish. Turn on to try again."
+private const val PHONE_AI_FAILED_SUBTITLE = "The Download Didn't Finish. Turn On to Try Again."
 
 private val PHONE_AI_SUBTITLES = listOf(PHONE_AI_READY_SUBTITLE, PHONE_AI_DOWNLOAD_SUBTITLE, PHONE_AI_FAILED_SUBTITLE)
 
@@ -438,43 +438,43 @@ private fun rememberPhoneAiState(): PhoneAiState {
     return state
 }
 
-private const val SAVED_KEY_SUPPORTING_TEXT = "Encrypted on this phone and never backed up"
+private const val SAVED_KEY_SUPPORTING_TEXT = "Encrypted on This Phone and Never Backed Up."
 
 private const val UNREADABLE_KEY_TOGGLE_SUBTITLE =
-    "Saved API key can't be read. Clear it or enter a new key below."
+    "Saved API Key Can't Be Read. Clear or Enter a New Key Below."
 
 /**
  * The unreadable key's own warning, one short line beside Clear Key and Save; the AI Answers toggle's subtitle above
  * ([UNREADABLE_KEY_TOGGLE_SUBTITLE]) already says what to do.
  */
-internal const val UNREADABLE_KEY_WARNING_TEXT = "Key can't be read"
+internal const val UNREADABLE_KEY_WARNING_TEXT = "Key Can't Be Read."
 
 private const val MASKED_KEY_PLACEHOLDER = "••••••••••••"
 
 private fun missingKeySubtitle(provider: AiProvider): String =
-    "Add your ${provider.apiKeyName} API key below to ask"
+    "Add Your ${provider.apiKeyName} API Key Below to Ask."
 
 private fun keyEntrySupportingText(provider: AiProvider): String =
-    "Create one at ${provider.keyPage}"
+    "Create One at ${provider.keyPage}."
 
 private fun privacySubtitle(provider: AiProvider): String =
-    "Only the question you tap Ask on is sent over HTTPS, to ${provider.host} or another provider you saved a key for if it can't answer. Each key goes only to its provider."
+    "Only the Question You Tap Ask on Is Sent over HTTPS, to ${provider.host} or Another Provider You Saved a Key for if It Can't Answer. Each Key Goes Only to Its Provider."
 
 private fun unsupportedSpeedSubtitle(provider: AiProvider): String {
     val fastSpecs = provider.specs.filter { it.fast }
     return if (fastSpecs.isEmpty()) {
-        "Standard. Fast mode isn't available on this model."
+        "Standard. Fast Mode Isn't Available on This Model."
     } else {
-        "Standard. Fast mode is only on ${fastSpecs.joinToString(" and ") { it.id }}."
+        "Standard. Fast Mode Is Only on ${fastSpecs.joinToString(" and ") { it.id }}."
     }
 }
 
 /** What Standard or Fast gets the user with [provider]: speed against price, and what Fast needs. */
 private fun speedSubtitle(provider: AiProvider, fast: Boolean): String = when {
-    !fast -> "Answers at the usual speed and price"
-    provider == AiProvider.ANTHROPIC -> "Up to 2.5× faster at 2× price. Falls back to Standard if unavailable."
-    provider == AiProvider.OPENAI -> "Faster at 2× price. Falls back to Standard if unavailable."
-    else -> "Faster at up to 2× price (tier 2+ key). Falls back to Standard."
+    !fast -> "Answers at the Usual Speed and Price."
+    provider == AiProvider.ANTHROPIC -> "Up to 2.5× Faster at 2× Price. Falls Back to Standard if Unavailable."
+    provider == AiProvider.OPENAI -> "Faster at 2× Price. Falls Back to Standard if Unavailable."
+    else -> "Faster at Up to 2× Price (Tier 2+ Key). Falls Back to Standard."
 }
 
 /**
@@ -529,7 +529,7 @@ private fun ApiKeySlotRow(
                     lineLimits = TextFieldLineLimits.SingleLine,
                     label = {
                         Text(
-                            text = "${provider.apiKeyName} API key",
+                            text = "${provider.apiKeyName} API Key",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -559,7 +559,7 @@ private fun ApiKeySlotRow(
                     isError = true,
                     label = {
                         Text(
-                            text = "${provider.apiKeyName} API key",
+                            text = "${provider.apiKeyName} API Key",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -578,7 +578,7 @@ private fun ApiKeySlotRow(
                     inputTransformation = KeyCharacters,
                     label = {
                         Text(
-                            text = "${provider.apiKeyName} API key",
+                            text = "${provider.apiKeyName} API Key",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -648,7 +648,7 @@ private fun ApiKeySlotRow(
                 TextButton(
                     modifier = Modifier
                         .defaultMinSize(minWidth = actionMinWidth)
-                        .semantics { contentDescription = "Remove ${provider.apiKeyName} API key" },
+                        .semantics { contentDescription = "Remove ${provider.apiKeyName} API Key" },
                     enabled = !isBusy,
                     onClick = {
                         if (isBusy) return@TextButton
@@ -684,7 +684,7 @@ private fun ApiKeySlotRow(
                     TextButton(
                         modifier = Modifier
                             .defaultMinSize(minWidth = actionMinWidth)
-                            .semantics { contentDescription = "Clear unreadable ${provider.apiKeyName} API key" },
+                            .semantics { contentDescription = "Clear unreadable ${provider.apiKeyName} API Key" },
                         enabled = !isBusy,
                         onClick = {
                             if (isBusy) return@TextButton
@@ -709,7 +709,7 @@ private fun ApiKeySlotRow(
                         }
                     ) {
                         Text(
-                            text = "Clear key",
+                            text = "Clear Key",
                             style = buttonTextStyle,
                             color = MaterialTheme.colorScheme.error,
                             maxLines = 1,

@@ -313,7 +313,7 @@ internal fun WidgetColorStudioTab(
             hapticEngine = hapticEngine
         )
     } else {
-        SettingsCard(lit = false, title = "Custom icon colors") {
+        SettingsCard(lit = false, title = "Custom Icon Colors") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -321,7 +321,7 @@ internal fun WidgetColorStudioTab(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Switch G icon style to Custom to tint the G icon, shortcuts and action button separately",
+                    text = "Switch G Icon Style to Custom to Tint the G Icon, Shortcuts and Action Button Independently.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -329,7 +329,7 @@ internal fun WidgetColorStudioTab(
                     onClick = { localMaterialGIconTheme = "Custom G Icon" },
                     shape = RoundedCornerShape(16.dp)
                 ) {
-                    Text("Use custom icon colors")
+                    Text("Use Custom Icon Colors")
                 }
             }
         }
@@ -347,7 +347,7 @@ private fun BarTransparencyCard(
 ) {
     var localTransparency by fields::transparency
     val transparencyGradient = remember(barBackground) { transparencyTrack(barBackground) }
-    SettingsCard(lit = false, title = "Bar transparency") {
+    SettingsCard(lit = false, title = "Bar Transparency") {
         Column(modifier = Modifier.padding(16.dp)) {
             GradientSliderRow(
                 icon = Symbols.Filled.Opacity,
@@ -392,7 +392,7 @@ private fun SearchBarPalette(
     }
     val opacityGradient = remember(dynamicCustomColor) { colorOpacityTrack(dynamicCustomColor) }
     val transparencyGradient = remember(barBackground) { transparencyTrack(barBackground) }
-    SettingsCard(lit = false, title = "Search bar color palette") {
+    SettingsCard(lit = false, title = "Search Bar Color Palette") {
         Column(modifier = Modifier.padding(16.dp)) {
             // 1. Hue Slider
             GradientSliderRow(
@@ -447,7 +447,7 @@ private fun SearchBarPalette(
             // 4. Color Opacity Slider
             GradientSliderRow(
                 icon = Symbols.Filled.Contrast,
-                label = "Color opacity",
+                label = "Color Opacity",
                 valueText = "${localColorOpacity.toInt()}%",
                 gradient = opacityGradient,
                 value = localColorOpacity,
@@ -510,7 +510,7 @@ private fun SearchBarPalette(
                 Spacer(modifier = Modifier.weight(1f))
                 Icon(
                     Symbols.Filled.Edit,
-                    contentDescription = "Edit hex",
+                    contentDescription = "Edit Hex",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
@@ -545,10 +545,10 @@ private fun InnerPillPalette(fields: WidgetDraftFields) {
     val hexInputState = rememberTextFieldState()
     val hex = formatRgbHex(opaque)
 
-    SettingsCard(lit = false, title = "Inner pill and circle color") {
+    SettingsCard(lit = false, title = "Inner Pill and Circle Color") {
         SettingsRowToggle(
-            title = "Solid inner pill and circle",
-            subtitle = "Paint both in the color below",
+            title = "Solid Inner Pill and Circle",
+            subtitle = "Paint Both in the Color Below.",
             isChecked = lockBlack,
             onCheckedChange = { lockBlack = it },
             showDivider = false
@@ -613,7 +613,7 @@ private fun InnerPillPalette(fields: WidgetDraftFields) {
                     detail = null,
                     selected = false,
                     trailing = Symbols.Filled.Edit,
-                    trailingDescription = "Edit inner pill and circle hex",
+                    trailingDescription = "Edit Inner Pill and Circle Hex",
                     onClick = {
                         hexInputState.setTextAndPlaceCursorAtEnd(hex)
                         showHex = true
@@ -629,12 +629,12 @@ private fun InnerPillPalette(fields: WidgetDraftFields) {
         AlertDialog(
             onDismissRequest = { showHex = false },
             properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
-            title = { Text("Inner pill and circle hex") },
+            title = { Text("Inner Pill and Circle Hex") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     OutlinedTextField(
                         state = hexInputState,
-                        label = { Text("Hex code") },
+                        label = { Text("Hex Code") },
                         lineLimits = TextFieldLineLimits.SingleLine,
                         isError = hexInput.isNotBlank() && parsed == null,
                         supportingText = if (hexInput.isNotBlank() && parsed == null) {
@@ -749,17 +749,17 @@ private fun CustomIconColorsCard(
         else -> localCustomGIconColor
     }
 
-    SettingsCard(lit = false, title = "Custom icon colors") {
+    SettingsCard(lit = false, title = "Custom Icon Colors") {
         SettingsRowToggle(
-            title = "Default Google colors",
-            subtitle = "Keep the multi-colored Google logo while coloring shortcuts and the action button",
+            title = "Default Google Color Palette",
+            subtitle = "Preserve Multi-Colored Google Logo While Customizing Shortcuts and Action Button.",
             isChecked = localKeepSystemG,
             onCheckedChange = { keep -> localKeepSystemG = keep },
             showDivider = true
         )
         SettingsRowToggle(
-            title = "Sync all colors",
-            subtitle = if (localKeepSystemG) "Set shortcuts and action icon to the same color" else "Set the G icon, shortcuts and action icon to the same color",
+            title = "Sync All Colors",
+            subtitle = if (localKeepSystemG) "Set Shortcuts and Action Icon to the Same Color." else "Set the G Icon, Shortcuts and Action Icon to the Same Color.",
             isChecked = localCustomSyncColors,
             onCheckedChange = { synced ->
                 localCustomSyncColors = synced
@@ -787,7 +787,7 @@ private fun CustomIconColorsCard(
             ) {
                 val list = mutableListOf<CustomElementTarget>()
                 if (localShowGIcon && !localKeepSystemG) {
-                    list.add(CustomElementTarget("g_icon", "G icon"))
+                    list.add(CustomElementTarget("g_icon", "G Icon"))
                 }
                 val slotOrder = localSlotOrderStr.split(",").filter { it.isNotBlank() }
                 slotOrder.forEach { key ->
@@ -804,7 +804,7 @@ private fun CustomIconColorsCard(
                 }
                 if (list.isEmpty()) {
                     if (!localKeepSystemG) {
-                        list.add(CustomElementTarget("g_icon", "G icon"))
+                        list.add(CustomElementTarget("g_icon", "G Icon"))
                     } else {
                         list.add(CustomElementTarget("mic", "Voice Search"))
                     }
@@ -821,7 +821,7 @@ private fun CustomIconColorsCard(
             if (!localCustomSyncColors) {
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    "Choose an icon to color",
+                    "Choose an Icon to Color",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold,
@@ -934,14 +934,14 @@ private fun CustomIconColorsCard(
             val normalizedAction = if (localActionIcon == "Gemini") "Assistant" else localActionIcon
             val activeColor = if (localCustomSyncColors) localCustomGIconColor else elementColor(activeCustomColorTarget)
             val activeLabel = when {
-                localCustomSyncColors -> "All icons"
-                activeCustomColorTarget == "g_icon" -> "G icon"
+                localCustomSyncColors -> "All Icons"
+                activeCustomColorTarget == "g_icon" -> "G Icon"
                 activeCustomColorTarget == "mic" -> "Voice Search"
                 activeCustomColorTarget == "shortcut1" -> shortcutDisplayName(localShortcut1)
                 activeCustomColorTarget == "shortcut2" -> shortcutDisplayName(localShortcut2)
                 activeCustomColorTarget == "shortcut3" -> shortcutDisplayName(localShortcut3)
                 activeCustomColorTarget == "action" -> "Action: $normalizedAction"
-                else -> "G icon"
+                else -> "G Icon"
             }
 
             val updateTargetColor: (Int) -> Unit = { newColor ->
@@ -1044,7 +1044,7 @@ private fun CustomIconColorsCard(
                 Spacer(modifier = Modifier.weight(1f))
                 Icon(
                     Symbols.Filled.Edit,
-                    contentDescription = "Edit hex",
+                    contentDescription = "Edit Hex",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
                 )

@@ -39,77 +39,77 @@ class ChargingStatusTest {
     @Test
     fun aUsbDeviceThePhonePowersIsNamed() {
         val otg = status(0, ChargeState.Discharging, usb = UsbLink(hostConnected = true))!!
-        assertEquals("USB device connected (OTG)", otg.label)
+        assertEquals("USB Device Connected (OTG)", otg.label)
         assertEquals(Source.UsbDevice, otg.source)
     }
 
     @Test
     fun aWallChargerIsNamedByWhatItIsDoing() {
-        assertEquals("Charging (wall charger)", label(BATTERY_PLUGGED_AC))
-        assertEquals("Fast charging (wall charger)", label(BATTERY_PLUGGED_AC, fast = true))
-        assertEquals("Fully charged", label(BATTERY_PLUGGED_AC, ChargeState.Full))
-        assertEquals("Plugged in, not charging", label(BATTERY_PLUGGED_AC, ChargeState.PluggedNotCharging))
-        assertEquals("Plugged in", label(BATTERY_PLUGGED_AC, ChargeState.PluggedUnknown))
+        assertEquals("Charging (Wall Charger)", label(BATTERY_PLUGGED_AC))
+        assertEquals("Fast Charging (Wall Charger)", label(BATTERY_PLUGGED_AC, fast = true))
+        assertEquals("Fully Charged", label(BATTERY_PLUGGED_AC, ChargeState.Full))
+        assertEquals("Plugged In, Not Charging", label(BATTERY_PLUGGED_AC, ChargeState.PluggedNotCharging))
+        assertEquals("Plugged In", label(BATTERY_PLUGGED_AC, ChargeState.PluggedUnknown))
         assertEquals(Source.WallCharger, status(BATTERY_PLUGGED_AC)!!.source)
         assertEquals("Charging", status(BATTERY_PLUGGED_AC)!!.shortLabel)
     }
 
     @Test
     fun aComputerInChargingOnlyModeIsNamed() {
-        assertEquals("Charging over USB (computer)", label(BATTERY_PLUGGED_USB, usb = computer))
-        assertEquals("Fully charged (computer)", label(BATTERY_PLUGGED_USB, ChargeState.Full, usb = computer))
-        assertEquals("Plugged into computer, not charging", label(BATTERY_PLUGGED_USB, ChargeState.PluggedNotCharging, usb = computer))
+        assertEquals("Charging over USB (Computer)", label(BATTERY_PLUGGED_USB, usb = computer))
+        assertEquals("Fully Charged (Computer)", label(BATTERY_PLUGGED_USB, ChargeState.Full, usb = computer))
+        assertEquals("Plugged Into Computer, Not Charging", label(BATTERY_PLUGGED_USB, ChargeState.PluggedNotCharging, usb = computer))
         assertEquals(Source.Computer, status(BATTERY_PLUGGED_USB, usb = computer)!!.source)
     }
 
     @Test
     fun aComputerPortSupplyingPowerDeliveryIsStillAComputer() {
         // Laptop USB-C ports often negotiate power delivery, which the battery broadcast reports as AC.
-        assertEquals("Charging over USB (computer)", label(BATTERY_PLUGGED_AC, usb = computer))
-        assertEquals("USB debugging · Charging", label(BATTERY_PLUGGED_AC, usb = computer.copy(adb = true)))
+        assertEquals("Charging over USB (Computer)", label(BATTERY_PLUGGED_AC, usb = computer))
+        assertEquals("USB Debugging · Charging", label(BATTERY_PLUGGED_AC, usb = computer.copy(adb = true)))
     }
 
     @Test
     fun usbDebuggingIsNamed() {
         val debugging = status(BATTERY_PLUGGED_USB, usb = computer.copy(adb = true))!!
-        assertEquals("USB debugging · Charging", debugging.label)
-        assertEquals("USB debugging", debugging.shortLabel)
-        assertEquals("USB debugging · Fully charged", label(BATTERY_PLUGGED_USB, ChargeState.Full, usb = computer.copy(adb = true)))
+        assertEquals("USB Debugging · Charging", debugging.label)
+        assertEquals("USB Debugging", debugging.shortLabel)
+        assertEquals("USB Debugging · Fully Charged", label(BATTERY_PLUGGED_USB, ChargeState.Full, usb = computer.copy(adb = true)))
     }
 
     @Test
     fun theDebuggingSettingAloneDoesNotMeanADebuggingSession() {
         // Debugging switched on but the cable goes to a wall charger: no computer, so no debugging.
-        assertEquals("Charging (wall charger)", label(BATTERY_PLUGGED_AC, usb = noHost, adb = true))
+        assertEquals("Charging (Wall Charger)", label(BATTERY_PLUGGED_AC, usb = noHost, adb = true))
         // Connected to a computer with the adb function off (e.g. debugging revoked): charging only.
-        assertEquals("Charging over USB (computer)", label(BATTERY_PLUGGED_USB, usb = computer, adb = true))
+        assertEquals("Charging over USB (Computer)", label(BATTERY_PLUGGED_USB, usb = computer, adb = true))
     }
 
     @Test
     fun withoutTheUsbStateTheDebuggingSettingNamesTheComputer() {
-        assertEquals("USB debugging · Charging", label(BATTERY_PLUGGED_USB, usb = null, adb = true))
+        assertEquals("USB Debugging · Charging", label(BATTERY_PLUGGED_USB, usb = null, adb = true))
         assertEquals("Charging over USB", label(BATTERY_PLUGGED_USB, usb = null, adb = false))
-        assertEquals("Charging (wall charger)", label(BATTERY_PLUGGED_AC, usb = null, adb = true))
+        assertEquals("Charging (Wall Charger)", label(BATTERY_PLUGGED_AC, usb = null, adb = true))
     }
 
     @Test
     fun eachUsbModeIsNamed() {
-        assertEquals("File transfer · Charging", label(BATTERY_PLUGGED_USB, usb = computer.copy(mtp = true)))
-        assertEquals("Photo transfer · Charging", label(BATTERY_PLUGGED_USB, usb = computer.copy(ptp = true)))
-        assertEquals("USB tethering · Charging", label(BATTERY_PLUGGED_USB, usb = computer.copy(rndis = true)))
-        assertEquals("USB tethering · Charging", label(BATTERY_PLUGGED_USB, usb = computer.copy(ncm = true)))
+        assertEquals("File Transfer · Charging", label(BATTERY_PLUGGED_USB, usb = computer.copy(mtp = true)))
+        assertEquals("Photo Transfer · Charging", label(BATTERY_PLUGGED_USB, usb = computer.copy(ptp = true)))
+        assertEquals("USB Tethering · Charging", label(BATTERY_PLUGGED_USB, usb = computer.copy(rndis = true)))
+        assertEquals("USB Tethering · Charging", label(BATTERY_PLUGGED_USB, usb = computer.copy(ncm = true)))
         assertEquals("MIDI · Charging", label(BATTERY_PLUGGED_USB, usb = computer.copy(midi = true)))
         assertEquals("Webcam · Charging", label(BATTERY_PLUGGED_USB, usb = computer.copy(uvc = true)))
-        assertEquals("USB accessory · Charging", label(BATTERY_PLUGGED_USB, usb = computer.copy(accessory = true)))
-        assertEquals("USB audio · Charging", label(BATTERY_PLUGGED_USB, usb = computer.copy(audioSource = true)))
+        assertEquals("USB Accessory · Charging", label(BATTERY_PLUGGED_USB, usb = computer.copy(accessory = true)))
+        assertEquals("USB Audio · Charging", label(BATTERY_PLUGGED_USB, usb = computer.copy(audioSource = true)))
     }
 
     @Test
     fun aDataModeLeadsAndDebuggingFollows() {
         val both = status(BATTERY_PLUGGED_USB, usb = computer.copy(mtp = true, adb = true))!!
-        assertEquals("File transfer · USB debugging · Charging", both.label)
-        assertEquals("File transfer", both.shortLabel)
-        assertEquals("USB tethering", status(BATTERY_PLUGGED_USB, usb = computer.copy(rndis = true, adb = true))!!.shortLabel)
+        assertEquals("File Transfer · USB Debugging · Charging", both.label)
+        assertEquals("File Transfer", both.shortLabel)
+        assertEquals("USB Tethering", status(BATTERY_PLUGGED_USB, usb = computer.copy(rndis = true, adb = true))!!.shortLabel)
     }
 
     @Test
@@ -121,18 +121,18 @@ class ChargingStatusTest {
     @Test
     fun aPlainUsbChargerIsNamed() {
         assertEquals("Charging over USB", label(BATTERY_PLUGGED_USB))
-        assertEquals("Fully charged", label(BATTERY_PLUGGED_USB, ChargeState.Full))
-        assertEquals("Plugged in, not charging", label(BATTERY_PLUGGED_USB, ChargeState.PluggedNotCharging))
+        assertEquals("Fully Charged", label(BATTERY_PLUGGED_USB, ChargeState.Full))
+        assertEquals("Plugged In, Not Charging", label(BATTERY_PLUGGED_USB, ChargeState.PluggedNotCharging))
         assertEquals(Source.UsbCharger, status(BATTERY_PLUGGED_USB)!!.source)
     }
 
     @Test
     fun wirelessChargingIsNamed() {
         val wireless = status(BATTERY_PLUGGED_WIRELESS)!!
-        assertEquals("Wireless charging", wireless.label)
-        assertEquals("Wireless charging", wireless.shortLabel)
-        assertEquals("Fully charged (wireless)", label(BATTERY_PLUGGED_WIRELESS, ChargeState.Full))
-        assertEquals("On wireless charger, not charging", label(BATTERY_PLUGGED_WIRELESS, ChargeState.PluggedNotCharging))
+        assertEquals("Wireless Charging", wireless.label)
+        assertEquals("Wireless Charging", wireless.shortLabel)
+        assertEquals("Fully Charged (Wireless)", label(BATTERY_PLUGGED_WIRELESS, ChargeState.Full))
+        assertEquals("On Wireless Charger, Not Charging", label(BATTERY_PLUGGED_WIRELESS, ChargeState.PluggedNotCharging))
         // Wireless wins even if a stale USB host flag is still set.
         assertEquals(Source.Wireless, status(BATTERY_PLUGGED_WIRELESS, usb = computer)!!.source)
     }
@@ -142,33 +142,33 @@ class ChargingStatusTest {
         val dock = status(BATTERY_PLUGGED_DOCK)!!
         assertEquals("Docked · Charging", dock.label)
         assertEquals("Docked", dock.shortLabel)
-        assertEquals("Docked · Fully charged", label(BATTERY_PLUGGED_DOCK, ChargeState.Full))
-        assertEquals("Docked, not charging", label(BATTERY_PLUGGED_DOCK, ChargeState.PluggedNotCharging))
+        assertEquals("Docked · Fully Charged", label(BATTERY_PLUGGED_DOCK, ChargeState.Full))
+        assertEquals("Docked, Not Charging", label(BATTERY_PLUGGED_DOCK, ChargeState.PluggedNotCharging))
         assertEquals("Docked", label(BATTERY_PLUGGED_DOCK, ChargeState.PluggedUnknown))
     }
 
     @Test
     fun anUnknownPlugTypeStillSaysWhatTheChargerIsDoing() {
         assertEquals("Charging", label(0x40))
-        assertEquals("Fully charged", label(0x40, ChargeState.Full))
-        assertEquals("Plugged in, not charging", label(0x40, ChargeState.PluggedNotCharging))
+        assertEquals("Fully Charged", label(0x40, ChargeState.Full))
+        assertEquals("Plugged In, Not Charging", label(0x40, ChargeState.PluggedNotCharging))
     }
 
     @Test
     fun theChargingStateExplainsAPauseOrSlowdown() {
-        assertEquals("Plugged in, paused to protect battery",
+        assertEquals("Plugged In, Paused to Protect Battery",
             label(BATTERY_PLUGGED_AC, ChargeState.PluggedNotCharging, chargingState = ChargingStatus.CHARGING_STATE_LONG_LIFE))
-        assertEquals("Plugged in, paused by adaptive charging",
+        assertEquals("Plugged In, Paused by Adaptive Charging",
             label(BATTERY_PLUGGED_AC, ChargeState.PluggedNotCharging, chargingState = ChargingStatus.CHARGING_STATE_ADAPTIVE))
-        assertEquals("Plugged in, paused, too warm",
+        assertEquals("Plugged In, Paused, Too Warm",
             label(BATTERY_PLUGGED_AC, ChargeState.PluggedNotCharging, chargingState = ChargingStatus.CHARGING_STATE_TOO_HOT))
-        assertEquals("Charging slowly, too cold (wall charger)",
+        assertEquals("Charging Slowly, Too Cold (Wall Charger)",
             label(BATTERY_PLUGGED_AC, chargingState = ChargingStatus.CHARGING_STATE_TOO_COLD))
-        assertEquals("Adaptive charging (wall charger)",
+        assertEquals("Adaptive Charging (Wall Charger)",
             label(BATTERY_PLUGGED_AC, chargingState = ChargingStatus.CHARGING_STATE_ADAPTIVE, fast = true))
-        assertEquals("Charging optimized (computer)",
+        assertEquals("Charging Optimized (Computer)",
             label(BATTERY_PLUGGED_USB, usb = computer, chargingState = ChargingStatus.CHARGING_STATE_LONG_LIFE))
-        assertEquals("Paused to protect battery",
+        assertEquals("Paused to Protect Battery",
             status(BATTERY_PLUGGED_AC, ChargeState.PluggedNotCharging, chargingState = ChargingStatus.CHARGING_STATE_LONG_LIFE)!!.shortLabel)
     }
 

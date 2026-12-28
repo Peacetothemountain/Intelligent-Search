@@ -86,8 +86,8 @@ internal fun WidgetAppearanceTab(
     SegmentedSettingsCard {
         item {
             SettingsRowToggle(
-                title = "Show G icon",
-                subtitle = "Show the Google logo on the search bar widget",
+                title = "Display G Icon",
+                subtitle = "Show Google Logo on Search Bar Widget.",
                 icon = null,
                 customIcon = {
                     Image(
@@ -105,7 +105,7 @@ internal fun WidgetAppearanceTab(
             item {
                 SettingsRowToggle(
                     title = "Doodles",
-                    subtitle = "Show mini doodles around the G icon for holidays and special events",
+                    subtitle = "Show Mini Doodles Around the G Icon for Holidays and Special Events.",
                     icon = DoodleBrushIcon,
                     isChecked = localShowDoodles,
                     onCheckedChange = {
@@ -124,7 +124,7 @@ internal fun WidgetAppearanceTab(
         // Taps on each option, so every tap, the chosen option's included, replays that icon's animation.
         val actionTaps = remember { mutableStateMapOf<String, Int>() }
         // Connected Material 3 1.5 expressive group inside the card: 2dp inner gaps, soft outer corners, active pill.
-        SettingsCard(lit = false, title = "Widget action icon") {
+        SettingsCard(lit = false, title = "Widget Action Icon") {
             ShellSelector(
                 options = MATERIAL_CIRCLE_ACTION_OPTIONS,
                 selected = MATERIAL_CIRCLE_ACTION_OPTIONS.firstOrNull { it.first == currentAction } ?: MATERIAL_CIRCLE_ACTION_OPTIONS.first(),
@@ -191,7 +191,7 @@ internal fun WidgetAppearanceTab(
     }
 
     // G Icon Row with Custom G Icon button right beside Accented G Icon
-    SettingsCard(lit = false, title = "G icon style") {
+    SettingsCard(lit = false, title = "G Icon Style") {
         ShellSelector(
             options = G_ICON_STYLE_OPTIONS,
             selected = localMaterialGIconTheme,
@@ -236,9 +236,9 @@ private fun WidgetBarShapeSection(fields: WidgetDraftFields, isMaterialDesign: B
     val maxCorner = com.pixel.intelligentsearch.feature.widget.WidgetBarShape.maxCornerRadius(isMaterialDesign)
     // The widget draws outlines and corners in whole steps (WidgetBarShape.STEP), so the sliders move in them too.
     val step = com.pixel.intelligentsearch.feature.widget.WidgetBarShape.STEP
-    SettingsCard(lit = false, title = "Bar shape") {
+    SettingsCard(lit = false, title = "Bar Shape") {
         SettingsSliderRow(
-            title = "Outline thickness",
+            title = "Outline Thickness",
             value = outline.toFloat(),
             onValueChange = { outline = kotlin.math.round(it).toInt() },
             valueRange = 0f..com.pixel.intelligentsearch.core.data.widget.MAX_OUTLINE_THICKNESS.toFloat(),
@@ -249,7 +249,7 @@ private fun WidgetBarShapeSection(fields: WidgetDraftFields, isMaterialDesign: B
             valueText = { v -> if (kotlin.math.round(v).toInt() == 0) "None" else "${kotlin.math.round(v).toInt()} dp" }
         )
         SettingsSliderRow(
-            title = "Corner radius",
+            title = "Corner Radius",
             value = corner.coerceAtMost(maxCorner).toFloat(),
             onValueChange = { corner = kotlin.math.round(it).toInt() },
             valueRange = 0f..maxCorner.toFloat(),
@@ -257,15 +257,15 @@ private fun WidgetBarShapeSection(fields: WidgetDraftFields, isMaterialDesign: B
             icon = Symbols.Outlined.RoundedCorner,
             showDivider = false,
             onReset = { corner = design.cornerRadiusKey.default },
-            valueText = { v -> kotlin.math.round(v).toInt().let { if (it >= maxCorner) "Fully round" else "$it dp" } }
+            valueText = { v -> kotlin.math.round(v).toInt().let { if (it >= maxCorner) "Fully Round" else "$it dp" } }
         )
     }
 }
 
 /** The subtext under each of the Material design's subtheme pills. */
 internal fun subthemeSubtext(option: String): String? = when (option) {
-    "Material" -> "Your wallpaper's colors"
-    "Custom" -> "Your own colors"
+    "Material" -> "Your Wallpaper's Colors"
+    "Custom" -> "Your Own Colors"
     else -> null
 }
 

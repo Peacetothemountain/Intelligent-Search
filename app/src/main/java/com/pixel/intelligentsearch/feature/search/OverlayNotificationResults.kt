@@ -254,7 +254,7 @@ internal fun NotificationsHeader(
                     modifier = Modifier.size(15.dp)
                 )
                 Text(
-                    text = "Clear dismissed",
+                    text = "Clear Dismissed",
                     color = MaterialTheme.colorScheme.error,
                     fontSize = 12.sp,
                     fontFamily = GoogleSansFlex,

@@ -373,7 +373,7 @@ class LiveAnswerEngine internal constructor(
         const val MISS_TTL_MS = 2L * 60 * 1000
         const val FORECAST_TTL_MS = 15L * 60 * 1000
         const val PLACE_TTL_MS = 30L * 24 * 60 * 60 * 1000
-        const val YOUR_LOCATION = "Your location"
+        const val YOUR_LOCATION = "Your Location"
         private const val ENGLISH = "en"
 
         private val diskPurgeExecutor: Executor = Dispatchers.IO.asExecutor()

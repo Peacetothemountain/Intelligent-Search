@@ -352,7 +352,6 @@ internal fun AiAnswerCard(
                         )
                     }
                 }
-                if (state.sources.isNotEmpty() && state.done) SourcesLine(state.sources, onOpenUrl)
                 if (state.truncated) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -438,7 +437,7 @@ private fun EarlierTurns(earlier: List<com.pixel.intelligentsearch.core.ai.AiTur
             Text(
                 text = remember(turn.answer, scheme.surfaceContainerHighest) {
                     buildAnnotatedString {
-                        parseMarkdownBlocks(turn.answer.replace(CITED_PAGE, "")).filterIsInstance<MarkdownBlock.TextBlock>().forEachIndexed { at, block ->
+                        parseMarkdownBlocks(turn.answer).filterIsInstance<MarkdownBlock.TextBlock>().forEachIndexed { at, block ->
                             if (at > 0) append('\n')
                             append(renderMarkdownTextBlock(block, scheme.surfaceContainerHighest).text)
                         }
@@ -458,38 +457,6 @@ private fun EarlierTurns(earlier: List<com.pixel.intelligentsearch.core.ai.AiTur
         }
     }
 }
-
-/** The number linking a claim to its page (" [1](https://…)"), which is no use where links can't be tapped. */
-private val CITED_PAGE = Regex(" \\[\\d+]\\([^)]*\\)")
-
-/** The pages an answer used, by site, each opening in the browser. */
-@Composable
-private fun SourcesLine(sources: List<com.pixel.intelligentsearch.core.ai.AiSource>, onOpenUrl: ((String) -> Unit)?) {
-    val scheme = MaterialTheme.colorScheme
-    val line = remember(sources, scheme.primary, onOpenUrl) {
-        buildAnnotatedString {
-            append("Sources: ")
-            sources.distinctBy { it.site }.take(MAX_SOURCES_SHOWN).forEachIndexed { index, source ->
-                if (index > 0) append(", ")
-                val style = TextLinkStyles(SpanStyle(color = scheme.primary, textDecoration = TextDecoration.Underline))
-                pushLink(
-                    if (onOpenUrl != null) LinkAnnotation.Clickable(source.url, style) { onOpenUrl(source.url) }
-                    else LinkAnnotation.Url(source.url, style)
-                )
-                append(source.site)
-                pop()
-            }
-        }
-    }
-    Text(
-        text = line,
-        style = MaterialTheme.typography.bodyMedium,
-        color = scheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 8.dp)
-    )
-}
-
-private const val MAX_SOURCES_SHOWN = 5
 
 @Composable
 private fun AiThinkingRow(text: String) {

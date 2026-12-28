@@ -147,7 +147,6 @@ internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
     }
     val keyState = keyStates[provider] ?: AiKeyVault.KeyState.ABSENT
     var onPhone by rememberSetting(SettingsManager.AI_ON_PHONE)
-    var webLookup by rememberSetting(SettingsManager.AI_WEB_LOOKUP)
     val phone = rememberPhoneAiState()
     val phoneAnswers = onPhone && phone.readiness == PhoneAi.Readiness.READY
 
@@ -326,18 +325,6 @@ internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
                             )
                         }
                         item {
-                            SettingsRowToggle(
-                                title = "Look Things Up on the Web",
-                                subtitle = if (provider.looksUpWeb) WEB_LOOKUP_SUBTITLE else WEB_LOOKUP_UNAVAILABLE_SUBTITLE,
-                                subtitleCandidates = listOf(WEB_LOOKUP_SUBTITLE, WEB_LOOKUP_UNAVAILABLE_SUBTITLE),
-                                icon = Symbols.Outlined.TravelExplore,
-                                isChecked = webLookup && provider.looksUpWeb,
-                                onCheckedChange = { if (provider.looksUpWeb) webLookup = it },
-                                enabled = provider.looksUpWeb,
-                                showDivider = false
-                            )
-                        }
-                        item {
                             // What is sent, and where: information only, so a row without a chevron.
                             SettingsInfoRow(
                                 title = "Privacy",
@@ -381,11 +368,6 @@ private const val DEFAULT_AI_ANSWERS_SUBTITLE =
 
 private const val ON_PHONE_AI_ANSWERS_SUBTITLE =
     "Questions Ending in ? or Starting with Ask Are Answered on This Phone."
-
-private const val WEB_LOOKUP_SUBTITLE =
-    "Checks the Web When Needed and Links Sources. Your Provider Charges About 1¢ a Search."
-
-private const val WEB_LOOKUP_UNAVAILABLE_SUBTITLE = "Works with Claude and ChatGPT."
 
 private const val PHONE_AI_READY_SUBTITLE =
     "No Key Needed. Answers Questions and Requests in Your Words on This Phone; Google Gets Usage Stats."

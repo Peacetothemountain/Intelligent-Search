@@ -76,9 +76,7 @@ sealed interface AiAnswerState {
         val done: Boolean = false,
         val truncated: Boolean = false,
         override val earlier: List<AiTurn> = emptyList(),
-        override val onPhone: Boolean = false,
-        /** The web pages it used, each once, in the order it cites them. */
-        val sources: List<AiSource> = emptyList()
+        override val onPhone: Boolean = false
     ) : AiAnswerState
     data class Failed(
         override val provider: AiProvider,
@@ -200,9 +198,6 @@ class AiAnswers internal constructor(
         val choice = AiChoices.choiceFor(settings, provider)
         val emitLock = Any()
         val text = StringBuilder()
-        // The web pages cited so far, and the numbers of those the words now arriving stand on.
-        val sources = mutableListOf<AiSource>()
-        val citedHere = linkedSetOf<Int>()
         var truncated = false
         var finished = false
         var refused = false
@@ -236,11 +231,11 @@ class AiAnswers internal constructor(
             retryableSocketFailure = false
             synchronized(emitLock) { streamActive = true }
             return try {
-                val request = AiRequests.build(provider, choice.model, key, question, choice.reasoning, fast, earlier, choice.web)
+                val request = AiRequests.build(provider, choice.model, key, question, choice.reasoning, fast, earlier)
                 // Typing on cancels this flow; that cancels the call, which closes the connection mid-stream.
                 withHttpsCall { call ->
                     transport.post(request, call) { line ->
-                        for (event in AiRequests.parseLine(provider, line, choice.web)) {
+                        for (event in AiRequests.parseLine(provider, line)) {
                             when (event) {
                                 is AiEvent.Text -> {
                                     var shouldScheduleFlush = false
@@ -276,25 +271,6 @@ class AiAnswers internal constructor(
                                         }
                                         if (!keep) scheduled.cancel()
                                     }
-                                }
-                                is AiEvent.Cited -> {
-                                    var at = sources.indexOfFirst { it.url == event.source.url }
-                                    if (at < 0) {
-                                        sources += event.source
-                                        at = sources.lastIndex
-                                    }
-                                    citedHere += at + 1
-                                }
-                                AiEvent.CitedWordsEnd -> {
-                                    // Each claim links to the page it came from, as the provider's terms ask.
-                                    if (citedHere.isNotEmpty() && text.isNotEmpty()) synchronized(emitLock) {
-                                        // The number sits against the words it cites, before any space they end in.
-                                        val spaceAfter = text.takeLastWhile { it == ' ' }.toString()
-                                        text.setLength(text.length - spaceAfter.length)
-                                        citedHere.forEach { n -> text.append(" [").append(n).append("](").append(sources[n - 1].url.linkSafe()).append(')') }
-                                        text.append(spaceAfter)
-                                    }
-                                    citedHere.clear()
                                 }
                                 AiEvent.Finished -> finished = true
                                 AiEvent.Truncated -> {
@@ -388,9 +364,7 @@ class AiAnswers internal constructor(
             if (refused) AiAnswerState.Failed(provider, question, AiProblem.REFUSED, earlier)
             else if (failed != null && text.isEmpty()) AiAnswerState.Failed(provider, question, failed, earlier)
             else if (text.isEmpty()) AiAnswerState.Failed(provider, question, AiProblem.PROVIDER, earlier)
-            else AiAnswerState.Answer(
-                provider, question, text.toString(), done = true, truncated = truncated, earlier = earlier, sources = sources.toList()
-            )
+            else AiAnswerState.Answer(provider, question, text.toString(), done = true, truncated = truncated, earlier = earlier)
         )
     }.flowOn(Dispatchers.IO)
 
@@ -446,9 +420,6 @@ class AiAnswers internal constructor(
         private fun isTransientOverload(code: Int): Boolean = code == 502 || code == 503 || code == 529
 
         const val MAX_QUESTION_LENGTH = 500
-
-        /** An address as a Markdown link holds it: a closing bracket in it would end the link early. */
-        private fun String.linkSafe(): String = replace("(", "%28").replace(")", "%29")
 
         /** Whether [response] refused the key, billing balance, or model, which asking again at another speed can't change. */
         private fun refusesKeyOrModel(response: HttpsResponse): Boolean = when (response.code) {

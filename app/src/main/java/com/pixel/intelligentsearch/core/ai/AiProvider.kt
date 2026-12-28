@@ -96,9 +96,6 @@ enum class AiProvider(
 
     val models: List<String> = specs.map { it.id }
 
-    /** Whether it can look an answer up on the web here. Google's terms ask for its own search box under each answer. */
-    val looksUpWeb: Boolean get() = this != GEMINI
-
     val defaultModel: String = models.first()
 
     /** [stored] if it is one of this provider's models, otherwise the default (a blank or stale choice). */

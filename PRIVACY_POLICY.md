@@ -1,7 +1,7 @@
 # Privacy Policy & Privacy Governance
 
 **Effective Date:** November 11, 2026  
-**Last Updated:** December 27, 2026  
+**Last Updated:** December 28, 2026  
 **Application:** Intelligent Search (`com.pixel.intelligentsearch`)  
 **Developer / Publisher:** NG Designs  
 **Contact:** [support.ngdesigns@gmail.com](mailto:support.ngdesigns@gmail.com)  
@@ -129,7 +129,6 @@ When you execute a web search or request live autocomplete suggestions:
 
 **AI Answers** (optional, off by default, intended for adults 18 and older) send a question to an AI provider with **your own API key**:
 * **Only when you tap Ask, only that question**: with **Settings -> Web Search -> AI Answers** on and your key saved, a search ending with "?" or starting with "ask" shows an **Ask** row. Nothing is sent as you type. Only when you tap Ask is that one question (without the word "ask") sent over HTTPS, with fixed instructions to answer briefly, to the provider you chose; no other searches, contacts, files, account or device details go with it. If you ask a follow-up on the answer card, the earlier questions and answers in that conversation are sent with it; conversations are not saved and end when you search for something else. If you saved API keys for more than one provider and the chosen provider fails with a temporary provider error, timeout, or quota limit, Search's AI Answers card may automatically try another provider whose key you saved (it never switches providers after a safety refusal).
-* **Look Things Up on the Web** (off by default; Claude and OpenAI only): with this on, your AI provider may search the web to answer your question, and the answer links its sources. The provider runs those searches under its own terms; the app sends it nothing more than the question and conversation above.
 * **Use This Phone's AI** (off by default; only on phones that have Gemini Nano): questions are answered on your phone by Google's Gemini Nano, with no API key, and are not sent to an AI provider. They go to a provider only if you tap that provider's name on the answer card. With it on, a request typed in your own words, such as "don't let me forget the dentist tomorrow at 3pm", is also read on your phone to offer the matching action; nothing happens until you tap it. Google ML Kit runs the model and sends Google usage and performance statistics, such as your phone model, app version, and how long an answer took, but not your questions, requests, or answers ([what ML Kit collects](https://developers.google.com/ml-kit/android-data-disclosure)). Turning it on may download the model from Google.
 * **Providers, endpoints, and applicable terms**:
   * **Anthropic Claude** (`api.anthropic.com`): [Anthropic Commercial Terms](https://www.anthropic.com/legal/commercial-terms), [Anthropic Usage Policy](https://www.anthropic.com/legal/aup), and [Anthropic Privacy Policy](https://www.anthropic.com/legal/privacy). Use a standard Claude API key from `platform.claude.com` (consumer Claude subscription OAuth tokens and admin keys are rejected).

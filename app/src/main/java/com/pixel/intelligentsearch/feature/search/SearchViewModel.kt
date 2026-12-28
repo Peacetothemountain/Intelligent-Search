@@ -2369,7 +2369,7 @@ class SearchViewModel @Inject constructor(
             val last = current.earlier.last()
             val before = com.pixel.intelligentsearch.core.ai.AiAnswerState.Answer(
                 current.provider, last.question, last.answer, done = true, earlier = current.earlier.dropLast(1),
-                onPhone = current.onPhone, sources = last.sources
+                onPhone = current.onPhone
             )
             _aiAnswerState.value = before
             _uiState.update { if (it.query == query) it.copy(aiAnswer = before) else it }
@@ -2406,7 +2406,7 @@ class SearchViewModel @Inject constructor(
         if (!current.done || text.isBlank()) return
         streamAi(
             _uiState.value.query, text,
-            current.earlier + com.pixel.intelligentsearch.core.ai.AiTurn(current.question, current.text, current.sources),
+            current.earlier + com.pixel.intelligentsearch.core.ai.AiTurn(current.question, current.text),
             // The conversation goes on where it began: with the provider that answered, or on the phone.
             answeredBy = current.provider.takeUnless { current.onPhone }
         )

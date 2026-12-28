@@ -303,8 +303,6 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
          * app has no phrase for. Only counts while [AI_ANSWERS_ENABLED] is on, and on phones that have one.
          */
         val AI_ON_PHONE = BooleanSetting("ai.answers.on_phone", false)
-        /** The provider may search the web for an answer that needs it; providers charge the user's key for each search. */
-        val AI_WEB_LOOKUP = BooleanSetting("ai.answers.web_lookup", false)
 
         // Each search bar widget design's outline and corners, kept per design like the rest of its customization
         // (WidgetSettingsStore reads and writes them).
@@ -380,7 +378,7 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
             WIDGET_SYSTEM_OUTLINE_THICKNESS, WIDGET_MATERIAL_OUTLINE_THICKNESS,
             WIDGET_SYSTEM_CORNER_RADIUS, WIDGET_MATERIAL_CORNER_RADIUS, WIDGET_ACTIVE_PROFILE,
             AI_ANSWERS_ENABLED, AI_PROVIDER, AI_MODEL, AI_MODELS, AI_REASONING, AI_FAST_MODELS, AI_FAVORITE_MODELS,
-            AI_ON_PHONE, AI_WEB_LOOKUP,
+            AI_ON_PHONE,
             NOTIFICATION_SHORTCUT, FLOATING_SEARCH_BUTTON, FLOATING_BUTTON_EDGE, FLOATING_BUTTON_POSITION, GALLERY_LOOKS,
             GALLERY_HINTS, GALLERY_HINT_TURNS, RECALL_DISMISSED_NOTIFICATIONS
         ) + FILES_OPEN_WITH.values + WIDGET_PROFILE_DESIGNS + WIDGET_PROFILE_SAVED_DESIGNS
@@ -441,6 +439,8 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
             "dictionary_answers", "weather_answers", REMOVED_WEATHER_USE_DEVICE_LOCATION,
             // Contact actions always show with contact search; file search covers every file type.
             "contact_actions", "search.files.excluded_types",
+            // AI Answers' web lookup, removed.
+            "ai.answers.web_lookup",
             // Enter Key Action, removed: Enter opens the top result.
             "enter_key_action",
             // The Calendar, Notifications and Android Settings switches: each source follows Android's own permission

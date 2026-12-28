@@ -9,8 +9,8 @@ import com.pixel.intelligentsearch.core.data.SettingsManager
  * (a restored backup, a model since removed) are ignored, never sent.
  */
 
-/** What one question is asked with: the [model], how long it reasons, whether in fast mode, and whether it may search the web. */
-data class AiChoice(val model: String, val reasoning: AiReasoning, val fast: Boolean, val web: Boolean = false)
+/** What one question is asked with: the [model], how long it reasons, and whether in fast mode. */
+data class AiChoice(val model: String, val reasoning: AiReasoning, val fast: Boolean)
 
 /**
  * The model [this] provider asks: the one chosen for it; else [legacy], the single choice kept before choices were
@@ -46,8 +46,7 @@ object AiChoices {
         return AiChoice(
             model.id,
             model.reasoningFrom(settings[SettingsManager.AI_REASONING]),
-            model.fastFrom(settings[SettingsManager.AI_FAST_MODELS]),
-            web = provider.looksUpWeb && settings[SettingsManager.AI_WEB_LOOKUP]
+            model.fastFrom(settings[SettingsManager.AI_FAST_MODELS])
         )
     }
 }

@@ -262,11 +262,11 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "ai_answers",
             title = "AI Answers",
-            subtitle = "Use Your Own Gemini, Claude or OpenAI API Key for Inline Answers.",
+            subtitle = "Use Your Own Claude, OpenAI or Gemini API Key, or Phone AI if Available.",
             section = "Search Sources › Web",
             route = Route.AiAnswers,
             icon = Symbols.Outlined.AutoAwesome,
-            synonyms = listOf("gemini", "openai", "claude", "llm", "api key", "ai", "assistant", "chat")
+            synonyms = listOf("gemini", "openai", "claude", "llm", "api key", "ai", "assistant", "chat", "gemini nano", "on device", "on this phone", "web lookup", "follow up")
         ),
 
         // Contacts and Files

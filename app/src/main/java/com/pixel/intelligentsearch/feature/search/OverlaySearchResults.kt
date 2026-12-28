@@ -405,6 +405,9 @@ private fun ResultRows(s: OverlayScope) {
                     }
                 }
             }
+            if (uiState.fileSearchCameUpEmpty()) {
+                resultRow(key = "choose_folder", contentType = "direct_action") { ChooseFolderRow(s) }
+            }
         }
 
         val compoundModeRequest = uiState.compoundModeRequest
@@ -584,7 +587,12 @@ private fun ResultRows(s: OverlayScope) {
             }
         } else if (aiOffer != null && question != null) {
             resultRow(key = ResultListKeys.ASK_AI, contentType = "direct_action") {
-                AskAiRow(aiOffer, question, modifier = Modifier.keyboardHighlight(s, ResultListKeys.ASK_AI, DirectActionRowShape)) {
+                AskAiRow(
+                    aiOffer,
+                    question,
+                    modifier = Modifier.keyboardHighlight(s, ResultListKeys.ASK_AI, DirectActionRowShape),
+                    onPhone = rememberAnswersOnPhone()
+                ) {
                     focusManager.clearFocus(force = true)
                     keyboardController?.hide()
                     viewModel.askAi()
@@ -1023,6 +1031,9 @@ private fun ResultRows(s: OverlayScope) {
                 "files" -> {
                     val isFilesEnabled = settingsState.searchFiles
                     val fileTypeFilter = uiState.fileTypeFilter
+                    if (!isFilesEnabled && scoped == null && namesDocumentBeforeSetup(uiState.query, s.prefs)) {
+                        resultRow(key = "choose_folder", contentType = "direct_action") { ChooseFolderRow(s) }
+                    }
                     // A type named in the query shows its chip even before (or without) any file of that type.
                     if (isFilesEnabled && (displayFiles.isNotEmpty() || fileTypeFilter != null)) {
                         resultRow(key = "files_header", contentType = "section_label") { OverlaySectionLabel("Files") }
@@ -1034,6 +1045,9 @@ private fun ResultRows(s: OverlayScope) {
                                     highlight = Modifier.keyboardHighlight(s, ResultListKeys.FILE_TYPE_FILTER, FileTypeFilterChipShape)
                                 )
                             }
+                        }
+                        if (uiState.fileSearchCameUpEmpty()) {
+                            resultRow(key = "choose_folder", contentType = "direct_action") { ChooseFolderRow(s) }
                         }
                         val count = displayFiles.size
                         displayFiles.forEachIndexed { index, file ->
@@ -1234,6 +1248,7 @@ internal fun AiAnswerSlot(
             onCancel = s.viewModel::cancelAi,
             onTryFallback = s.viewModel::askAiWithProvider,
             onOpenUrl = s.openWebAddress,
+            onFollowUp = s.viewModel::askAiFollowUp,
             onContinue = { onOpenAssistant(currentAnswer) }
         )
     }

@@ -36,6 +36,8 @@ interface AppEntryPoint {
     fun liveAnswerEngine(): com.pixel.intelligentsearch.core.answers.LiveAnswerEngine
     /** AI Answers' Keystore-encrypted API keys, for its settings page. */
     fun aiKeyVault(): com.pixel.intelligentsearch.core.security.AiKeyVault
+    /** The phone's own AI, for the same page. */
+    fun phoneAi(): com.pixel.intelligentsearch.core.ai.PhoneAi
 
     @ApplicationScope
     fun applicationScope(): CoroutineScope

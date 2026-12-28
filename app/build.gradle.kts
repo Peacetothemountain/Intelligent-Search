@@ -270,6 +270,7 @@ dependencies {
 
   // Reads text inside chosen images; Google Play services holds the model, so it adds no native library or model here.
   implementation(libs.mlkit.text.recognition)
+  implementation(libs.mlkit.genai.prompt)
 
   // Graphics Shapes for Material Morph Animations
   implementation(libs.androidx.graphics.shapes)

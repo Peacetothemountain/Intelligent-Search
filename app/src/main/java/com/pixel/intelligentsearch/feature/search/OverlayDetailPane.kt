@@ -515,8 +515,9 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
         }
         is NavTarget.AskAi -> {
             DetailSymbol(Symbols.Outlined.AutoAwesome)
-            DetailTitle(target.question, "Ask ${target.provider.displayName}")
-            DetailActions { DetailAction("Ask ${target.provider.displayName}", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
+            val ask = if (rememberAnswersOnPhone()) "Ask on This Phone" else "Ask ${target.provider.displayName}"
+            DetailTitle(target.question, ask)
+            DetailActions { DetailAction(ask, Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
         }
         is NavTarget.RemoveFileTypeFilter -> {
             DetailSymbol(fileTypeIcon(target.group))

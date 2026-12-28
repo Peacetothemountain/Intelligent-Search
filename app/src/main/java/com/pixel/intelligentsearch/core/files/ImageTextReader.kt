@@ -9,7 +9,6 @@ import androidx.core.net.toUri
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.android.gms.tasks.Task
-import com.google.mlkit.common.MlKit
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
@@ -17,6 +16,7 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.pixel.intelligentsearch.core.data.FileItem
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.get
+import com.pixel.intelligentsearch.core.util.MlKitStart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -43,8 +43,6 @@ object ImageTextReader {
     private const val DOWNLOAD_WAIT_MS = 120_000L
     private const val DOWNLOAD_CHECK_MS = 3_000L
     private const val MAX_CHARS = 20_000
-
-    private var started = false
 
     enum class Readiness { READY, DOWNLOADING, UNAVAILABLE }
 
@@ -121,13 +119,7 @@ object ImageTextReader {
     }
 
     private fun createRecognizer(context: Context): TextRecognizer {
-        // MlKit.initialize refuses a second call in the same process.
-        synchronized(this) {
-            if (!started) {
-                MlKit.initialize(context.applicationContext)
-                started = true
-            }
-        }
+        MlKitStart.ensure(context)
         return TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
 

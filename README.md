@@ -98,7 +98,7 @@
         <li>Full calculator with an in-app Expressive Calculator Keypad (<code>123</code> / <code>ABC</code>), percentages, bitwise math, and number bases.</li>
         <li>Units, live ECB currency rates, dates, time zones, dictionary definitions, weather, and Wikipedia summaries.</li>
         <li>Plain-language actions: timers, labeled alarms, reminders, calendar events, multi-messenger messages, calls, and directions.</li>
-        <li>Optional streaming AI Answers with your own provider key and Markdown code blocks: nothing is sent until you tap Ask.</li>
+        <li>Optional AI Answers with follow-ups using your own provider key, or built-in AI on supported phones. Nothing is sent until you tap Ask.</li>
       </ul>
     </td>
   </tr>

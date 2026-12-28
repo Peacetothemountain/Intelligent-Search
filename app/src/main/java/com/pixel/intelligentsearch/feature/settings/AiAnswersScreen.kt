@@ -30,6 +30,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.ai.AiProvider
 import com.pixel.intelligentsearch.core.ai.AiReasoning
+import com.pixel.intelligentsearch.core.ai.PhoneAi
 import com.pixel.intelligentsearch.core.ai.chosenModel
 import com.pixel.intelligentsearch.core.ai.fastFrom
 import com.pixel.intelligentsearch.core.ai.favoritesFirst
@@ -73,6 +75,7 @@ import com.pixel.intelligentsearch.core.ui.aiProviderPillColor
 import com.pixel.intelligentsearch.core.ui.secretForAccessibility
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.di.appEntryPoint
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -143,11 +146,16 @@ internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
         value = loaded
     }
     val keyState = keyStates[provider] ?: AiKeyVault.KeyState.ABSENT
+    var onPhone by rememberSetting(SettingsManager.AI_ON_PHONE)
+    var webLookup by rememberSetting(SettingsManager.AI_WEB_LOOKUP)
+    val phone = rememberPhoneAiState()
+    val phoneAnswers = onPhone && phone.readiness == PhoneAi.Readiness.READY
 
     val toggleSubtitles = remember(block) {
         buildList {
             block?.let { add(NetworkPolicy.blockSubtitle(it)) }
             add(DEFAULT_AI_ANSWERS_SUBTITLE)
+            add(ON_PHONE_AI_ANSWERS_SUBTITLE)
             add(UNREADABLE_KEY_TOGGLE_SUBTITLE)
             AiProvider.entries.forEach { add(missingKeySubtitle(it)) }
         }
@@ -189,6 +197,7 @@ internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
                             subtitle = block?.let(NetworkPolicy::blockSubtitle)
                                 // On but with nothing usable to ask with: say why, rather than leave Ask broken silently.
                                 ?: when {
+                                    enabled && phoneAnswers -> ON_PHONE_AI_ANSWERS_SUBTITLE
                                     enabled && keyState == AiKeyVault.KeyState.UNREADABLE -> UNREADABLE_KEY_TOGGLE_SUBTITLE
                                     enabled && keyState == AiKeyVault.KeyState.ABSENT -> missingKeySubtitle(provider)
                                     else -> DEFAULT_AI_ANSWERS_SUBTITLE
@@ -196,10 +205,33 @@ internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
                             subtitleCandidates = toggleSubtitles,
                             icon = Symbols.Outlined.AutoAwesome,
                             isChecked = enabled && block == null,
-                            onCheckedChange = { if (block == null) enabled = it },
+                            onCheckedChange = {
+                                if (block == null) {
+                                    enabled = it
+                                    // With no key to ask with, the phone's own AI answers from the start where it is ready.
+                                    if (it && phone.readiness == PhoneAi.Readiness.READY && keyStates.values.none { key -> key == AiKeyVault.KeyState.VALID }) {
+                                        onPhone = true
+                                    }
+                                }
+                            },
                             enabled = block == null,
                             showDivider = false
                         )
+                        if (phone.readiness != PhoneAi.Readiness.UNSUPPORTED) {
+                            SettingsRowToggle(
+                                title = "Use This Phone's AI",
+                                subtitle = phoneAiSubtitle(phone),
+                                subtitleCandidates = PHONE_AI_SUBTITLES,
+                                icon = Symbols.Outlined.Memory,
+                                isChecked = onPhone && phone.readiness == PhoneAi.Readiness.READY,
+                                onCheckedChange = { on ->
+                                    if (on && phone.readiness == PhoneAi.Readiness.NEEDS_DOWNLOAD) phone.download { onPhone = true }
+                                    else if (phone.readiness == PhoneAi.Readiness.READY) onPhone = on
+                                },
+                                enabled = enabled && block == null && phone.readiness != PhoneAi.Readiness.DOWNLOADING,
+                                showDivider = false
+                            )
+                        }
                     }
 
                     SettingsSectionHeader("Provider and Key")
@@ -294,6 +326,18 @@ internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
                             )
                         }
                         item {
+                            SettingsRowToggle(
+                                title = "Look Things Up on the Web",
+                                subtitle = if (provider.looksUpWeb) WEB_LOOKUP_SUBTITLE else WEB_LOOKUP_UNAVAILABLE_SUBTITLE,
+                                subtitleCandidates = listOf(WEB_LOOKUP_SUBTITLE, WEB_LOOKUP_UNAVAILABLE_SUBTITLE),
+                                icon = Symbols.Outlined.TravelExplore,
+                                isChecked = webLookup && provider.looksUpWeb,
+                                onCheckedChange = { if (provider.looksUpWeb) webLookup = it },
+                                enabled = provider.looksUpWeb,
+                                showDivider = false
+                            )
+                        }
+                        item {
                             // What is sent, and where: information only, so a row without a chevron.
                             SettingsInfoRow(
                                 title = "Privacy",
@@ -334,6 +378,65 @@ private fun FavoriteStar(model: String, isFavorite: Boolean, onToggle: () -> Uni
 
 private const val DEFAULT_AI_ANSWERS_SUBTITLE =
     "Questions Ending in ? or Starting with Ask Show an Ask Row. Only the Question You Tap Ask on Is Sent."
+
+private const val ON_PHONE_AI_ANSWERS_SUBTITLE =
+    "Questions Ending in ? or Starting with Ask Are Answered on This Phone."
+
+private const val WEB_LOOKUP_SUBTITLE =
+    "Checks the Web When Needed and Links Sources. Your Provider Charges About 1¢ a Search."
+
+private const val WEB_LOOKUP_UNAVAILABLE_SUBTITLE = "Works with Claude and ChatGPT."
+
+private const val PHONE_AI_READY_SUBTITLE =
+    "No Key Needed. Answers Questions and Requests in Your Words on This Phone; Google Gets Usage Stats."
+
+private const val PHONE_AI_DOWNLOAD_SUBTITLE = "Turn On to Download Google's Gemini Nano. Best on Wi-Fi."
+
+private const val PHONE_AI_FAILED_SUBTITLE = "The Download Didn't Finish. Turn On to Try Again."
+
+private val PHONE_AI_SUBTITLES = listOf(PHONE_AI_READY_SUBTITLE, PHONE_AI_DOWNLOAD_SUBTITLE, PHONE_AI_FAILED_SUBTITLE)
+
+private fun phoneAiSubtitle(phone: PhoneAiState): String = when (phone.readiness) {
+    PhoneAi.Readiness.DOWNLOADING -> if (phone.megabytes > 0) "Downloading… ${phone.megabytes} MB" else "Downloading…"
+    PhoneAi.Readiness.NEEDS_DOWNLOAD -> if (phone.failed) PHONE_AI_FAILED_SUBTITLE else PHONE_AI_DOWNLOAD_SUBTITLE
+    else -> PHONE_AI_READY_SUBTITLE
+}
+
+/** Whether this phone has its own AI, and its download when it needs one. */
+private class PhoneAiState(private val ai: PhoneAi, private val scope: CoroutineScope) {
+    var readiness by mutableStateOf(PhoneAi.Readiness.UNSUPPORTED)
+    var megabytes by mutableLongStateOf(0L)
+    var failed by mutableStateOf(false)
+
+    fun download(onReady: () -> Unit) {
+        readiness = PhoneAi.Readiness.DOWNLOADING
+        failed = false
+        scope.launch {
+            ai.download().collect { step ->
+                when (step) {
+                    is PhoneAi.Download.Progress -> megabytes = step.megabytes
+                    PhoneAi.Download.Done -> {
+                        readiness = PhoneAi.Readiness.READY
+                        onReady()
+                    }
+                    PhoneAi.Download.Failed -> {
+                        readiness = PhoneAi.Readiness.NEEDS_DOWNLOAD
+                        failed = true
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberPhoneAiState(): PhoneAiState {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val state = remember(context) { PhoneAiState(context.appEntryPoint.phoneAi(), scope) }
+    LaunchedEffect(state) { state.readiness = context.appEntryPoint.phoneAi().readiness() }
+    return state
+}
 
 private const val SAVED_KEY_SUPPORTING_TEXT = "Encrypted on This Phone and Never Backed Up."
 

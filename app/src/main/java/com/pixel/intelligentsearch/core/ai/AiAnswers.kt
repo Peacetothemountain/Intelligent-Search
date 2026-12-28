@@ -44,7 +44,9 @@ enum class AiProblem(val message: String, val settingsPage: String? = null, val 
     NO_ROOM("It ran out of room while thinking, before it could answer. Choose a higher Reasoning level in AI Answers.", settingsPage = "ai_answers"),
     /** [NO_ROOM] at the model's highest level, where no setting gives it more room. */
     NO_ROOM_AT_TOP("It ran out of room while thinking, before it could answer. Try a shorter or simpler question."),
-    PROVIDER("The provider couldn't answer right now. Try again later.", retryable = true)
+    PROVIDER("The provider couldn't answer right now. Try again later.", retryable = true),
+    /** The phone's own AI is busy, over its battery allowance, or not downloaded yet. */
+    PHONE("Your phone's AI couldn't answer right now. Try again in a moment.", retryable = true)
 }
 
 /** One question's answer as it arrives. */
@@ -52,8 +54,17 @@ enum class AiProblem(val message: String, val settingsPage: String? = null, val 
 sealed interface AiAnswerState {
     val provider: AiProvider
     val question: String
+    /** The conversation before [question], oldest first; empty for a first question. */
+    val earlier: List<AiTurn>
+    /** Whether the phone's own AI answers ([PhoneAi]) rather than [provider], and so nothing is sent anywhere. */
+    val onPhone: Boolean
 
-    data class Asking(override val provider: AiProvider, override val question: String) : AiAnswerState
+    data class Asking(
+        override val provider: AiProvider,
+        override val question: String,
+        override val earlier: List<AiTurn> = emptyList(),
+        override val onPhone: Boolean = false
+    ) : AiAnswerState
     /**
      * [text] so far; [done] once the stream ended, [truncated] when the answer was cut short: it hit the output limit,
      * or the stream stopped before the provider said it was finished.
@@ -63,29 +74,48 @@ sealed interface AiAnswerState {
         override val question: String,
         val text: String,
         val done: Boolean = false,
-        val truncated: Boolean = false
+        val truncated: Boolean = false,
+        override val earlier: List<AiTurn> = emptyList(),
+        override val onPhone: Boolean = false,
+        /** The web pages it used, each once, in the order it cites them. */
+        val sources: List<AiSource> = emptyList()
     ) : AiAnswerState
-    data class Failed(override val provider: AiProvider, override val question: String, val problem: AiProblem) : AiAnswerState
+    data class Failed(
+        override val provider: AiProvider,
+        override val question: String,
+        val problem: AiProblem,
+        override val earlier: List<AiTurn> = emptyList(),
+        override val onPhone: Boolean = false
+    ) : AiAnswerState
 }
 
 /**
- * Optional AI Answers with the user's own key. A query that reads as a question ([questionIn]) gets an "Ask" row while
+ * Optional AI Answers from the phone's own AI ([PhoneAi], nothing sent) or a provider with the user's own key. A query that reads as a question ([questionIn]) gets an "Ask" row while
  * the setting is on, a key is saved and Tor isn't the engine; nothing is sent until the user taps it, and then only that
- * question goes, over HTTPS, to the chosen provider. Nothing about the user, the phone or other searches goes with it,
+ * question (and, for a follow-up, its conversation) goes, over HTTPS, to the chosen provider. Nothing about the user, the phone or other searches goes with it,
  * and neither the question nor the key is ever logged.
  */
 @Singleton
 class AiAnswers internal constructor(
     private val settings: SettingsManager,
     private val vault: AiKeyVault,
-    private val transport: AiTransport
+    private val transport: AiTransport,
+    private val phoneAi: PhoneAi? = null
 ) {
-    @Inject constructor(settings: SettingsManager, vault: AiKeyVault) : this(settings, vault, HttpsAiTransport())
+    @Inject constructor(settings: SettingsManager, vault: AiKeyVault, phoneAi: PhoneAi) :
+        this(settings, vault, HttpsAiTransport(), phoneAi)
+
+    /** Whether the phone's own AI answers and reads requests; its settings page only turns this on where there is one. */
+    val usesPhone: Boolean
+        get() = phoneAi != null && settings[SettingsManager.AI_ANSWERS_ENABLED] && settings[SettingsManager.AI_ON_PHONE]
 
     val provider: AiProvider get() = AiProvider.fromId(settings[SettingsManager.AI_PROVIDER])
 
-    /** Why asking isn't possible right now for [targetProvider], or null when it is. */
-    fun unavailableReason(targetProvider: AiProvider = provider): AiProblem? {
+    /** Why asking isn't possible right now, on the phone or of the chosen provider, or null when it is. */
+    fun unavailableReason(): AiProblem? = if (usesPhone) null else unavailableReason(provider)
+
+    /** Why asking [targetProvider] isn't possible right now, or null when it is. */
+    fun unavailableReason(targetProvider: AiProvider): AiProblem? {
         if (!settings[SettingsManager.AI_ANSWERS_ENABLED]) return AiProblem.OFF
         return when (NetworkPolicy.aiBlock(settings.prefs)) {
             NetworkPolicy.Block.TOR -> AiProblem.TOR
@@ -96,35 +126,83 @@ class AiAnswers internal constructor(
 
     /** The provider an Ask row offers for [query], or null when there is no row: not a question, or asking is off. */
     fun offerFor(query: String): AiProvider? =
-        if (questionIn(query) != null && unavailableReason() == null) provider else null
+        if (questionIn(query) != null && unavailableReason() == null) shownProvider else null
+
+    /** The phone's AI is Google's Gemini, so its answers carry that name and continue there. */
+    private val shownProvider: AiProvider get() = if (usesPhone) AiProvider.GEMINI else provider
+
+    /** [request] in words the app's reader knows, from the phone's AI, or null when it has none ([PhrasedRequest]). */
+    suspend fun rephrase(request: String): String? =
+        if (usesPhone && PhrasedRequest.mayBeOne(request)) phoneAi?.rephrase(request) else null
 
     /**
      * Asks [query]'s question (see [questionIn]): only ever called from the user's tap. Emits [AiAnswerState.Asking],
      * then the answer as it streams in, ending done or failed. Runs on the IO dispatcher; cancelling stops the request.
-     * Passing [providerOverride] routes this single request without mutating the user's preferred provider setting.
+     * Passing [providerOverride] asks that provider, not the phone's AI, without changing the user's settings. With
+     * [earlier], the conversation so far, [query] is a follow-up: asked as it is, whether or not it reads as a question.
      */
-    fun ask(query: String, providerOverride: AiProvider? = null): Flow<AiAnswerState> = channelFlow {
-        val provider = providerOverride ?: provider
-        val question = questionIn(query)
+    fun ask(query: String, providerOverride: AiProvider? = null, earlier: List<AiTurn> = emptyList()): Flow<AiAnswerState> =
+        if (providerOverride == null && usesPhone) askPhone(query, earlier) else askProvider(query, providerOverride ?: provider, earlier)
+
+    private fun questionFor(query: String, earlier: List<AiTurn>): String? =
+        if (earlier.isEmpty()) questionIn(query) else query.trim().take(MAX_QUESTION_LENGTH).ifEmpty { null }
+
+    private fun askPhone(query: String, earlier: List<AiTurn>): Flow<AiAnswerState> = channelFlow {
+        val question = questionFor(query, earlier)
+        val phone = phoneAi
+        fun failed(asked: String) = AiAnswerState.Failed(AiProvider.GEMINI, asked, AiProblem.PHONE, earlier, onPhone = true)
+        if (question == null || phone == null) {
+            send(failed(query.trim()))
+            return@channelFlow
+        }
+        send(AiAnswerState.Asking(AiProvider.GEMINI, question, earlier, onPhone = true))
+        val text = StringBuilder()
+        var finished = false
+        var lastEmitNs = 0L
+        fun answer(done: Boolean) = AiAnswerState.Answer(
+            AiProvider.GEMINI, question, text.toString(), done, truncated = done && !finished, earlier = earlier, onPhone = true
+        )
+        try {
+            phone.answer(question, earlier).collect { event ->
+                if (event is AiEvent.Text) {
+                    text.append(event.text)
+                    val now = System.nanoTime()
+                    if (now - lastEmitNs >= STREAM_COALESCE_NS) {
+                        lastEmitNs = now
+                        send(answer(done = false))
+                    }
+                } else if (event == AiEvent.Finished) finished = true
+            }
+        } catch (_: PhoneAi.Unavailable) {
+            // Whatever it wrote before stopping stays, marked as cut short.
+        }
+        send(if (text.isBlank()) failed(question) else answer(done = true))
+    }.flowOn(Dispatchers.IO)
+
+    private fun askProvider(query: String, provider: AiProvider, earlier: List<AiTurn>): Flow<AiAnswerState> = channelFlow {
+        val question = questionFor(query, earlier)
         val blocked = unavailableReason(provider)
         if (question == null || blocked != null) {
-            send(AiAnswerState.Failed(provider, query.trim(), blocked ?: AiProblem.OFF))
+            send(AiAnswerState.Failed(provider, query.trim(), blocked ?: AiProblem.OFF, earlier))
             return@channelFlow
         }
         val key = vault.get(provider)
         if (key == null) {
-            send(AiAnswerState.Failed(provider, question, AiProblem.NO_KEY))
+            send(AiAnswerState.Failed(provider, question, AiProblem.NO_KEY, earlier))
             return@channelFlow
         }
         // Defense in depth: never transmit a consumer subscription/OAuth or org-admin token even if saved earlier.
         if (AiKeyVault.disallowedKeyReason(key, provider) != null) {
-            send(AiAnswerState.Failed(provider, question, AiProblem.BAD_KEY))
+            send(AiAnswerState.Failed(provider, question, AiProblem.BAD_KEY, earlier))
             return@channelFlow
         }
-        send(AiAnswerState.Asking(provider, question))
+        send(AiAnswerState.Asking(provider, question, earlier))
         val choice = AiChoices.choiceFor(settings, provider)
         val emitLock = Any()
         val text = StringBuilder()
+        // The web pages cited so far, and the numbers of those the words now arriving stand on.
+        val sources = mutableListOf<AiSource>()
+        val citedHere = linkedSetOf<Int>()
         var truncated = false
         var finished = false
         var refused = false
@@ -142,7 +220,7 @@ class AiAnswers internal constructor(
                 if (!streamActive || text.length <= emittedLength) return
                 emittedLength = text.length
                 lastEmitNs = System.nanoTime()
-                trySend(AiAnswerState.Answer(provider, question, text.toString()))
+                trySend(AiAnswerState.Answer(provider, question, text.toString(), earlier = earlier))
             }
         }
 
@@ -158,11 +236,11 @@ class AiAnswers internal constructor(
             retryableSocketFailure = false
             synchronized(emitLock) { streamActive = true }
             return try {
-                val request = AiRequests.build(provider, choice.model, key, question, choice.reasoning, fast)
+                val request = AiRequests.build(provider, choice.model, key, question, choice.reasoning, fast, earlier, choice.web)
                 // Typing on cancels this flow; that cancels the call, which closes the connection mid-stream.
                 withHttpsCall { call ->
                     transport.post(request, call) { line ->
-                        for (event in AiRequests.parseLine(provider, line)) {
+                        for (event in AiRequests.parseLine(provider, line, choice.web)) {
                             when (event) {
                                 is AiEvent.Text -> {
                                     var shouldScheduleFlush = false
@@ -177,7 +255,7 @@ class AiAnswers internal constructor(
                                             emittedLength = text.length
                                             toCancel = pendingFlush
                                             pendingFlush = null
-                                            trySend(AiAnswerState.Answer(provider, question, text.toString()))
+                                            trySend(AiAnswerState.Answer(provider, question, text.toString(), earlier = earlier))
                                         } else if (pendingFlush == null) {
                                             shouldScheduleFlush = true
                                         }
@@ -198,6 +276,25 @@ class AiAnswers internal constructor(
                                         }
                                         if (!keep) scheduled.cancel()
                                     }
+                                }
+                                is AiEvent.Cited -> {
+                                    var at = sources.indexOfFirst { it.url == event.source.url }
+                                    if (at < 0) {
+                                        sources += event.source
+                                        at = sources.lastIndex
+                                    }
+                                    citedHere += at + 1
+                                }
+                                AiEvent.CitedWordsEnd -> {
+                                    // Each claim links to the page it came from, as the provider's terms ask.
+                                    if (citedHere.isNotEmpty() && text.isNotEmpty()) synchronized(emitLock) {
+                                        // The number sits against the words it cites, before any space they end in.
+                                        val spaceAfter = text.takeLastWhile { it == ' ' }.toString()
+                                        text.setLength(text.length - spaceAfter.length)
+                                        citedHere.forEach { n -> text.append(" [").append(n).append("](").append(sources[n - 1].url.linkSafe()).append(')') }
+                                        text.append(spaceAfter)
+                                    }
+                                    citedHere.clear()
                                 }
                                 AiEvent.Finished -> finished = true
                                 AiEvent.Truncated -> {
@@ -288,10 +385,12 @@ class AiAnswers internal constructor(
         if (text.isNotEmpty() && !finished) truncated = true
         val failed = problem
         send(
-            if (refused) AiAnswerState.Failed(provider, question, AiProblem.REFUSED)
-            else if (failed != null && text.isEmpty()) AiAnswerState.Failed(provider, question, failed)
-            else if (text.isEmpty()) AiAnswerState.Failed(provider, question, AiProblem.PROVIDER)
-            else AiAnswerState.Answer(provider, question, text.toString(), done = true, truncated = truncated)
+            if (refused) AiAnswerState.Failed(provider, question, AiProblem.REFUSED, earlier)
+            else if (failed != null && text.isEmpty()) AiAnswerState.Failed(provider, question, failed, earlier)
+            else if (text.isEmpty()) AiAnswerState.Failed(provider, question, AiProblem.PROVIDER, earlier)
+            else AiAnswerState.Answer(
+                provider, question, text.toString(), done = true, truncated = truncated, earlier = earlier, sources = sources.toList()
+            )
         )
     }.flowOn(Dispatchers.IO)
 
@@ -347,6 +446,9 @@ class AiAnswers internal constructor(
         private fun isTransientOverload(code: Int): Boolean = code == 502 || code == 503 || code == 529
 
         const val MAX_QUESTION_LENGTH = 500
+
+        /** An address as a Markdown link holds it: a closing bracket in it would end the link early. */
+        private fun String.linkSafe(): String = replace("(", "%28").replace(")", "%29")
 
         /** Whether [response] refused the key, billing balance, or model, which asking again at another speed can't change. */
         private fun refusesKeyOrModel(response: HttpsResponse): Boolean = when (response.code) {

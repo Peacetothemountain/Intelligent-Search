@@ -48,6 +48,9 @@ private val COMPUTED_ANSWER_TYPES = setOf("currency", "conversion", "date", "tim
 /** Queries that offer the "Unlock Private Space" direct action when Private Space is locked. */
 private val PRIVATE_SPACE_UNLOCK_QUERIES = setOf("private", "private space", "hidden", "hidden apps", "locked space", "private apps")
 
+/** How long typing has to have stopped before the phone's AI is asked to read a request. */
+private const val PHONE_READING_PAUSE_MS = 700L
+
 /** Trailing debounce after the last keystroke before sending a remote web suggestion request. */
 private const val SUGGEST_DEBOUNCE_MS = 130L
 
@@ -531,7 +534,15 @@ class SearchViewModel @Inject constructor(
         }
         viewModelScope.launch {
             corpus.filesRevision.collect { rev ->
-                if (rev > 0L) _personHubCorpusRevision.update { it + 1 }
+                if (rev > 0L) {
+                    _personHubCorpusRevision.update { it + 1 }
+                    // A search that found no files looks again once a folder just chosen has been read.
+                    val state = _uiState.value
+                    val wantsFiles = state.scoped == null || state.scoped.scope == com.pixel.intelligentsearch.core.search.SearchScope.FILES
+                    if (state.query.isNotBlank() && state.files.isEmpty() && settingsState.value.searchFiles && wantsFiles) {
+                        executeLocalSearch(state.query)
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -1183,6 +1194,7 @@ class SearchViewModel @Inject constructor(
         val settings = settingsState.value
 
         if (newQuery.isBlank()) {
+            phoneReadingJob?.cancel()
             submitRemoteSearchQuery("")
             liveAnswerRequests.value = null
             searchJob?.cancel()
@@ -1363,6 +1375,8 @@ class SearchViewModel @Inject constructor(
             hasPrecomputedLiveAnswerQuery = true
         )
 
+        requestPhoneReading(newQuery)
+
         // TIER 2: Web suggestions, debounced and normalized in init. A query handed in waits for the user (confirmQuery).
         _remoteSearchQueryFlow.value = remoteTarget
     }
@@ -1528,6 +1542,19 @@ class SearchViewModel @Inject constructor(
             )
             val learnedPick = selectionMemory.get().topPick(newQuery, excludePackages = settings.hiddenApps)
 
+            // What the phone's AI made of a request in the user's own words, read like any other ([requestPhoneReading]).
+            val rephrased = phoneReading?.takeIf { it.first == newQuery && unifiedResults.parsedIntent == null && unifiedResults.shortAction == null }
+            val parsedRequest = unifiedResults.parsedIntent ?: rephrased?.let { (_, command) ->
+                coordinator.executeSearch(
+                    rawQuery = command,
+                    is24Hour = is24Hour,
+                    includeApps = false,
+                    includeContacts = settings.searchContacts,
+                    includeFiles = false,
+                    isActiveCheck = { this@launch.isActive }
+                ).parsedIntent
+            }
+
             // 2. Direct Actions (parsedIntent + clipboard/quick templates)
             val directActions = mutableListOf<DirectAction>()
 
@@ -1599,7 +1626,7 @@ class SearchViewModel @Inject constructor(
                     }
                 }
             val chained = unifiedResults.thenIntent != null
-            unifiedResults.parsedIntent?.let { intent ->
+            parsedRequest?.let { intent ->
                 val row = rowFor(intent)
                 val next = unifiedResults.thenIntent?.let { rowFor(it) }
                 directActions.add(if (next == null) row else chainedRow(row, next))
@@ -1612,7 +1639,8 @@ class SearchViewModel @Inject constructor(
             var enterAction: DirectAction? = null
             var guessedAction: DirectAction? = null
             // Two actions at once are always a tap: the second may call or write to someone.
-            if (chained) guessedAction = parsedRow else when (val parsed = unifiedResults.parsedIntent) {
+            // So is one the phone's AI put into words: it may have misread it.
+            if (chained || rephrased != null) guessedAction = parsedRow else when (val parsed = unifiedResults.parsedIntent) {
                 is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.Timer -> enterAction = parsedRow
                 is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.Alarm ->
                     if (parsed.certain) enterAction = parsedRow else guessedAction = parsedRow
@@ -2283,6 +2311,34 @@ class SearchViewModel @Inject constructor(
         }
     }
 
+    private var phoneReadingJob: Job? = null
+    /** The last query the phone's AI put into the app's own words, and those words. */
+    @Volatile private var phoneReading: Pair<String, String>? = null
+
+    /**
+     * Once the user stops typing a request nothing here could read ("don't let me forget the dentist tomorrow at 3"),
+     * asks the phone's own AI to put it into words the app knows, and searches again with them. Only on the phone, only
+     * for what reads like a request, and what comes of it only ever waits for a tap.
+     */
+    private fun requestPhoneReading(query: String) {
+        phoneReadingJob?.cancel()
+        if (phoneReading?.first != query) phoneReading = null
+        if (!customPrefs[SettingsManager.AI_ANSWERS_ENABLED] || !customPrefs[SettingsManager.AI_ON_PHONE]) return
+        if (phoneReading != null || !_queryConfirmed.value || !com.pixel.intelligentsearch.core.ai.PhrasedRequest.mayBeOne(query)) return
+        phoneReadingJob = viewModelScope.launch(defaultDispatcher) {
+            delay(PHONE_READING_PAUSE_MS)
+            localResultsReady?.await()
+            val shown = _uiState.value
+            if (shown.query != query || shown.directActions.isNotEmpty() || shown.instantAnswer != null || shown.naturalAppSearch != null) return@launch
+            val command = aiAnswers.get().rephrase(query) ?: return@launch
+            withContext(Dispatchers.Main) {
+                if (_uiState.value.query != query) return@withContext
+                phoneReading = query to command
+                executeLocalSearch(query)
+            }
+        }
+    }
+
     private var aiJob: Job? = null
     @Volatile private var aiTriedProviders: Set<com.pixel.intelligentsearch.core.ai.AiProvider> = emptySet()
 
@@ -2304,6 +2360,17 @@ class SearchViewModel @Inject constructor(
             val stopped = current.copy(done = true, truncated = true)
             _aiAnswerState.value = stopped
             _uiState.update { if (it.query == query) it.copy(aiAnswer = stopped) else it }
+        } else if (current != null && current.earlier.isNotEmpty() && current !is com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed &&
+            (current as? com.pixel.intelligentsearch.core.ai.AiAnswerState.Answer)?.done != true
+        ) {
+            // A follow-up stopped before a word came: the answer it followed is back.
+            val last = current.earlier.last()
+            val before = com.pixel.intelligentsearch.core.ai.AiAnswerState.Answer(
+                current.provider, last.question, last.answer, done = true, earlier = current.earlier.dropLast(1),
+                onPhone = current.onPhone, sources = last.sources
+            )
+            _aiAnswerState.value = before
+            _uiState.update { if (it.query == query) it.copy(aiAnswer = before) else it }
         } else if (current is com.pixel.intelligentsearch.core.ai.AiAnswerState.Asking ||
             (current is com.pixel.intelligentsearch.core.ai.AiAnswerState.Answer && current.text.isEmpty())
         ) {
@@ -2321,17 +2388,44 @@ class SearchViewModel @Inject constructor(
      */
     fun askAi() {
         val query = _uiState.value.query
+        // Try Again on a follow-up that failed asks that one again, not the question that began the conversation.
+        val failed = _aiAnswerState.value as? com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed
+        if (failed != null && failed.earlier.isNotEmpty()) {
+            streamAi(query, failed.question, failed.earlier)
+            return
+        }
         if (_uiState.value.askAi == null) return
+        streamAi(query, query, emptyList())
+    }
+
+    /** Asks [text] after the answer on screen, with the conversation so far, in the same card. */
+    fun askAiFollowUp(text: String) {
+        val current = _aiAnswerState.value as? com.pixel.intelligentsearch.core.ai.AiAnswerState.Answer ?: return
+        if (!current.done || text.isBlank()) return
+        streamAi(
+            _uiState.value.query, text,
+            current.earlier + com.pixel.intelligentsearch.core.ai.AiTurn(current.question, current.text, current.sources),
+            // The conversation goes on where it began: with the provider that answered, or on the phone.
+            answeredBy = current.provider.takeUnless { current.onPhone }
+        )
+    }
+
+    private fun streamAi(
+        query: String,
+        question: String,
+        earlier: List<com.pixel.intelligentsearch.core.ai.AiTurn>,
+        answeredBy: com.pixel.intelligentsearch.core.ai.AiProvider? = null
+    ) {
         aiTriedProviders = emptySet()
         _fallbackAiProvider.value = null
         val engine = aiAnswers.get()
         startAiAnswerStream(
             query = query,
-            provider = { engine.provider },
-            stream = { engine.ask(query) },
+            provider = { answeredBy ?: engine.provider },
+            stream = { engine.ask(question, providerOverride = answeredBy, earlier = earlier) },
             hasKey = ::hasAiKeyFor,
             networkAllowed = { com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(customPrefs) == null },
-            streamForFallback = { altProvider -> engine.ask(query, providerOverride = altProvider) }
+            streamForFallback = { altProvider -> engine.ask(question, providerOverride = altProvider, earlier = earlier) }
         )
     }
 
@@ -2342,10 +2436,11 @@ class SearchViewModel @Inject constructor(
         if (com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(customPrefs) != null) return
         _fallbackAiProvider.value = null
         val engine = aiAnswers.get()
+        val asked = _aiAnswerState.value?.takeIf { it.earlier.isNotEmpty() }
         startAiAnswerStream(
             query = query,
             provider = { targetProvider },
-            stream = { engine.ask(query, providerOverride = targetProvider) },
+            stream = { engine.ask(asked?.question ?: query, providerOverride = targetProvider, earlier = asked?.earlier.orEmpty()) },
             hasKey = ::hasAiKeyFor,
             networkAllowed = { com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(customPrefs) == null }
         )
@@ -2399,6 +2494,21 @@ class SearchViewModel @Inject constructor(
             }
 
             var failed = runStream(provider, stream)
+            val answered = _aiAnswerState.value
+            if (_uiState.value.query == query && (failed?.onPhone == true || (failed == null && answered?.onPhone == true))) {
+                // The phone answered, or couldn't: a provider with a key is one tap away, never asked by itself, since
+                // only that tap may send the question anywhere.
+                val alternate = if (networkAllowed()) withContext(ioDispatcher) {
+                    (listOf(provider()) + com.pixel.intelligentsearch.core.ai.AiProvider.entries).firstOrNull(hasKey)
+                } else null
+                if (_uiState.value.query != query) return@launch
+                _fallbackAiProvider.value = alternate
+                if (failed != null) {
+                    _aiAnswerState.value = failed
+                    _uiState.update { if (it.query == query) it.copy(aiAnswer = failed) else it }
+                }
+                return@launch
+            }
             if (failed != null && _uiState.value.query == query) {
                 aiTriedProviders = aiTriedProviders + failed.provider
                 if (streamForFallback != null && failed.problem in AI_AUTO_FALLBACK_PROBLEMS && networkAllowed()) {

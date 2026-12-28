@@ -824,7 +824,7 @@ class GeminiOverlayActivity : ComponentActivity() {
         if (promptText.isNotBlank() || attachment != null || answerState != null) return false
         val prefs = SettingsManager.storedPrefs(this)
         if (NetworkPolicy.torSelected(prefs)) return false
-        if (NetworkPolicy.aiBlock(prefs) == null && aiAnswersLazy.get().unavailableReason() == null) {
+        if (NetworkPolicy.aiBlock(prefs) == null && aiAnswersLazy.get().let { it.unavailableReason(it.provider) } == null) {
             return false
         }
         return GeminiOverlayHandoff.canLaunchFloatingVoice(this)
@@ -1059,7 +1059,7 @@ class GeminiOverlayActivity : ComponentActivity() {
             hideKeyboard()
             answerJob?.cancel()
             answerJob = lifecycleScope.launch {
-                aiAnswers.ask(candidate).collect { state -> answerState = state }
+                aiAnswers.ask(candidate, providerOverride = aiAnswers.provider).collect { state -> answerState = state }
             }
         } else {
             handOffAndClose("Couldn't open Gemini.") {
@@ -1284,7 +1284,8 @@ class GeminiOverlayActivity : ComponentActivity() {
             if (NetworkPolicy.aiBlock(prefs) != null) return false
             val candidate = if (AiAnswers.questionIn(prompt) != null) prompt else "ask $prompt"
             if (AiAnswers.questionIn(candidate) == null) return false
-            return aiAnswers.unavailableReason() == null
+            // Only a provider with a key: the phone's small AI would answer less well than the Gemini app this opens.
+            return aiAnswers.unavailableReason(aiAnswers.provider) == null
         }
     }
 }

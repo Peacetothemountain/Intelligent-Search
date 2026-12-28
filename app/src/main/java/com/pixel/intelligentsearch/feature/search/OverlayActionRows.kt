@@ -174,17 +174,31 @@ internal val DirectActionRowShape = RoundedCornerShape(32.dp)
 
 /**
  * "Ask Claude": the row that sends [question] to [provider], and only when it is tapped (or chosen with the keyboard).
+ * [onPhone]: the phone's own AI answers instead, and nothing is sent.
  * [modifier] goes on the pill itself, under the press (the keyboard's highlight ring).
  */
 @Composable
-internal fun AskAiRow(provider: AiProvider, question: String, modifier: Modifier = Modifier, onAsk: () -> Unit) {
+internal fun AskAiRow(
+    provider: AiProvider,
+    question: String,
+    modifier: Modifier = Modifier,
+    onPhone: Boolean = false,
+    onAsk: () -> Unit
+) {
     DirectActionRow(
-        title = "Ask ${provider.displayName}",
+        title = if (onPhone) "Ask on This Phone" else "Ask ${provider.displayName}",
         subtitle = question,
         icon = Symbols.Filled.AutoAwesome,
         gestures = modifier,
         onClick = onAsk
     )
+}
+
+/** Whether the phone's own AI answers questions now, rather than a provider. */
+@Composable
+internal fun rememberAnswersOnPhone(): Boolean {
+    val onPhone by com.pixel.intelligentsearch.core.data.settings.rememberSetting(com.pixel.intelligentsearch.core.data.SettingsManager.AI_ON_PHONE)
+    return onPhone
 }
 
 /** The model AI Answers asks for [provider] now (each provider keeps its own), for the answer card to name. */
@@ -208,7 +222,8 @@ private const val AI_COLLAPSE_NEWLINE_THRESHOLD = 7
  * (fenced code blocks with Copy, monospace inline code, bold, italics, bullet & numbered lists, Tor-safe links) with
  * collapsible height and a Stop chip while streaming, then Copy, "Continue in" the assistant's app or site, and
  * Report (Google Play's AI-Generated Content policy). A failure says what went wrong in plain words, with settings
- * links, Try Again, or a 1-tap alternate provider chip when configured.
+ * links, Try Again, or a 1-tap alternate provider chip when configured. A follow-up is asked in the card itself, under
+ * the conversation so far.
  */
 @Composable
 internal fun AiAnswerCard(
@@ -222,6 +237,7 @@ internal fun AiAnswerCard(
     onCancel: (() -> Unit)? = null,
     onTryFallback: ((AiProvider) -> Unit)? = null,
     onOpenUrl: ((String) -> Unit)? = null,
+    onFollowUp: ((String) -> Unit)? = null,
     onContinue: () -> Unit
 ) {
     val context = LocalContext.current
@@ -229,6 +245,7 @@ internal fun AiAnswerCard(
     var reported by rememberSaveable(state.provider, state.question) { mutableStateOf(false) }
     var reporting by remember { mutableStateOf(false) }
     var isExpanded by rememberSaveable(state.provider, state.question) { mutableStateOf(expandedByDefault) }
+    var askingMore by rememberSaveable(state.provider, state.question) { mutableStateOf(false) }
     if (reporting && state is AiAnswerState.Answer) {
         ReportAiAnswerDialog(
             onDismiss = { reporting = false },
@@ -268,15 +285,16 @@ internal fun AiAnswerCard(
     AnswerCard(modifier) {
         AnswerHeader(
             icon = Symbols.Filled.AutoAwesome,
-            label = state.provider.displayName.uppercase(),
-            title = state.question,
-            subtitle = model,
+            label = if (state.onPhone) "THIS PHONE" else state.provider.displayName.uppercase(),
+            title = state.earlier.firstOrNull()?.question ?: state.question,
+            subtitle = if (state.onPhone) "Gemini Nano" else model,
             tone = AnswerTone.Primary,
             badge = headerBadge
         )
         Spacer(modifier = Modifier.height(12.dp))
+        if (state.earlier.isNotEmpty()) EarlierTurns(state.earlier, state.question)
         when (state) {
-            is AiAnswerState.Asking -> AiThinkingRow(providerName = state.provider.displayName)
+            is AiAnswerState.Asking -> AiThinkingRow(if (state.onPhone) "Thinking on this phone…" else "Asking ${state.provider.displayName}…")
             is AiAnswerState.Answer -> if (reported) {
                 Text(
                     text = "You reported this answer, so it's hidden.",
@@ -334,6 +352,7 @@ internal fun AiAnswerCard(
                         )
                     }
                 }
+                if (state.sources.isNotEmpty() && state.done) SourcesLine(state.sources, onOpenUrl)
                 if (state.truncated) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -363,6 +382,15 @@ internal fun AiAnswerCard(
                 ) { isExpanded = !isExpanded }
             }
             if (state is AiAnswerState.Answer && state.done && !reported) {
+                if (onFollowUp != null) {
+                    AnswerChip(
+                        label = if (askingMore) "Cancel" else "Follow Up",
+                        icon = if (askingMore) Symbols.Filled.Close else Symbols.AutoMirrored.Filled.Message
+                    ) { askingMore = !askingMore }
+                }
+                if (state.onPhone && fallbackProvider != null && onTryFallback != null) {
+                    AnswerChip("Ask ${fallbackProvider.displayName}", Symbols.Filled.AutoAwesome) { onTryFallback(fallbackProvider) }
+                }
                 AnimatedCopyChip(textToCopy = state.text, clipLabel = "${state.provider.displayName} Answer")
             }
             if (state is AiAnswerState.Failed) {
@@ -392,15 +420,83 @@ internal fun AiAnswerCard(
                 AnswerChip("Report", Symbols.Outlined.Flag) { reporting = true }
             }
         }
+        if (askingMore && onFollowUp != null && state is AiAnswerState.Answer && state.done && !reported) {
+            FollowUpField { more ->
+                askingMore = false
+                onFollowUp(more)
+            }
+        }
     }
 }
 
+/** The answers before this one, shortened, each under its question; the newest question comes last, over its answer. */
 @Composable
-private fun AiThinkingRow(providerName: String) {
+private fun EarlierTurns(earlier: List<com.pixel.intelligentsearch.core.ai.AiTurn>, question: String) {
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        earlier.forEachIndexed { index, turn ->
+            Text(
+                text = remember(turn.answer, scheme.surfaceContainerHighest) {
+                    buildAnnotatedString {
+                        parseMarkdownBlocks(turn.answer.replace(CITED_PAGE, "")).filterIsInstance<MarkdownBlock.TextBlock>().forEachIndexed { at, block ->
+                            if (at > 0) append('\n')
+                            append(renderMarkdownTextBlock(block, scheme.surfaceContainerHighest).text)
+                        }
+                    }
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = earlier.getOrNull(index + 1)?.question ?: question,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface
+            )
+        }
+    }
+}
+
+/** The number linking a claim to its page (" [1](https://…)"), which is no use where links can't be tapped. */
+private val CITED_PAGE = Regex(" \\[\\d+]\\([^)]*\\)")
+
+/** The pages an answer used, by site, each opening in the browser. */
+@Composable
+private fun SourcesLine(sources: List<com.pixel.intelligentsearch.core.ai.AiSource>, onOpenUrl: ((String) -> Unit)?) {
+    val scheme = MaterialTheme.colorScheme
+    val line = remember(sources, scheme.primary, onOpenUrl) {
+        buildAnnotatedString {
+            append("Sources: ")
+            sources.distinctBy { it.site }.take(MAX_SOURCES_SHOWN).forEachIndexed { index, source ->
+                if (index > 0) append(", ")
+                val style = TextLinkStyles(SpanStyle(color = scheme.primary, textDecoration = TextDecoration.Underline))
+                pushLink(
+                    if (onOpenUrl != null) LinkAnnotation.Clickable(source.url, style) { onOpenUrl(source.url) }
+                    else LinkAnnotation.Url(source.url, style)
+                )
+                append(source.site)
+                pop()
+            }
+        }
+    }
+    Text(
+        text = line,
+        style = MaterialTheme.typography.bodyMedium,
+        color = scheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 8.dp)
+    )
+}
+
+private const val MAX_SOURCES_SHOWN = 5
+
+@Composable
+private fun AiThinkingRow(text: String) {
     // The header medallion already carries the live Converging animation; keep the body row calm
     // and readable without a competing second spinner.
     Text(
-        text = "Asking $providerName…",
+        text = text,
         style = MaterialTheme.typography.bodyLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier

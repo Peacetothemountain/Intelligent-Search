@@ -181,6 +181,13 @@ fun SearchOverlayScreen(
     val ui = remember {
         OverlayUiState(savedHasStartedTyping, savedKeyboardDismissed, initialQuery = uiState.query, todayOpenState = savedTodayOpen)
     }
+    val launchChooseFolder = rememberChooseFolderLauncher(prefs)
+    DisposableEffect(ui, launchChooseFolder) {
+        ui.launchChooseFolder = launchChooseFolder
+        onDispose {
+            if (ui.launchChooseFolder === launchChooseFolder) ui.launchChooseFolder = null
+        }
+    }
 
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()

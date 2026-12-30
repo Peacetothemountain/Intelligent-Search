@@ -22,7 +22,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -60,12 +59,7 @@ internal fun FollowUpField(onAsk: (String) -> Unit) {
     val inView = remember { BringIntoViewRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val composerRegistry = LocalInlineComposerRegistry.current
-    val composerToken = remember { Any() }
-    DisposableEffect(composerRegistry) {
-        composerRegistry?.acquire(composerToken)
-        onDispose { composerRegistry?.release(composerToken) }
-    }
+    RememberInlineComposerEffect()
     fun send() {
         val text = draft.text.toString().trim()
         if (text.isEmpty()) return

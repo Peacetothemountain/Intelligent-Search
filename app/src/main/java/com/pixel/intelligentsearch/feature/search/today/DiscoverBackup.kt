@@ -9,7 +9,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.dayModesForBackup
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.layoutForBackup
-import com.pixel.intelligentsearch.feature.search.today.cards.grid.restoreDiscoverLayouts
+import com.pixel.intelligentsearch.feature.search.today.cards.grid.restoreDiscoverLayoutsDetailed
 import org.json.JSONObject
 import javax.inject.Inject
 
@@ -44,21 +44,26 @@ class DiscoverBackup @Inject constructor(@param:ApplicationContext private val c
      * normalized URL was already present on this phone, blocking unconsented third-party beacon fetches on the next
      * Discover open. With Tor selected or Web search off those stay too, and fetch nothing meanwhile.
      */
-    override fun restore(json: String): Int {
-        if (json.isBlank()) return 0
-        val root = runCatching { JSONObject(json) }.getOrNull() ?: return 0
+    override fun restore(json: String): Int = restoreDetailed(json).restoredParts
+
+    override fun restoreDetailed(json: String): DiscoverBackupPart.RestoreResult {
+        if (json.isBlank()) return DiscoverBackupPart.RestoreResult(0)
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return DiscoverBackupPart.RestoreResult(0)
         var restored = 0
+        var skippedSiteCards = false
         val layoutJson = root.optString(LAYOUT).takeIf { it.isNotEmpty() }
         val dayModesJson = root.optString(DAY_MODES).takeIf { it.isNotEmpty() }
         if (layoutJson != null || dayModesJson != null) {
-            restored += restoreDiscoverLayouts(
+            val outcome = restoreDiscoverLayoutsDetailed(
                 context = context,
                 layoutJson = layoutJson,
                 dayModesJson = dayModesJson
             )
+            restored += outcome.restoredParts
+            skippedSiteCards = outcome.skippedSiteCards
         }
         root.optString(CONTROLS).takeIf { it.isNotEmpty() }?.let { if (restoreQuickControls(context, it)) restored++ }
-        return restored
+        return DiscoverBackupPart.RestoreResult(restoredParts = restored, skippedSiteCards = skippedSiteCards)
     }
 }
 

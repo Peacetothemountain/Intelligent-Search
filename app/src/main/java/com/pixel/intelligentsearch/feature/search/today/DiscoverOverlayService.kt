@@ -827,13 +827,14 @@ class DiscoverOverlayService : Service() {
                             }
                         }
 
-                        CompositionLocalProvider(
-                            LocalOnBackPressedDispatcherOwner provides backOwner,
-                            LocalActivityResultRegistryOwner provides resultRegistryOwner,
-                            LocalTodaySources provides sources,
-                            LocalOverlayGestureLock provides gestureLock,
-                            LocalOverlayModalHost provides modalHost
-                        ) {
+                        com.pixel.intelligentsearch.core.ui.ProvideFoldablePosture {
+                            CompositionLocalProvider(
+                                LocalOnBackPressedDispatcherOwner provides backOwner,
+                                LocalActivityResultRegistryOwner provides resultRegistryOwner,
+                                LocalTodaySources provides sources,
+                                LocalOverlayGestureLock provides gestureLock,
+                                LocalOverlayModalHost provides modalHost
+                            ) {
                             IntelligentSearchTheme(darkTheme = darkTheme, themeMode = activeThemeMode) {
                                 Surface(
                                     modifier = Modifier.fillMaxSize(),
@@ -889,6 +890,7 @@ class DiscoverOverlayService : Service() {
                                         OverlayModalHost(modalHost)
                                     }
                                 }
+                            }
                             }
                         }
                     }

@@ -650,6 +650,36 @@ internal fun TodayShapedSlot(
         )
         return
     }
+    if (spec.kind == CardKind.SEARCH && !spec.query.isNullOrBlank()) {
+        val query = spec.query
+        val searchFiles by com.pixel.intelligentsearch.core.data.settings.rememberSetting(
+            com.pixel.intelligentsearch.core.data.SettingsManager.SEARCH_FILES
+        )
+        val found by produceState<SavedSearchFiles?>(null, query, state.sources, state.active, searchFiles, state.refreshToken) {
+            if (!state.active) return@produceState
+            if (!searchFiles) {
+                value = SavedSearchFiles(emptyList(), filesOff = true)
+                return@produceState
+            }
+            state.sources.savedSearch(query).collect { if (it != null) value = it }
+        }
+        val savedContent = ShapedContent.SavedSearch(
+            query = query,
+            newCount = found?.new?.size ?: 0,
+            totalCount = found?.totalCount ?: 0,
+            latestFile = found?.files?.firstOrNull()?.name,
+            filesOff = found?.filesOff ?: false
+        )
+        ShapedCard(
+            content = savedContent,
+            shape = spec.shape,
+            private = spec.private,
+            revealed = isRevealed,
+            editTitle = editTitle,
+            modifier = modifier.cardTapAction(spec, savedContent, state, editState, covered, onSearch, onReveal, onRemove, onSetupWidget)
+        )
+        return
+    }
     // A running timer shows its seconds, so it reads a one-second clock of its own, as the full tile does.
     val timer = if (spec.kind == CardKind.TILES) state.timer?.takeIf { it.kind != GlanceTimer.Kind.TimesUp } else null
     val content = if (timer != null) {

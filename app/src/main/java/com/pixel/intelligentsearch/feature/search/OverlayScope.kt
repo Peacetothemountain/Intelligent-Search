@@ -3,12 +3,15 @@ package com.pixel.intelligentsearch.feature.search
 import android.content.SharedPreferences
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.TextRange
@@ -86,6 +89,9 @@ internal class OverlayUiState(
     /** The result Quick Look was opened from, which it grows out of. */
     var quickLookFrom: ResultPlace? = null
         private set
+
+    /** Callback registered by [ChooseFolderRow] while mounted so keyboard Enter opens Android's folder picker. */
+    var launchChooseFolder: (() -> Unit)? = null
 
     fun openQuickLook(file: FileItem, from: ResultPlace? = null) {
         quickLookFrom = from
@@ -436,5 +442,24 @@ internal class OverlayScope(
             recentApps = state.recentApps,
             allApps = state.allApps
         )
+    }
+}
+
+/**
+ * Registers an active inline composer (AI follow-up field, inline notification reply, etc.) with
+ * [LocalInlineComposerRegistry] so tapping empty space or scrolling hides its IME and resume/layout changes
+ * never steal focus back to the main search bar.
+ */
+@Composable
+internal fun RememberInlineComposerEffect(active: Boolean = true) {
+    val registry = LocalInlineComposerRegistry.current
+    DisposableEffect(registry, active) {
+        if (registry != null && active) {
+            val token = Any()
+            registry.acquire(token)
+            onDispose { registry.release(token) }
+        } else {
+            onDispose {}
+        }
     }
 }

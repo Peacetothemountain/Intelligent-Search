@@ -107,6 +107,10 @@ data class SearchUiState(
     val liveAnswerSettled: String? = null,
     /** The forecast or translation shown before this query, which "tomorrow" or "in french" may be about. */
     val liveAnswerSubject: com.pixel.intelligentsearch.core.answers.LiveAnswerSubject? = null,
+    /** The last local conversion or world clock shown before this query ("in gbp", "what about 250", "what about london"). */
+    val instantFollowUpSubject: com.pixel.intelligentsearch.core.answers.InstantFollowUpSubject? = null,
+    /** The conversion or live world-clock subject currently rendered for [query], committed atomically with [instantAnswer]. */
+    val activeInstantSubject: com.pixel.intelligentsearch.core.answers.InstantFollowUpSubject? = null,
     /** The file type the query names ("pdf invoice"), which [files] are limited to; null when there is none. */
     val fileTypeFilter: com.pixel.intelligentsearch.core.data.FileTypeGroup? = null,
     /**
@@ -185,6 +189,7 @@ internal fun SearchUiState.limitedTo(
     webSuggestions = emptyList(),
     mathResult = null,
     instantAnswer = null,
+    activeInstantSubject = null,
     miniInstrument = null,
     liveAnswer = null,
     compoundModeRequest = null,

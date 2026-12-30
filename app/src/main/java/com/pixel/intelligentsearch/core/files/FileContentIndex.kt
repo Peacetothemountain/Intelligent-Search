@@ -72,6 +72,9 @@ class FileContentIndex @Inject constructor(
     private val dbLock = ReentrantReadWriteLock()
     /** Monotonic counter bumped on opt-out/revocation so stale background snapshots never re-insert pruned plaintext. */
     private val mutationGeneration = AtomicLong(0L)
+    private val _contentRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    /** Monotonic revision incremented whenever indexed content is written, pruned, or cleared. */
+    val contentRevision: kotlinx.coroutines.flow.StateFlow<Long> = _contentRevision
     @Volatile
     private var helper: FtsDbHelper? = null
 
@@ -124,10 +127,11 @@ class FileContentIndex @Inject constructor(
             var extractedCount = 0
 
             // Index newest indexable documents first so recent PDFs/notes become searchable immediately.
-            // Images come after them: reading one takes far longer than reading a note.
+            // Among images, prioritize screenshots (receipts, notes, tickets) ahead of general camera photos.
             val documents = files.filter { FileTextExtractor.isIndexable(it) }.sortedByDescending { it.lastModifiedMs }
             val images = if (ImageTextReader.isEnabled(context)) {
-                files.filter { ImageTextReader.isImage(it) }.sortedByDescending { it.lastModifiedMs }
+                files.filter { ImageTextReader.isImage(it) }
+                    .sortedWith(compareByDescending<FileItem> { isLikelyScreenshot(it) }.thenByDescending { it.lastModifiedMs })
             } else {
                 emptyList()
             }
@@ -199,6 +203,7 @@ class FileContentIndex @Inject constructor(
             } finally {
                 imageReader?.close()
             }
+            if (extractedCount > 0) _contentRevision.value = _contentRevision.value + 1L
             extractedCount
         }
     }
@@ -237,6 +242,23 @@ class FileContentIndex @Inject constructor(
         } catch (e: Exception) {
             Log.w(TAG, "Scheduled file content indexing failed: ${e.javaClass.simpleName}")
         }
+    }
+
+    /** Returns `(indexedImages, totalImages)` for the granted [files], or `0 to 0` when none are granted. */
+    suspend fun imageIndexCounts(files: List<FileItem>): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        if (!isUserUnlocked()) return@withContext 0 to 0
+        val imageUris = files.asSequence().filter { ImageTextReader.isImage(it) }.map { it.uri }.toSet()
+        if (imageUris.isEmpty()) return@withContext 0 to 0
+        if (helper == null && !context.applicationContext.getDatabasePath(DB_NAME).exists()) {
+            return@withContext 0 to imageUris.size
+        }
+        val existing = dbLock.read {
+            val h = getOrCreateHelperLocked() ?: return@read emptySet<String>()
+            val db = runCatching { h.readableDatabase }.getOrNull() ?: return@read emptySet<String>()
+            readExistingMeta(db).keys
+        }
+        val readCount = imageUris.count { it in existing }
+        readCount to imageUris.size
     }
 
     /**
@@ -286,6 +308,7 @@ class FileContentIndex @Inject constructor(
                         val activeUris = keptUris(activeFiles)
                         pruneRemovedUris(db, activeUris)
                     }
+                    _contentRevision.value = _contentRevision.value + 1L
                 }
             }
         }
@@ -332,6 +355,7 @@ class FileContentIndex @Inject constructor(
             runCatching { existing?.close() }
             runCatching { context.applicationContext.deleteDatabase(DB_NAME) }
         }
+        _contentRevision.value = _contentRevision.value + 1L
     }
 
     /**
@@ -639,6 +663,12 @@ class FileContentIndex @Inject constructor(
 
         /** The page saved for an image, which has none: results show "Page n" only above it. */
         private const val IMAGE_PAGE = 0
+
+        private fun isLikelyScreenshot(file: FileItem): Boolean =
+            file.name.contains("screenshot", ignoreCase = true) ||
+                file.name.contains("screen_shot", ignoreCase = true) ||
+                file.uri.contains("screenshot", ignoreCase = true) ||
+                file.uri.contains("screen_shot", ignoreCase = true)
 
         private fun isWordChar(ch: Char): Boolean {
             if (ch.isLetterOrDigit()) return true

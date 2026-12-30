@@ -243,7 +243,8 @@ internal class TodayPageState(
             CardKind.YEAR -> countdown?.let(::shapedCountdown)
             CardKind.APP -> appsState.value[spec.widgetId]?.let { ShapedContent.App(it, appIcons[it.packageName]) }
             CardKind.SITE -> sitesState.value[spec.url]?.let { ShapedContent.Site(it) }
-            CardKind.CONTROLS, CardKind.SEARCH -> null
+            CardKind.SEARCH -> spec.query?.takeIf { it.isNotBlank() }?.let { ShapedContent.SavedSearch(query = it) }
+            CardKind.CONTROLS -> null
         }
     }
 

@@ -57,7 +57,12 @@ object PhrasedRequest {
     private val SAYS_HOURS = Regex("\\b\\d*\\s?(?:h|hrs?|hours?)\\b")
     private val SAYS_SECONDS = Regex("\\b\\d*\\s?(?:s|secs?|seconds?)\\b")
     private val FORGET_NOT = Regex("\\b(?:don'?t|do not|never|not) (?:let me |to )?forget\\b")
-    private val UNDOES = Regex("\\b(?:don'?t|do not|not|never|cancel|stop|delete|remove|turn off|dismiss)\\b")
+    private val UNDOES = Regex(
+        "\\b(?:don'?t|do not|never|not)\\s+(?:ever\\s+)?(?:call|ring|phone|dial|text|message|sms|email|mail|tell|let|" +
+            "remind|set|start|create|make|add|schedule|send|wake|alarm|timer|navigate|drive|take|get|directions?|play|listen|ping|buzz|nudge)\\b|" +
+            "\\b(?:cancel|stop|delete|remove|turn off|dismiss)\\s+(?:(?:my|the|this|that|an?|all|every)\\s+)*(?:[\\p{L}\\p{N}:'-]+\\s+){0,3}" +
+            "(?:alarms?|timers?|reminders?|countdowns?|calls?|calling)\\b"
+    )
     private val CLOCK = Regex("(\\d+)(am|pm|h|m|min|mins|hr|hrs|s)?")
 
     private val COMMAND_PREFIX = Regex("^command\\s*:\\s*", RegexOption.IGNORE_CASE)

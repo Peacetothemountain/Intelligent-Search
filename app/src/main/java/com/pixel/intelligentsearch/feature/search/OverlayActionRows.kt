@@ -219,6 +219,38 @@ internal fun rememberAiModel(provider: AiProvider): String {
 /** Test tag on a fenced code block rendered inside [AiAnswerCard]. */
 internal const val AI_CODE_BLOCK_TAG = "ai_code_block"
 
+private const val MAX_CONTINUE_PROMPT_CHARS = 900
+private const val MAX_CONTINUE_PROMPT_UTF8_BYTES = 1_100
+
+/**
+ * Formats the prompt handed to an external assistant when tapping "Continue in ...": for a single question, passes
+ * [AiAnswerState.question] verbatim; for a follow-up conversation, prepends recent turns so the assistant keeps context
+ * while staying within safe character and UTF-8 URL length limits.
+ */
+internal fun aiContinuePrompt(answer: AiAnswerState): String {
+    if (answer.earlier.isEmpty()) return answer.question
+    val suffix = "Follow-up: ${answer.question}"
+    val charBudget = (MAX_CONTINUE_PROMPT_CHARS - suffix.length).coerceAtLeast(0)
+    val byteBudget = (MAX_CONTINUE_PROMPT_UTF8_BYTES - suffix.toByteArray(Charsets.UTF_8).size).coerceAtLeast(0)
+    if (charBudget < 40 || byteBudget < 40) return answer.question
+    val parts = ArrayList<String>(answer.earlier.size)
+    var usedChars = 0
+    var usedBytes = 0
+    for (turn in answer.earlier.asReversed()) {
+        val block = "Q: ${turn.question}\nA: ${turn.answer.take(260).trim()}\n"
+        val blockBytes = block.toByteArray(Charsets.UTF_8).size
+        if (usedChars + block.length > charBudget || usedBytes + blockBytes > byteBudget) break
+        parts += block
+        usedChars += block.length
+        usedBytes += blockBytes
+    }
+    if (parts.isEmpty()) return answer.question
+    return buildString {
+        parts.asReversed().forEach { append(it) }
+        append(suffix)
+    }
+}
+
 private const val AI_COLLAPSE_CHAR_THRESHOLD = 420
 private const val AI_COLLAPSE_BLOCK_THRESHOLD = 3
 private const val AI_COLLAPSE_NEWLINE_THRESHOLD = 7

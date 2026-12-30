@@ -534,6 +534,15 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
             DetailTitle("Search Sources", "Choose What Is Searched.")
             DetailActions { DetailAction("Open Search Sources", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
         }
+        NavTarget.ChooseFolder -> {
+            val hasFolders = com.pixel.intelligentsearch.core.data.UserGrantedFiles.folderUris(s.prefs).isNotEmpty()
+            DetailSymbol(Symbols.Outlined.FolderOpen)
+            DetailTitle(
+                if (hasFolders) "Add Another Folder" else "Choose a Folder to Search",
+                if (hasFolders) "Search a Folder You Haven't Added Yet." else "File Search Only Sees Folders You Pick."
+            )
+            DetailActions { DetailAction(if (hasFolders) "Add Folder" else "Choose Folder", Symbols.Outlined.FolderOpen, emphasized = true, onClick = open) }
+        }
         is NavTarget.Notification -> {
             val entry = target.entry
             AppIconImage(

@@ -814,8 +814,21 @@ internal fun TodayPage(
             now = Instant.ofEpochMilli(now).atZone(pageState.zone).toLocalDateTime(),
             eventSoon = pageState.upNext?.let { it.beginMillis - now < LEAD_EVENT_MS } == true
         ) { kind ->
-            (kind != CardKind.WEATHER || pageState.weather != null) &&
-                cardLayout.cards.any { it.kind == kind && pageState.baseShown(it) && pageState.hasContent(it) }
+            val kindReady = when (kind) {
+                CardKind.WEATHER, CardKind.WEATHER_DIAL -> pageState.weather != null
+                CardKind.DAY_ARC_DIAL -> pageState.dayArcEvents.any { event ->
+                    event.endMillis > now &&
+                        Instant.ofEpochMilli(event.beginMillis).atZone(pageState.zone).toLocalDate() == pageState.today
+                }
+                else -> true
+            }
+            kindReady && cardLayout.cards.any {
+                it.kind == kind &&
+                    it.form == CardForm.CARD &&
+                    (!it.kind.optIn || it.frame == com.pixel.intelligentsearch.feature.search.today.cards.CardFrame()) &&
+                    pageState.baseShown(it) &&
+                    pageState.hasContent(it)
+            }
         }
     }
     var lead by remember(pageState) { mutableStateOf(pickLead()) }
@@ -850,7 +863,7 @@ internal fun TodayPage(
     val pageLayout = remember(cardLayout, followsDay, dayPage) { if (followsDay) dayPage.show(cardLayout) else cardLayout }
     val savePage: (DiscoverLayout) -> Unit = { new ->
         // Undone, or with only a card added, it is still the default arrangement.
-        val plain = dayPage.plain(new)
+        val plain = dayPage.plain(new, cardLayout)
         if (plain != null && !(arranged && dayPage.plain(cardLayout) != null)) {
             cardStore.update(plain, arranged = false)
         } else {
@@ -858,11 +871,16 @@ internal fun TodayPage(
         }
     }
     SideEffect { editState.dayPage = dayPage }
-    // Up Next draws itself in the accent; without it, the card that leads does, else the word of the day.
+    // Up Next and opt-in tactile dials draw their own accent palettes; without them, the lead card does, else Word of the day.
     val accent by remember(pageState, cardLayout, lead) {
         derivedStateOf {
             fun shows(kind: CardKind) = cardLayout.cards.any { it.kind == kind && pageState.baseShown(it) && pageState.hasContent(it) }
-            if (shows(CardKind.UP_NEXT)) null else listOf(lead, CardKind.WORD).firstOrNull { it != null && shows(it) }
+            val currentLead = lead
+            if (shows(CardKind.UP_NEXT) || (currentLead != null && currentLead.optIn && shows(currentLead))) {
+                null
+            } else {
+                listOf(currentLead, CardKind.WORD).firstOrNull { it != null && shows(it) }
+            }
         }
     }
     SideEffect { editState.accent = accent }

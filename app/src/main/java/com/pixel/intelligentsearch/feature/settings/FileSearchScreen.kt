@@ -386,10 +386,40 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                 }
                 item {
                     var imageText by rememberSetting(SettingsManager.FILES_IMAGE_TEXT)
+                    val imageCounts by androidx.compose.runtime.produceState<Pair<Int, Int>?>(null, searchFiles, imageText, resumeTick) {
+                        if (!searchFiles || !imageText) {
+                            value = null
+                            return@produceState
+                        }
+                        val app = context.applicationContext
+                        val ep = runCatching {
+                            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                                app,
+                                com.pixel.intelligentsearch.di.AppEntryPoint::class.java
+                            )
+                        }.getOrNull() ?: return@produceState
+                        val corpus = ep.corpusIndexManager()
+                        corpus.initialize()
+                        corpus.reindexFilesIfStale()
+                        val contentIndex = ep.fileContentIndex()
+                        kotlinx.coroutines.flow.combine(
+                            corpus.filesRevision,
+                            corpus.fileContentRevision,
+                            contentIndex.contentRevision
+                        ) { a, b, c -> Triple(a, b, c) }
+                            .collect {
+                                value = runCatching {
+                                    contentIndex.imageIndexCounts(corpus.filesSnapshot)
+                                }.getOrNull()
+                            }
+                    }
+                    val progressPrefix = imageCounts?.takeIf { it.second > 0 }?.let { (read, total) ->
+                        "$read of $total Images Read. "
+                    }.orEmpty()
                     SettingsRowToggle(
                         title = "Search Text in Images",
                         subtitle = if (searchFiles) {
-                            "Find Screenshots and Photos by Text. Google Play Services Reads It on Your Phone and Sends Google Usage Statistics. Images Never Leave Your Phone."
+                            "${progressPrefix}Find Screenshots and Photos by Text. Google Play Services Reads It on Your Phone and Sends Google Usage Statistics. Images Never Leave Your Phone."
                         } else {
                             "Turn On File Search Above to Read Text Inside Screenshots and Photos."
                         },

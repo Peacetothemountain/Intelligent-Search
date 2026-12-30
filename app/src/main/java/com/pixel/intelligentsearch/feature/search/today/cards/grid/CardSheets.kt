@@ -132,6 +132,9 @@ import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.feature.search.today.AndroidTodaySources
 import com.pixel.intelligentsearch.feature.search.today.ChooseControlsSheet
 import com.pixel.intelligentsearch.feature.search.today.LocalTodaySources
+import com.pixel.intelligentsearch.feature.search.today.MAX_SAVED_QUERY
+import com.pixel.intelligentsearch.feature.search.today.hasSavedSearch
+import com.pixel.intelligentsearch.feature.search.today.markSavedSearchSeen
 import com.pixel.intelligentsearch.feature.search.today.cards.CARD_SHAPES
 import com.pixel.intelligentsearch.feature.search.today.cards.CardForm
 import com.pixel.intelligentsearch.feature.search.today.cards.CardKind
@@ -1461,10 +1464,12 @@ private fun AddSheet(
     close: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     var selectedTab by rememberSaveable { mutableStateOf(AddSheetTab.BUILT_IN) }
     val builtInSearchState = rememberTextFieldState()
+    val savedSearchState = rememberTextFieldState()
     val widgetSearchState = rememberTextFieldState()
     val siteUrlState = rememberTextFieldState()
     var siteForm by rememberSaveable { mutableStateOf(CardForm.SHAPE) }
@@ -1578,6 +1583,9 @@ private fun AddSheet(
                     .filter { words.isEmpty() || it.label.contains(words, ignoreCase = true) }
                     .map(::tileFor)
                 val rows = tiles.chunked(2)
+                val showSavedSearch = words.isEmpty() ||
+                    "saved search".contains(words, ignoreCase = true) ||
+                    "files".contains(words, ignoreCase = true)
 
                 SearchField(
                     state = builtInSearchState,
@@ -1594,7 +1602,7 @@ private fun AddSheet(
                     contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (rows.isEmpty()) {
+                    if (rows.isEmpty() && !showSavedSearch) {
                         item(key = "empty_builtin") {
                             Text(
                                 "No Discover cards match.",
@@ -1603,7 +1611,7 @@ private fun AddSheet(
                                 modifier = Modifier.padding(vertical = 14.dp)
                             )
                         }
-                    } else {
+                    } else if (rows.isNotEmpty()) {
                         itemsIndexed(
                             rows,
                             key = { _, pair -> pair.joinToString(",") { it.kind.key } },
@@ -1617,6 +1625,92 @@ private fun AddSheet(
                                     OwnTile(tile, modifier = Modifier.weight(1f).fillMaxHeight())
                                 }
                                 if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    if (showSavedSearch) {
+                        item(key = "add_saved_search", contentType = "add_saved_search") {
+                            val savedQuery by remember(savedSearchState) {
+                                derivedStateOf {
+                                    savedSearchState.text.toString().trim().take(MAX_SAVED_QUERY)
+                                }
+                            }
+                            val alreadySaved = remember(layout, savedQuery) {
+                                savedQuery.isNotEmpty() && layout.hasSavedSearch(savedQuery)
+                            }
+                            fun submitSavedSearch() {
+                                if (savedQuery.isEmpty() || alreadySaved) return
+                                markSavedSearchSeen(context, savedQuery)
+                                state.addCustomCard(
+                                    CardSpec(
+                                        id = "search-" + java.util.UUID.randomUUID(),
+                                        kind = CardKind.SEARCH,
+                                        query = savedQuery
+                                    )
+                                )
+                                savedSearchState.clearText()
+                                state.haptic(EditHaptic.TICK)
+                                state.announce("Saved search added")
+                                close()
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(scheme.surfaceContainerHigh)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    RoundIcon(Symbols.Outlined.SavedSearch, scheme.primaryContainer, scheme.onPrimaryContainer)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "Saved search",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = scheme.onSurface
+                                        )
+                                        Text(
+                                            "Keep a file search on Discover and badge new matches",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = scheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SearchField(
+                                        state = savedSearchState,
+                                        placeholder = "e.g. pdf invoice or tax",
+                                        keyboardType = KeyboardType.Text,
+                                        imeAction = ImeAction.Done,
+                                        onChanged = {},
+                                        onClear = { savedSearchState.clearText() },
+                                        onGo = { submitSavedSearch() },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(
+                                        onClick = { submitSavedSearch() },
+                                        enabled = savedQuery.isNotEmpty() && !alreadySaved,
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Add")
+                                    }
+                                }
+                                if (alreadySaved) {
+                                    Text(
+                                        "That saved search is already on your page.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(start = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }

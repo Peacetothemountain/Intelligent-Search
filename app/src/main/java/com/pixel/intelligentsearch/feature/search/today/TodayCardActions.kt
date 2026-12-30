@@ -162,6 +162,10 @@ internal fun openShapedCard(
         is ShapedContent.Battery -> launchSafeIntent(context, Intent(Intent.ACTION_POWER_USAGE_SUMMARY))
         is ShapedContent.Word -> onSearch("define ${content.word}")
         is ShapedContent.Search -> onSearch(content.query)
+        is ShapedContent.SavedSearch -> {
+            markSavedSearchSeen(context, content.query)
+            onSearch(content.query)
+        }
         is ShapedContent.Event -> upNext?.let { launchSafeIntent(context, calendarEventIntent(it)) }
         is ShapedContent.Agenda -> launchSafeIntent(
             context,
@@ -216,6 +220,13 @@ internal fun shapedSpoken(
         is ShapedContent.Agenda -> said(if (content.count == 1) "1 left today" else "${content.count} left today", "next ${content.nextTitle} at ${content.next}")
         is ShapedContent.CatchUp -> said(if (content.count == 1) "1 new" else "${content.count} new", content.who)
         is ShapedContent.Search -> said(content.query)
+        is ShapedContent.SavedSearch -> when {
+            content.filesOff -> "Files search off"
+            content.newCount > 0 -> "${content.newCount} new"
+            content.totalCount == 1 -> "1 file"
+            content.totalCount > 1 -> "${content.totalCount} files"
+            else -> null
+        }
         is ShapedContent.Tomorrow -> said(content.day, content.spokenTemperatures, content.detail)
         is ShapedContent.App -> when (content.data.state) {
             AppCardState.REMOVED -> "app removed"

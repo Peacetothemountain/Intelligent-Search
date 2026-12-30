@@ -279,6 +279,7 @@ private fun Stage.design(content: ShapedContent, extras: CardExtras, alarmDegree
         is ShapedContent.Agenda -> agenda(content)
         is ShapedContent.CatchUp -> catchUp(content)
         is ShapedContent.Search -> search(content)
+        is ShapedContent.SavedSearch -> savedSearch(content)
         is ShapedContent.Tomorrow -> tomorrow(content)
         is ShapedContent.App -> app(content, extras)
         is ShapedContent.Site -> site(content, extras)
@@ -290,6 +291,7 @@ internal fun timelineDurationMs(content: ShapedContent, shape: String): Float = 
     is ShapedContent.Battery,
     is ShapedContent.Word,
     is ShapedContent.Search,
+    is ShapedContent.SavedSearch,
     is ShapedContent.Delivery,
     is ShapedContent.Tomorrow -> 0f
     is ShapedContent.Weather -> {
@@ -334,7 +336,7 @@ private fun designOf(content: ShapedContent): String = when (content) {
 
 /** Whether [content]'s design has ambient motion to keep (the living light, a spinning record, a shimmer). */
 private fun wantsAmbient(content: ShapedContent): Boolean = when (content) {
-    is ShapedContent.Battery, is ShapedContent.Word, is ShapedContent.Search -> true
+    is ShapedContent.Battery, is ShapedContent.Word, is ShapedContent.Search, is ShapedContent.SavedSearch -> true
     is ShapedContent.Media -> content.playing
     is ShapedContent.App -> (content.data.state == AppCardState.READY && content.data.model != null) || content.data.state == AppCardState.STALE || content.data.state == AppCardState.UPDATING
     else -> false

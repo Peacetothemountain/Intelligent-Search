@@ -45,7 +45,7 @@ internal enum class CardKind(
     TOMORROW("tomorrow", true, true, "Tomorrow", 170),
     APP("app", false, true, "App", 150),
     SITE("site", false, true, "Website", 150),
-    SEARCH("search", false, false, "Saved search", 250);
+    SEARCH("search", false, true, "Saved search", 250);
 
     companion object {
         fun of(key: String): CardKind? = entries.firstOrNull { it.key == key }
@@ -456,6 +456,15 @@ internal sealed interface ShapedContent {
 
     /** The last search, [query], to search again. */
     data class Search(val query: String) : ShapedContent
+
+    /** A saved file search ([query]): how many matching files are [newCount] since last opened, [totalCount] found, and [latestFile] if any. */
+    data class SavedSearch(
+        val query: String,
+        val newCount: Int = 0,
+        val totalCount: Int = 0,
+        val latestFile: String? = null,
+        val filesOff: Boolean = false
+    ) : ShapedContent
 
     /**
      * Tomorrow: its [day] ("Saturday"), the weather's [icon] and [temperatures] ("H 58°  L 41°") if known, and the first

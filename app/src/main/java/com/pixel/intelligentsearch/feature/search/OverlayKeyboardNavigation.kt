@@ -91,6 +91,9 @@ internal sealed interface NavTarget {
     /** The line that says a limited search's kind of result is switched off: opens Search Sources, where it is switched on. */
     data object OpenSearchSources : NavTarget
 
+    /** The "Choose a Folder to Search" / "Add Another Folder" action row under an empty file search. */
+    data object ChooseFolder : NavTarget
+
     /** A matching notification: does what tapping it does, or opens its app. */
     data class Notification(val entry: IndexedNotification) : NavTarget
 
@@ -266,6 +269,7 @@ internal object ResultListKeys {
     const val ASK_AI = "ask_ai"
     const val AI_ANSWER = "ai_answer"
     const val FILE_TYPE_FILTER = "files_type_filter"
+    const val CHOOSE_FOLDER = "choose_folder"
     /** The chip over a search limited to one kind of result, and the line under it when there is nothing to list. */
     const val SCOPE_CHIP = "search_scope_chip"
     const val SCOPE_NOTICE = "search_scope_notice"
@@ -349,6 +353,10 @@ internal data class NavSources(
     /** The file type the query limits [files] to; its chip leads the files. */
     val fileTypeFilter: FileTypeGroup? = null,
     val files: List<FileItem> = emptyList(),
+    /** Whether [ChooseFolderRow] sits under the scoped `#` file search notice. */
+    val showScopedChooseFolder: Boolean = false,
+    /** Whether [ChooseFolderRow] sits in the unscoped Files section. */
+    val showFilesChooseFolder: Boolean = false,
     /** Matching notifications, after the phone's other results. */
     val notifications: List<IndexedNotification> = emptyList()
 ) {
@@ -361,6 +369,9 @@ internal data class NavSources(
         } else if (scope != null && scopeWebQuery != null) {
             single(ResultListKeys.SCOPE_NOTICE, NavTarget.WebQuery(scopeWebQuery))
         }
+        if (scope != null && showScopedChooseFolder) {
+            single(ResultListKeys.CHOOSE_FOLDER, NavTarget.ChooseFolder)
+        }
         spellingSuggestion?.let { single(ResultListKeys.DID_YOU_MEAN, NavTarget.Correction(it)) }
         directActions.distinctBy(ResultListKeys::directAction).forEach { single(ResultListKeys.directAction(it), NavTarget.Action(it)) }
         naturalAppSearch?.let { single(ResultListKeys.NATURAL_APP_SEARCH, NavTarget.NaturalAppSearch(it)) }
@@ -372,10 +383,10 @@ internal data class NavSources(
                     when {
                         page != null -> AnswerAction.OpenAiSettings(page)
                         answer.problem.retryable -> AnswerAction.RetryAi
-                        else -> AnswerAction.ContinueInAssistant(answer.provider, answer.question)
+                        else -> AnswerAction.ContinueInAssistant(answer.provider, aiContinuePrompt(answer))
                     }
                 }
-                else -> AnswerAction.ContinueInAssistant(answer.provider, answer.question)
+                else -> AnswerAction.ContinueInAssistant(answer.provider, aiContinuePrompt(answer))
             }
             single(ResultListKeys.AI_ANSWER, NavTarget.Answer(action))
         } else aiAsk?.let { (provider, question) -> single(ResultListKeys.ASK_AI, NavTarget.AskAi(provider, question)) }
@@ -416,6 +427,7 @@ internal data class NavSources(
             "contacts" -> contacts.distinctBy(ResultListKeys::contact).forEach { single(ResultListKeys.contact(it), NavTarget.Result(it)) }
             "files" -> {
                 fileTypeFilter?.let { single(ResultListKeys.FILE_TYPE_FILTER, NavTarget.RemoveFileTypeFilter(it)) }
+                if (showFilesChooseFolder) single(ResultListKeys.CHOOSE_FOLDER, NavTarget.ChooseFolder)
                 files.distinctBy(ResultListKeys::file).forEach { single(ResultListKeys.file(it), NavTarget.Result(it)) }
             }
         }
@@ -578,6 +590,11 @@ internal fun navSources(s: OverlayScope): NavSources {
         contacts = if (settings.searchContacts) s.filteredContacts else emptyList(),
         fileTypeFilter = uiState.fileTypeFilter.takeIf { settings.searchFiles },
         files = if (settings.searchFiles) s.filteredFiles else emptyList(),
+        showScopedChooseFolder = uiState.scoped != null && uiState.fileSearchCameUpEmpty(),
+        showFilesChooseFolder = uiState.scoped == null && (
+            (!settings.searchFiles && namesDocumentBeforeSetup(query, s.prefs)) ||
+                (settings.searchFiles && (s.filteredFiles.isNotEmpty() || uiState.fileTypeFilter != null) && uiState.fileSearchCameUpEmpty())
+            ),
         notifications = if (query.isNotEmpty()) s.notificationHits else emptyList()
     )
 }
@@ -773,6 +790,15 @@ internal fun openNavTarget(context: Context, s: OverlayScope, target: NavTarget)
         NavTarget.OpenSearchSources -> {
             s.ui.hasStartedTyping = false
             s.onOpenSettings(SEARCH_SOURCES_PAGE)
+        }
+        NavTarget.ChooseFolder -> {
+            val launcher = s.ui.launchChooseFolder
+            if (launcher != null) {
+                launcher()
+            } else {
+                s.ui.hasStartedTyping = false
+                s.onOpenSettings(SEARCH_SOURCES_PAGE)
+            }
         }
         is NavTarget.Notification -> {
             s.ui.hasStartedTyping = false

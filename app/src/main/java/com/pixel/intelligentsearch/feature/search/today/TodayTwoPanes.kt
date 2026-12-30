@@ -105,7 +105,7 @@ internal fun Modifier.foldableBrowsingLongPressEdit(
         }
         if (timedOut == null && !editState.editing && !suppressor.suppressed) {
             currentEvent.changes.forEach { it.consume() }
-            editState.enter(cardId)
+            editState.enter(cardId, revealCard = true)
         }
     }
 }

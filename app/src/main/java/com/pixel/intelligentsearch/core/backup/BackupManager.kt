@@ -1032,8 +1032,12 @@ class BackupManager @Inject constructor(
         }
     }
 
-    /** What the last restore left as it was: switches on in the file but kept off here, and whether Discover failed. */
-    class RestoreNotes(val leftOff: List<String> = emptyList(), val discoverFailed: Boolean = false)
+    /** What the last restore left as it was: switches on in the file but kept off here, Discover failures, or skipped device-local website cards. */
+    class RestoreNotes(
+        val leftOff: List<String> = emptyList(),
+        val discoverFailed: Boolean = false,
+        val skippedSiteCards: Boolean = false
+    )
 
     @Volatile
     var lastRestoreNotes = RestoreNotes()
@@ -1277,12 +1281,17 @@ class BackupManager @Inject constructor(
         }
 
         // Discover's page and quick controls, when the file has them.
-        val discoverParts = runCatching { discover.restore(payload.discoverJson) }.getOrElse {
+        val discoverOutcome = runCatching { discover.restoreDetailed(payload.discoverJson) }.getOrElse {
             Log.w("BackupManager", "Discover could not be restored", it)
-            0
+            DiscoverBackupPart.RestoreResult(0)
         }
+        val discoverParts = discoverOutcome.restoredParts
         restoredCount += discoverParts
-        lastRestoreNotes = RestoreNotes(leftOff, discoverFailed = payload.discoverJson.isNotBlank() && discoverParts == 0)
+        lastRestoreNotes = RestoreNotes(
+            leftOff = leftOff,
+            discoverFailed = payload.discoverJson.isNotBlank() && discoverParts == 0,
+            skippedSiteCards = discoverOutcome.skippedSiteCards
+        )
 
         // 4. Restore Search History, after this phone's own searches: only what it lacks is added, in the room left, so
         // none of its own is moved or dropped.

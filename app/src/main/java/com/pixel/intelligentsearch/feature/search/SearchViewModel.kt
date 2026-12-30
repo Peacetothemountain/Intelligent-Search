@@ -1167,28 +1167,57 @@ class SearchViewModel @Inject constructor(
         }
 
     /**
-     * Remembers the forecast or translation shown for [previousQuery] as the query changes, for a follow-up. While its
-     * words are being deleted ("weather austin" on its way to nothing) the whole question stays the subject.
+     * Remembers the forecast, translation, conversion, or world-clock answer shown for [previousQuery] as the query
+     * changes, for a follow-up. While its words are being deleted ("weather austin" or "100 usd to eur" on its way to
+     * nothing) the whole question stays the subject.
      */
     private fun keepLiveAnswerSubject(previousQuery: String) {
         val state = _uiState.value
-        val question = liveAnswerRequests.value?.question ?: return
-        if (state.liveAnswer == null || state.liveAnswer.query != previousQuery) return
-        if (question !is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Weather &&
-            question !is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Translate
-        ) {
-            if (state.liveAnswerSubject != null) {
-                _uiState.update { it.copy(liveAnswerSubject = null) }
+        val now = android.os.SystemClock.elapsedRealtime()
+        val liveQuestion = liveAnswerRequests.value?.question
+        if (liveQuestion != null && state.liveAnswer != null && state.liveAnswer.query == previousQuery) {
+            if (liveQuestion !is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Weather &&
+                liveQuestion !is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Translate
+            ) {
+                if (state.liveAnswerSubject != null || state.instantFollowUpSubject != null) {
+                    _uiState.update { it.copy(liveAnswerSubject = null, instantFollowUpSubject = null) }
+                }
+                return
+            }
+            val kept = state.liveAnswerSubject
+            if (kept != null && now - kept.shownAtMs < DELETING_WORDS_MS &&
+                kept.query.length > previousQuery.length && kept.query.startsWith(previousQuery)
+            ) return
+            _uiState.update {
+                it.copy(
+                    liveAnswerSubject = com.pixel.intelligentsearch.core.answers.LiveAnswerSubject(liveQuestion, previousQuery, now),
+                    instantFollowUpSubject = null
+                )
             }
             return
         }
-        val kept = state.liveAnswerSubject
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (kept != null && now - kept.shownAtMs < DELETING_WORDS_MS &&
-            kept.query.length > previousQuery.length && kept.query.startsWith(previousQuery)
-        ) return
-        _uiState.update {
-            it.copy(liveAnswerSubject = com.pixel.intelligentsearch.core.answers.LiveAnswerSubject(question, previousQuery, now))
+
+        val shownInstant = state.activeInstantSubject
+        if (shownInstant != null && shownInstant.query == previousQuery && state.instantAnswer != null) {
+            val kept = state.instantFollowUpSubject
+            if (kept != null && now - kept.shownAtMs < DELETING_WORDS_MS &&
+                kept.query.length > previousQuery.length && kept.query.startsWith(previousQuery)
+            ) return
+            val stamped = when (shownInstant) {
+                is com.pixel.intelligentsearch.core.answers.InstantFollowUpSubject.Conversion -> shownInstant.copy(shownAtMs = now)
+                is com.pixel.intelligentsearch.core.answers.InstantFollowUpSubject.WorldTime -> shownInstant.copy(shownAtMs = now)
+            }
+            _uiState.update { it.copy(instantFollowUpSubject = stamped, liveAnswerSubject = null) }
+            return
+        }
+
+        val hadUnrelatedAnswer = state.mathResult != null ||
+            state.miniInstrument != null ||
+            state.compoundModeRequest != null ||
+            state.systemToggle != null ||
+            (state.instantAnswer != null && shownInstant == null)
+        if (hadUnrelatedAnswer && state.instantFollowUpSubject != null) {
+            _uiState.update { it.copy(instantFollowUpSubject = null) }
         }
     }
 
@@ -1240,6 +1269,7 @@ class SearchViewModel @Inject constructor(
                 mathResult = null,
                 mathAns = null,
                 instantAnswer = null,
+                activeInstantSubject = null,
                 miniInstrument = null,
                 compoundModeRequest = null,
                 systemToggle = null,
@@ -1784,9 +1814,64 @@ class SearchViewModel @Inject constructor(
 
             val q = typed.lowercase(java.util.Locale.ROOT)
             val question = if (hasPrecomputedLiveAnswerQuery) precomputedLiveAnswerQuery else _uiState.value.liveQuestion(newQuery)
-            val unitConv = mathResult as? com.pixel.intelligentsearch.core.search.MathematicalExpressionEngine.MathEvaluationResult.UnitConversion
+            val directUnitConv = mathResult as? com.pixel.intelligentsearch.core.search.MathematicalExpressionEngine.MathEvaluationResult.UnitConversion
             // Date arithmetic is calculation too, so it follows the Calculator switch.
             val dateAnswer = unifiedResults.dateAnswer.takeIf { settings.searchCalculator }
+            var unitConv = directUnitConv
+            var resolvedTimeAnswer = unifiedResults.timeAnswer
+            if (unitConv == null &&
+                dateAnswer == null &&
+                resolvedTimeAnswer == null &&
+                unifiedResults.randomAnswer == null &&
+                unifiedResults.phoneAnswer == null &&
+                question == null &&
+                resolvedParsedBang == null &&
+                unifiedResults.parsedIntent == null &&
+                unifiedResults.shortAction == null
+            ) {
+                val instantSubject = _uiState.value.instantFollowUpSubject
+                val rewritten = com.pixel.intelligentsearch.core.answers.LiveAnswerFollowUp.rewriteInstant(
+                    rawQuery = newQuery,
+                    subject = instantSubject,
+                    nowMs = android.os.SystemClock.elapsedRealtime()
+                )
+                if (rewritten != null) {
+                    val followUp = coordinator.executeSearch(
+                        rawQuery = rewritten,
+                        is24Hour = is24Hour,
+                        includeApps = false,
+                        includeContacts = false,
+                        includeFiles = false,
+                        isActiveCheck = { isActive }
+                    )
+                    when (instantSubject) {
+                        is com.pixel.intelligentsearch.core.answers.InstantFollowUpSubject.Conversion -> {
+                            if (settings.searchCalculator) {
+                                unitConv = followUp.mathResult as? com.pixel.intelligentsearch.core.search.MathematicalExpressionEngine.MathEvaluationResult.UnitConversion
+                            }
+                        }
+                        is com.pixel.intelligentsearch.core.answers.InstantFollowUpSubject.WorldTime -> {
+                            resolvedTimeAnswer = followUp.timeAnswer
+                        }
+                        null -> Unit
+                    }
+                }
+            }
+            val nowElapsed = android.os.SystemClock.elapsedRealtime()
+            val nextInstantSubject = when {
+                unitConv != null -> com.pixel.intelligentsearch.core.answers.InstantFollowUpSubject.Conversion(
+                    amount = formatFollowUpAmount(unitConv.fromValue),
+                    fromUnit = unitConv.fromUnit,
+                    toUnit = unitConv.toUnit,
+                    query = newQuery,
+                    shownAtMs = nowElapsed
+                )
+                resolvedTimeAnswer != null && resolvedTimeAnswer.isLiveClock -> com.pixel.intelligentsearch.core.answers.InstantFollowUpSubject.WorldTime(
+                    query = newQuery,
+                    shownAtMs = nowElapsed
+                )
+                else -> null
+            }
             val localInstantAnswer = if (unitConv != null) {
                 // A currency answer says where its rates come from: "Rates from Oct 19, 2026" or "Built-in rates".
                 val rates = unitConv.currencyRates
@@ -1816,9 +1901,9 @@ class SearchViewModel @Inject constructor(
                 }
             } else if (dateAnswer != null) {
                 InstantAnswer(dateAnswer.title, dateAnswer.subtitle, "date", spoken = dateAnswer.text)
-            } else if (unifiedResults.timeAnswer != null) {
+            } else if (resolvedTimeAnswer != null) {
                 // "time", "tokyo time", "time in PST", "3pm PST in IST": unknown places get no answer, not the local time.
-                unifiedResults.timeAnswer.let { ans ->
+                resolvedTimeAnswer.let { ans ->
                     val z = ans.zoneId
                     val label = ans.placeLabel
                     val overlap = if (z != null && label != null) {
@@ -1931,6 +2016,7 @@ class SearchViewModel @Inject constructor(
                     mathAns = mathAnsFor(newQuery, mathStr),
                     earlierResults = earlierFor(mathStr),
                     instantAnswer = localInstantAnswer,
+                    activeInstantSubject = nextInstantSubject,
                     miniInstrument = miniInstrument,
                     compoundModeRequest = compoundModeRequest,
                     systemToggle = systemToggle,
@@ -2152,6 +2238,10 @@ class SearchViewModel @Inject constructor(
     /** The calculation on show for the query being typed, kept as "ans" once that query ends. */
     @Volatile
     private var computationOnShow: com.pixel.intelligentsearch.core.search.CalculatorMemory.Entry? = null
+
+    private fun formatFollowUpAmount(value: Double): String =
+        if (!value.isFinite()) "0"
+        else java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
 
     private fun noteComputation(math: com.pixel.intelligentsearch.core.search.MathematicalExpressionEngine.MathEvaluationResult?) {
         computationOnShow = (math as? com.pixel.intelligentsearch.core.search.MathematicalExpressionEngine.MathEvaluationResult.Computation)

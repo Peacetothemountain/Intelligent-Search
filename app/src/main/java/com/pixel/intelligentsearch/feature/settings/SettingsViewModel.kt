@@ -162,6 +162,7 @@ class SettingsViewModel @Inject constructor(
             append("Settings restored.")
             if (notes.leftOff.isNotEmpty()) append(" Left off, turn on if you want: ${notes.leftOff.joinToString(", ")}.")
             if (notes.discoverFailed) append(" Discover couldn’t be restored.")
+            if (notes.skippedSiteCards) append(" Website cards from another phone weren’t added.")
         }
     }
 

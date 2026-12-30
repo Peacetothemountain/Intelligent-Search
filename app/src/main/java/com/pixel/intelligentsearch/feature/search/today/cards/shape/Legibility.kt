@@ -38,6 +38,7 @@ internal fun mainUnits(content: ShapedContent): Float = when (content) {
     is ShapedContent.Agenda -> 44f
     is ShapedContent.CatchUp -> 44f
     is ShapedContent.Search -> 15f
+    is ShapedContent.SavedSearch -> 15f
     is ShapedContent.Tomorrow -> 20f
     is ShapedContent.Site -> 14f
     is ShapedContent.App -> {
@@ -76,9 +77,9 @@ internal fun leastMainUnits(kind: CardKind): Float = when (kind) {
     CardKind.NOW_PLAYING -> 12f
     CardKind.CATCH_UP -> 44f
     CardKind.PHONE -> 42f
-    CardKind.LEFT_OFF -> 15f
+    CardKind.LEFT_OFF, CardKind.SEARCH -> 15f
     CardKind.WORD -> 23f
     CardKind.YEAR -> 30f
     CardKind.TOMORROW -> 20f
-    CardKind.CONTROLS, CardKind.APP, CardKind.SITE, CardKind.SEARCH -> 12.5f
+    CardKind.CONTROLS, CardKind.APP, CardKind.SITE -> 12.5f
 }

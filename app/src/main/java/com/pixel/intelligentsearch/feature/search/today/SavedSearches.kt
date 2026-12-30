@@ -69,9 +69,14 @@ import java.util.UUID
  * NG Designs
  */
 
-/** What a saved search shows: its newest [files], how many files are [new] since the user last opened it, or that Files is off. */
+/** What a saved search shows: its newest [files], how many files are [new] since the user last opened it, total matches, or that Files is off. */
 @Immutable
-data class SavedSearchFiles(val files: List<FileItem>, val new: Set<String> = emptySet(), val filesOff: Boolean = false)
+data class SavedSearchFiles(
+    val files: List<FileItem>,
+    val new: Set<String> = emptySet(),
+    val filesOff: Boolean = false,
+    val totalCount: Int = files.size
+)
 
 /** The files a saved search shows, and the most it looks through for new ones. */
 private const val SHOWN = 3
@@ -165,7 +170,7 @@ internal fun savedSearchFiles(context: Context, entry: AppEntryPoint, query: Str
                 getLong(query, 0L).takeIf { it > 0L } ?: System.currentTimeMillis().also { now -> edit { putLong(query, now) } }
             }
             val new = found.filter { it.lastModifiedMs > seen }.mapTo(HashSet()) { it.uri }
-            SavedSearchFiles(found.sortedByDescending { it.lastModifiedMs }.take(SHOWN), new)
+            SavedSearchFiles(found.sortedByDescending { it.lastModifiedMs }.take(SHOWN), new, totalCount = found.size)
         }
         .flowOn(Dispatchers.Default)
 }

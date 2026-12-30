@@ -78,6 +78,30 @@ internal fun Stage.search(c: ShapedContent.Search) {
     }
 }
 
+/** A saved search in a shape: the saved-search icon, its query, and how many new or matching files sit ready. */
+internal fun Stage.savedSearch(c: ShapedContent.SavedSearch) {
+    fill(colors.card)
+    living(colors.acc, 0.14f)
+    content {
+        icon(Symbols.Outlined.SavedSearch, MID, MID - 32f, 20f, colors.acc)
+        val lines = lines(c.query, 15f, 124f, 2, W_MEDIUM)
+        lines.forEachIndexed { i, line ->
+            val y = if (lines.size == 1) MID + 6f else MID + i * 18f
+            text(line, MID, y, 15f, colors.on, weight = W_MEDIUM, maxWidth = 124f, main = true)
+        }
+        val footer = when {
+            c.filesOff -> "Files off"
+            c.newCount > 0 -> "${c.newCount} new"
+            c.totalCount == 1 -> c.latestFile ?: "1 file"
+            c.totalCount > 1 -> "${c.totalCount} files"
+            else -> "Open search"
+        }
+        val footerColor = if (c.newCount > 0 && !c.filesOff) colors.acc else colors.sub
+        val footerWeight = if (c.newCount > 0 && !c.filesOff) W_SEMIBOLD else W_MEDIUM
+        curved(footer, 10.5f, footerColor, top = false, inset = 0.74f, weight = footerWeight)
+    }
+}
+
 /** Tomorrow: the day curving over the top, its weather, and the first thing in it. */
 internal fun Stage.tomorrow(c: ShapedContent.Tomorrow) {
     fill(colors.card)

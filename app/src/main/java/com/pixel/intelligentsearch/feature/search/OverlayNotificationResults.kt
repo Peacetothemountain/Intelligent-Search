@@ -376,7 +376,6 @@ internal fun NotificationInlineTriageRow(
     val scheme = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val composerRegistry = LocalInlineComposerRegistry.current
     val targetName = entry.title.ifBlank { entry.appLabel }
 
     var composing by remember(entry.key) { mutableStateOf(false) }
@@ -399,15 +398,7 @@ internal fun NotificationInlineTriageRow(
     }
 
     // Ref-counted acquisition strictly while THIS row's composer is open: non-composing rows never write or release.
-    DisposableEffect(composerRegistry, isComposingActive) {
-        if (composerRegistry != null && isComposingActive) {
-            val token = Any()
-            composerRegistry.acquire(token)
-            onDispose { composerRegistry.release(token) }
-        } else {
-            onDispose {}
-        }
-    }
+    RememberInlineComposerEffect(active = isComposingActive)
 
     LaunchedEffect(feedback) {
         if (feedback != null) {

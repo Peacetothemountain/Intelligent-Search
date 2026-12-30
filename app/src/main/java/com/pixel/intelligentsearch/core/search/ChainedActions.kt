@@ -15,14 +15,22 @@ internal object ChainedActions {
 
     private val JOINER = Regex("(?:\\s*,\\s*|\\s+)(?:and then|and|then)\\s+|\\s*,\\s+", RegexOption.IGNORE_CASE)
 
-    /** A word every timer or alarm is asked for with. Without one, "cats and dogs" isn't read again at each "and". */
-    private val LEAD_WORD = Regex("timer|alarm|wake me", RegexOption.IGNORE_CASE)
+    /** A word or bare duration a lead timer or alarm begins with. Without one, "cats and dogs" isn't split at each "and". */
+    private val LEAD_WORD = Regex(
+        "timer|alarm|wake me|\\b\\d+\\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)\\b",
+        RegexOption.IGNORE_CASE
+    )
 
-    fun parse(query: String, parse: (String) -> ParsedIntent?): Chain? {
+    fun parse(
+        query: String,
+        parse: (String) -> ParsedIntent?,
+        parseShortTimer: (String) -> ParsedIntent.Timer? = { null }
+    ): Chain? {
         if (!LEAD_WORD.containsMatchIn(query)) return null
         if (',' !in query && !query.contains(" and ", ignoreCase = true) && !query.contains(" then ", ignoreCase = true)) return null
         return JOINER.findAll(query).mapNotNull { joiner ->
-            val first = parse(query.substring(0, joiner.range.first))?.takeIf(::mayLead) ?: return@mapNotNull null
+            val firstText = query.substring(0, joiner.range.first)
+            val first = (parse(firstText)?.takeIf(::mayLead) ?: parseShortTimer(firstText)) ?: return@mapNotNull null
             val second = parse(query.substring(joiner.range.last + 1))?.takeIf(::mayFollow) ?: return@mapNotNull null
             Chain(first, second)
         }.take(2).toList().singleOrNull()

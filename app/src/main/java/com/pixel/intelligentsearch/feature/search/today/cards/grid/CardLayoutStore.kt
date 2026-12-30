@@ -370,17 +370,19 @@ internal class CardLayoutStore(context: Context) {
      * Atomically restores Discover's primary layout and/or Day Modes from backup under [writeLock] + [lock],
      * reading all existing local APP/SITE cards across ALL modes BEFORE mutating, leaving out websites not already on
      * this phone, disabling stale Day Modes when restoring a layout-only pre-Day-Modes backup,
-     * committing synchronously, and returning `(restoredParts, siteUrlsToEvict)`.
+     * committing synchronously, and returning restored parts, obsolete local site URLs, and whether any backup website
+     * cards were skipped as device-local.
      */
     internal fun restoreBackupAtomically(
         parsedLayout: DiscoverLayout?,
         parsedDayModes: DecodedDayModes?
-    ): Pair<Int, List<String>> {
-        if (parsedLayout == null && parsedDayModes == null) return 0 to emptyList()
+    ): DiscoverRestoreOutcome {
+        if (parsedLayout == null && parsedDayModes == null) return DiscoverRestoreOutcome(0, emptyList(), false)
         synchronized(writeLock) {
             val layoutSnap: String
             val dmSnap: String?
             val urlsToRemove = ArrayList<String>()
+            var skippedSiteCards = false
             val restoredParts = (if (parsedLayout != null) 1 else 0) + (if (parsedDayModes != null) 1 else 0)
             synchronized(lock) {
                 ensureLoadedLocked()
@@ -411,9 +413,15 @@ internal class CardLayoutStore(context: Context) {
                     val clean = lay.cards.mapNotNull { card ->
                         when (card.kind) {
                             CardKind.APP -> null
-                            CardKind.SITE -> (normalizeSiteAddress(card.url.orEmpty()) as? SiteAddressResult.Ok)
-                                ?.takeIf { it.address.url in localSiteUrls }
-                                ?.let { card.copy(url = it.address.url) }
+                            CardKind.SITE -> {
+                                val normalized = (normalizeSiteAddress(card.url.orEmpty()) as? SiteAddressResult.Ok)
+                                if (normalized != null && normalized.address.url in localSiteUrls) {
+                                    card.copy(url = normalized.address.url)
+                                } else {
+                                    if (normalized != null) skippedSiteCards = true
+                                    null
+                                }
+                            }
                             else -> card
                         }
                     }
@@ -480,7 +488,7 @@ internal class CardLayoutStore(context: Context) {
                 putString(KEY, layoutSnap)
                 if (dmSnap != null) putString(KEY_DAY_MODES, dmSnap) else remove(KEY_DAY_MODES)
             }
-            return restoredParts to urlsToRemove
+            return DiscoverRestoreOutcome(restoredParts, urlsToRemove, skippedSiteCards)
         }
     }
 
@@ -706,15 +714,21 @@ private fun decodeDayModesBlob(json: String?): DecodedDayModes? {
     }.getOrNull()
 }
 
+internal data class DiscoverRestoreOutcome(
+    val restoredParts: Int,
+    val urlsToRemove: List<String>,
+    val skippedSiteCards: Boolean
+)
+
 /**
  * Atomically restores Discover's primary layout and/or Day Modes from backup, keeping every
  * local device-bound APP widget and pre-existing consented local SITE card across all modes.
  */
-internal fun restoreDiscoverLayouts(
+internal fun restoreDiscoverLayoutsDetailed(
     context: Context,
     layoutJson: String?,
     dayModesJson: String?
-): Int {
+): com.pixel.intelligentsearch.core.backup.DiscoverBackupPart.RestoreResult {
     val parsedLayout = layoutJson?.takeIf { it.isNotBlank() && it.length <= MAX_BACKUP_LAYOUT }?.let { raw ->
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return@let null
         if (root.optJSONArray("cards") == null) return@let null
@@ -722,18 +736,29 @@ internal fun restoreDiscoverLayouts(
         decodeLayout(raw)
     }
     val parsedDayModes = dayModesJson?.let { decodeDayModesBlob(it) }
-    if (parsedLayout == null && parsedDayModes == null) return 0
+    if (parsedLayout == null && parsedDayModes == null) {
+        return com.pixel.intelligentsearch.core.backup.DiscoverBackupPart.RestoreResult(0)
+    }
 
-    val (restoredParts, urlsToRemove) = cardLayoutStore(context).restoreBackupAtomically(
+    val outcome = cardLayoutStore(context).restoreBackupAtomically(
         parsedLayout = parsedLayout,
         parsedDayModes = parsedDayModes
     )
-    if (urlsToRemove.isNotEmpty()) {
+    if (outcome.urlsToRemove.isNotEmpty()) {
         val sites = AndroidSiteCards.get(context)
-        urlsToRemove.forEach(sites::remove)
+        outcome.urlsToRemove.forEach(sites::remove)
     }
-    return restoredParts
+    return com.pixel.intelligentsearch.core.backup.DiscoverBackupPart.RestoreResult(
+        restoredParts = outcome.restoredParts,
+        skippedSiteCards = outcome.skippedSiteCards
+    )
 }
+
+internal fun restoreDiscoverLayouts(
+    context: Context,
+    layoutJson: String?,
+    dayModesJson: String?
+): Int = restoreDiscoverLayoutsDetailed(context, layoutJson, dayModesJson).restoredParts
 
 /** Exports opt-in Discover Day Modes for encrypted backup, stripping device-bound APP widget cards. */
 internal fun dayModesForBackup(context: Context): String? {

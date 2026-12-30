@@ -1907,7 +1907,12 @@ class UnifiedSearchCoordinator @Inject constructor(
                 isPackageInstalled = NaturalLanguageIntentParser.packageChecker(context)
             )
         }
-        val chain = if (resultsOnly) null else ChainedActions.parse(query, readAction)
+        val readShortTimer: (String) -> NaturalLanguageIntentParser.ParsedIntent.Timer? = { words ->
+            ShortActionPhrasing.parse(words, is24Hour = is24Hour)
+                ?.takeIf { it.kind == ShortActionPhrasing.Kind.TIMER && it.runsOnEnter }
+                ?.let { NaturalLanguageIntentParser.ParsedIntent.Timer(it.durationSeconds, it.title, it.intent) }
+        }
+        val chain = if (resultsOnly) null else ChainedActions.parse(query, readAction, readShortTimer)
         val parsedIntent = if (resultsOnly) null else chain?.first ?: readAction(query)
         // Only what the full phrasings, the calculator, the converters, date maths and the clock and chance answers
         // leave: "15 min in seconds", "15 min + 5" and "random 1 to 10" stay theirs.

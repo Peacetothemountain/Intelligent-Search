@@ -10,14 +10,17 @@ import java.time.LocalDateTime
  * never moves.
  */
 
-private val MORNING = listOf(CardKind.WEATHER, CardKind.UP_NEXT)
-private val AFTERNOON = listOf(CardKind.UP_NEXT, CardKind.REST_OF_DAY, CardKind.WEATHER)
-private val EVENING = listOf(CardKind.TOMORROW, CardKind.NOW_PLAYING, CardKind.WEATHER)
-private val WEEKEND = listOf(CardKind.WEATHER, CardKind.NOW_PLAYING, CardKind.CATCH_UP)
+private val MORNING = listOf(CardKind.WEATHER, CardKind.WEATHER_DIAL, CardKind.UP_NEXT, CardKind.DAY_ARC_DIAL)
+private val AFTERNOON = listOf(CardKind.UP_NEXT, CardKind.DAY_ARC_DIAL, CardKind.REST_OF_DAY, CardKind.WEATHER, CardKind.WEATHER_DIAL)
+private val EVENING = listOf(CardKind.TOMORROW, CardKind.NOW_PLAYING, CardKind.WEATHER, CardKind.WEATHER_DIAL)
+private val WEEKEND = listOf(CardKind.WEATHER, CardKind.WEATHER_DIAL, CardKind.NOW_PLAYING, CardKind.CATCH_UP)
 
 /** The card that leads at [now], of those that [has] something to show. An event about to start ([eventSoon]) always leads. */
 internal fun leadCard(now: LocalDateTime, eventSoon: Boolean, has: (CardKind) -> Boolean): CardKind? {
-    if (eventSoon && has(CardKind.UP_NEXT)) return CardKind.UP_NEXT
+    if (eventSoon) {
+        if (has(CardKind.UP_NEXT)) return CardKind.UP_NEXT
+        if (has(CardKind.DAY_ARC_DIAL)) return CardKind.DAY_ARC_DIAL
+    }
     val weekend = now.dayOfWeek == DayOfWeek.SATURDAY || now.dayOfWeek == DayOfWeek.SUNDAY
     val order = when {
         now.hour < 5 || now.hour >= 18 -> EVENING
@@ -43,7 +46,9 @@ internal data class DayPage(val lead: CardKind? = null, val small: Set<CardKind>
 
     /** [plain], a default arrangement, as the page shows it: the lead first, and each small card beside the next one. */
     fun show(plain: DiscoverLayout): DiscoverLayout {
-        val first = plain.cards.firstOrNull { it.kind == lead }
+        val first = plain.cards.firstOrNull {
+            it.kind == lead && it.form == CardForm.CARD && (!it.kind.optIn || it.frame == CardFrame())
+        }
         val rest = (if (first == null) plain.cards else plain.cards - first).toMutableList()
         val shown = ArrayList<CardSpec>(plain.cards.size)
         if (first != null) shown += first
@@ -61,8 +66,23 @@ internal data class DayPage(val lead: CardKind? = null, val small: Set<CardKind>
     }
 
     /** The default arrangement [shown] was made from by [show], or null when it is one of the user's own. */
-    fun plain(shown: DiscoverLayout): DiscoverLayout? {
-        val (own, added) = shown.cards.partition { it.kind in CardKind.PAGE_ORDER }
+    fun plain(shown: DiscoverLayout, prior: DiscoverLayout? = null): DiscoverLayout? {
+        val (own, addedRaw) = shown.cards.partition { it.kind in CardKind.PAGE_ORDER }
+        val added = if (lead != null && lead !in CardKind.PAGE_ORDER && prior != null && addedRaw.firstOrNull()?.kind == lead) {
+            val leadCard = addedRaw.first()
+            val restAdded = addedRaw.drop(1)
+            val priorAdded = prior.cards.filterNot { it.kind in CardKind.PAGE_ORDER }
+            val priorIdx = priorAdded.indexOfFirst { it.id == leadCard.id }
+            if (priorIdx < 0) {
+                addedRaw
+            } else {
+                val beforeIds = priorAdded.take(priorIdx).mapTo(HashSet()) { it.id }
+                val insertAt = restAdded.indexOfLast { it.id in beforeIds } + 1
+                restAdded.toMutableList().apply { add(insertAt, leadCard) }
+            }
+        } else {
+            addedRaw
+        }
         val plain = shown.copy(
             cards = own.sortedBy { CardKind.PAGE_ORDER.indexOf(it.kind) }.map { it.copy(frame = CardFrame()) } + added
         )

@@ -581,7 +581,7 @@ private fun ResultRows(s: OverlayScope) {
                         hasStartedTyping = false
                         focusManager.clearFocus(force = true)
                         keyboardController?.hide()
-                        launchSafeIntent(context, com.pixel.intelligentsearch.core.bangs.AiAssistants.launchIntent(context, answer.provider.assistant, answer.question))
+                        launchSafeIntent(context, com.pixel.intelligentsearch.core.bangs.AiAssistants.launchIntent(context, answer.provider.assistant, aiContinuePrompt(answer)))
                     }
                 )
             }

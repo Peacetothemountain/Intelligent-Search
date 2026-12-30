@@ -854,9 +854,30 @@ internal fun DayArcDialCard(
                         val notifier = context.appEntryPoint.liveUpdateNotifier()
                         if (!notifier.canPostNotifications()) {
                             pendingTrackEvent = ev to effBegin
-                            notifRationaleBefore = context.findActivity()
+                            val hostActivity = context.findActivity()
+                            notifRationaleBefore = hostActivity
                                 ?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
-                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            if (hostActivity == null) {
+                                // Hand off Leave-by event payload for -1 overlay -> DiscoverActivity permission flow.
+                                val minsLeft = ceil((effBegin - nowMs) / 60_000.0).toInt().coerceAtLeast(1)
+                                val startZoned = Instant.ofEpochMilli(effBegin).atZone(ZoneId.systemDefault())
+                                val startTimeLabel = formatMinuteLabel(startZoned.hour * 60 + startZoned.minute, is24Hour)
+                                val progress = ((1f - (minsLeft / 120f).coerceIn(0f, 1f)) * 1000f).roundToInt()
+                                DiscoverOverlayService.pendingOverlayLeaveBy = DiscoverOverlayService.PendingOverlayLeaveBy(
+                                    eventTitle = ev.title,
+                                    detail = "Starts at $startTimeLabel${ev.location.takeIf { it.isNotBlank() }?.let { " · ${it.trim()}" }.orEmpty()}",
+                                    progressPermille = progress,
+                                    eventStartMs = effBegin,
+                                    accentArgb = scheme.primary.toArgb()
+                                )
+                                DiscoverOverlayService.pendingOverlayNotifOrigin = DiscoverOverlayService.NOTIF_ORIGIN_DAY_ARC
+                            }
+                            try {
+                                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } finally {
+                                DiscoverOverlayService.pendingOverlayNotifOrigin = null
+                                DiscoverOverlayService.pendingOverlayLeaveBy = null
+                            }
                         } else {
                             postLeaveByNow(ev, effBegin)
                         }

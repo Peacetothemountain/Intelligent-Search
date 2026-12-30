@@ -95,27 +95,40 @@ internal fun DiscoverLayout.hasSavedSearch(query: String): Boolean =
 internal fun setSearchSaved(context: Context, query: String, saved: Boolean) {
     val text = query.trim().take(MAX_SAVED_QUERY)
     if (text.isEmpty()) return
+    val store = cardLayoutStore(context)
     if (saved) {
         markSavedSearchSeen(context, text)
-    } else {
-        // The card may have been saved in other capitals.
-        val seen = seenTimes(context)
-        seen.edit { seen.all.keys.filter { sameSearch(it, text) }.forEach { remove(it) } }
     }
-    cardLayoutStore(context).edit { layout ->
+    store.edit { layout ->
         when {
             !saved -> layout.copy(cards = layout.cards.filterNot { it.kind == CardKind.SEARCH && sameSearch(it.query, text) })
             layout.hasSavedSearch(text) -> layout
             else -> layout.copy(cards = layout.cards + CardSpec(id = "search-" + UUID.randomUUID(), kind = CardKind.SEARCH, query = text))
         }
     }
+    if (!saved) {
+        // Only forget seen-timestamps if no other Day Mode layout still references this query.
+        val referenced = store.allReferencedSavedQueries()
+        if (referenced.none { sameSearch(it, text) }) {
+            val seen = seenTimes(context)
+            seen.edit { seen.all.keys.filter { sameSearch(it, text) }.forEach { remove(it) } }
+        }
+    }
 }
 
 private fun seenTimes(context: Context) = context.applicationContext.getSharedPreferences(SEEN_FILE, Context.MODE_PRIVATE)
 
-/** Lets go of what a removed card kept about [query], unless it is still on the page. */
+/** Lets go of what a removed card kept about [query], unless it is still referenced on this page or another Day Mode. */
+internal fun forgetSavedSearch(context: Context, query: String, referencedQueries: Set<String>) {
+    if (query.isNotBlank() && referencedQueries.none { sameSearch(it, query) }) {
+        val seen = seenTimes(context)
+        seen.edit { seen.all.keys.filter { sameSearch(it, query) }.forEach { remove(it) } }
+    }
+}
+
+/** Convenience overload checking a single [layout]. */
 internal fun forgetSavedSearch(context: Context, query: String, layout: DiscoverLayout) {
-    if (!layout.hasSavedSearch(query)) seenTimes(context).edit { remove(query) }
+    if (query.isNotBlank() && !layout.hasSavedSearch(query)) seenTimes(context).edit { remove(query) }
 }
 
 /** The user saw what [query] finds now: only files newer than this are new. */
@@ -173,14 +186,27 @@ private fun fileDay(modifiedMs: Long, nowMs: Long, dayAndMonth: DateTimeFormatte
 
 /** A saved search's card: the search, the newest files it finds with a dot on the new ones, and Open Search. */
 @Composable
-internal fun SavedSearchCard(query: String, sources: TodaySources, active: Boolean, now: () -> Long, onSearch: (String) -> Unit) {
+internal fun SavedSearchCard(
+    query: String,
+    sources: TodaySources,
+    active: Boolean,
+    now: () -> Long,
+    onSearch: (String) -> Unit,
+    refreshToken: Int = 0
+) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    val results by produceState<SavedSearchFiles?>(null, query, sources, active) {
-        if (active) sources.savedSearch(query).collect { if (it != null) value = it }
+    val searchFiles by com.pixel.intelligentsearch.core.data.settings.rememberSetting(SettingsManager.SEARCH_FILES)
+    val thumbnails by com.pixel.intelligentsearch.core.data.settings.rememberSetting(SettingsManager.FILES_THUMBNAILS)
+    val results by produceState<SavedSearchFiles?>(null, query, sources, active, searchFiles, refreshToken) {
+        if (!active) return@produceState
+        if (!searchFiles) {
+            value = SavedSearchFiles(emptyList(), filesOff = true)
+            return@produceState
+        }
+        sources.savedSearch(query).collect { if (it != null) value = it }
     }
     val prefs = remember(context) { SettingsManager.storedPrefs(context) }
-    val thumbnails = remember(prefs, active) { prefs[SettingsManager.FILES_THUMBNAILS] }
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val dayAndMonth = remember(locale) { DateTimeFormatter.ofPattern("MMM d", locale) }
     val withYear = remember(locale) { DateTimeFormatter.ofPattern("MMM d, yyyy", locale) }
@@ -222,7 +248,10 @@ internal fun SavedSearchCard(query: String, sources: TodaySources, active: Boole
                     .fillMaxWidth()
                     .heightIn(min = 56.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .bouncyClickable(shape = RoundedCornerShape(16.dp)) { openFileResult(context, prefs, file) }
+                    .bouncyClickable(shape = RoundedCornerShape(16.dp)) {
+                        if (isNew) markSavedSearchSeen(context, query)
+                        openFileResult(context, prefs, file)
+                    }
                     .padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)

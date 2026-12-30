@@ -348,6 +348,13 @@ class CorpusIndexManager @Inject constructor(
         }
     }
 
+    /** Forces a fresh file scan immediately (used by explicit pull-to-refresh on Discover Saved Searches). */
+    fun forceReindexFiles() {
+        scope.launch(ioDispatcher) {
+            reindexFilesInternal(onlyIfOlderThanMs = null)
+        }
+    }
+
     /** Refreshes searchable calendar events when stale (or clears immediately if READ_CALENDAR was revoked). */
     fun reindexCalendarIfStale() {
         scope.launch(ioDispatcher) {

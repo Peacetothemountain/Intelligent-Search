@@ -50,6 +50,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pixel.intelligentsearch.di.appEntryPoint
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -197,8 +199,13 @@ internal fun AskAiRow(
 /** Whether the phone's own AI answers questions now, rather than a provider. */
 @Composable
 internal fun rememberAnswersOnPhone(): Boolean {
+    val context = LocalContext.current
     val onPhone by com.pixel.intelligentsearch.core.data.settings.rememberSetting(com.pixel.intelligentsearch.core.data.SettingsManager.AI_ON_PHONE)
-    return onPhone
+    val web by com.pixel.intelligentsearch.core.data.settings.rememberSetting(com.pixel.intelligentsearch.core.data.SettingsManager.SEARCH_WEB)
+    val engine by com.pixel.intelligentsearch.core.data.settings.rememberSetting(com.pixel.intelligentsearch.core.data.SettingsManager.SEARCH_ENGINE)
+    val phoneStatus by remember(context) { context.appEntryPoint.phoneAi().status }.collectAsStateWithLifecycle()
+    val ready = !phoneStatus.checked || phoneStatus.readiness == com.pixel.intelligentsearch.core.ai.PhoneAi.Readiness.READY
+    return onPhone && ready && com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(web, engine) == null
 }
 
 /** The model AI Answers asks for [provider] now (each provider keeps its own), for the answer card to name. */
@@ -241,18 +248,19 @@ internal fun AiAnswerCard(
     onContinue: () -> Unit
 ) {
     val context = LocalContext.current
+    val displayModel = if (state.onPhone) "Gemini Nano" else model
     // A reported answer is hidden at once; the report itself goes to the developer from the user's email app.
-    var reported by rememberSaveable(state.provider, state.question) { mutableStateOf(false) }
+    var reported by rememberSaveable(state.provider, state.onPhone, state.earlier.size, state.question) { mutableStateOf(false) }
     var reporting by remember { mutableStateOf(false) }
-    var isExpanded by rememberSaveable(state.provider, state.question) { mutableStateOf(expandedByDefault) }
-    var askingMore by rememberSaveable(state.provider, state.question) { mutableStateOf(false) }
+    var isExpanded by rememberSaveable(state.provider, state.onPhone, state.earlier.size, state.question) { mutableStateOf(expandedByDefault) }
+    var askingMore by rememberSaveable(state.provider, state.onPhone, state.earlier.size, state.question) { mutableStateOf(false) }
     if (reporting && state is AiAnswerState.Answer) {
         ReportAiAnswerDialog(
             onDismiss = { reporting = false },
             onReport = { reason ->
                 reporting = false
                 reported = true
-                if (!launchSafeIntent(context, aiAnswerReportIntent(state, model, reason))) {
+                if (!launchSafeIntent(context, aiAnswerReportIntent(state, displayModel, reason))) {
                     android.widget.Toast.makeText(
                         context, "No email app found. Send your report to $AI_REPORT_ADDRESS.", android.widget.Toast.LENGTH_LONG
                     ).show()
@@ -287,7 +295,7 @@ internal fun AiAnswerCard(
             icon = Symbols.Filled.AutoAwesome,
             label = if (state.onPhone) "THIS PHONE" else state.provider.displayName.uppercase(),
             title = state.earlier.firstOrNull()?.question ?: state.question,
-            subtitle = if (state.onPhone) "Gemini Nano" else model,
+            subtitle = displayModel,
             tone = AnswerTone.Primary,
             badge = headerBadge
         )

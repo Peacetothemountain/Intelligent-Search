@@ -5,7 +5,6 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import com.pixel.intelligentsearch.core.data.FileTypeGroup
 import com.pixel.intelligentsearch.core.data.FileTypeQuery
@@ -14,6 +13,7 @@ import com.pixel.intelligentsearch.core.search.SearchScope
 import com.pixel.intelligentsearch.core.system.WaitsForPermissionGrant
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.util.findActivity
+import com.pixel.intelligentsearch.di.appEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,18 +44,21 @@ private val DOCUMENT_TYPES =
 @Composable
 internal fun ChooseFolderRow(s: OverlayScope) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val appContext = context.applicationContext
     val waiter = context.findActivity() as? WaitsForPermissionGrant
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         waiter?.waitWhileGranting(false)
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val added = withContext(Dispatchers.IO) { UserGrantedFiles.addFolder(context, s.prefs, uri) }
-            Toast.makeText(
-                context,
-                if (added) "Folder added. Files will show up as they're read." else "Couldn't add that folder. Try another one.",
-                Toast.LENGTH_SHORT
-            ).show()
+        // Run on applicationScope: flipping SEARCH_FILES=true on first pick disposes this row immediately.
+        appContext.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
+            val added = UserGrantedFiles.addFolder(appContext, s.prefs, uri)
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    appContext,
+                    if (added) "Folder added. Files will show up as they're read." else "Couldn't add that folder. Try another one.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
     val hasFolders = UserGrantedFiles.folderUris(s.prefs).isNotEmpty()

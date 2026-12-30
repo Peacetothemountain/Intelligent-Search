@@ -90,6 +90,10 @@ internal const val CARD_ALPHA = 0.88f
 internal val ColorScheme.onPage: Color
     get() = onSurface
 
+/** Accent-tinted icons and details drawn directly on the page over [LivingLight], keeping WCAG AA contrast. */
+internal val ColorScheme.accentOnPage: Color
+    get() = onPrimaryContainer
+
 /** The page's spring for things arriving: quick, with a little bounce. */
 internal fun <T> arriveSpring() = spring<T>(dampingRatio = 0.62f, stiffness = 240f)
 

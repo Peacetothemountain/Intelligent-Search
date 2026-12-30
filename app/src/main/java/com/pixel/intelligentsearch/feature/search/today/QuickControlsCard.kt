@@ -650,26 +650,28 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
     }
 
     // Straight on the page, without a card around the controls: a pause between the cards.
-    Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            CardLabel(Symbols.Outlined.Tune, "Quick controls", modifier = Modifier.weight(1f))
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CardLabel(Symbols.Outlined.Tune, "Quick controls", modifier = Modifier.weight(1f), onPage = true)
             // In the header rather than a tile of its own, which sat alone on a second row under four controls.
             Box(
                 Modifier
-                    .offset(x = 14.dp)
                     .size(48.dp)
                     .bouncyClickable(shape = CircleShape) { picking = true }
                     .semantics { contentDescription = "Edit controls" },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(EditIcons.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                Icon(EditIcons.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.onPage, modifier = Modifier.size(20.dp))
             }
         }
         val tiles = shown
         val bounceStates = remember(tiles) { List(tiles.size) { QuickControlBounceState() } }
         // As many to a row as fit at a readable size, up to four, so a narrow card keeps its controls full size.
         val fontScale = LocalDensity.current.fontScale
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             // Larger text needs wider controls for two-line labels: fewer to a row, never a cut-off name.
             val least = CONTROL_MIN_WIDTH * fontScale.coerceAtLeast(1f)
             val columns = ((maxWidth + TILE_GAP) / (least + TILE_GAP)).toInt().coerceIn(1, 4)

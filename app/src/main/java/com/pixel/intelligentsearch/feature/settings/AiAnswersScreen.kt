@@ -30,7 +30,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,6 +40,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -75,7 +75,6 @@ import com.pixel.intelligentsearch.core.ui.aiProviderPillColor
 import com.pixel.intelligentsearch.core.ui.secretForAccessibility
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.di.appEntryPoint
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -147,7 +146,13 @@ internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
     }
     val keyState = keyStates[provider] ?: AiKeyVault.KeyState.ABSENT
     var onPhone by rememberSetting(SettingsManager.AI_ON_PHONE)
-    val phone = rememberPhoneAiState()
+    val phoneAi = remember(context) { context.appEntryPoint.phoneAi() }
+    val phone by phoneAi.status.collectAsStateWithLifecycle()
+    LaunchedEffect(phoneAi, block) {
+        if (block != NetworkPolicy.Block.TOR) {
+            phoneAi.refreshStatus()
+        }
+    }
     val phoneAnswers = onPhone && phone.readiness == PhoneAi.Readiness.READY
 
     val toggleSubtitles = remember(block) {
@@ -207,14 +212,10 @@ internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
                             onCheckedChange = {
                                 if (block == null) {
                                     enabled = it
-                                    // With no key to ask with, the phone's own AI answers from the start where it is ready.
-                                    if (it && phone.readiness == PhoneAi.Readiness.READY && keyStates.values.none { key -> key == AiKeyVault.KeyState.VALID }) {
-                                        onPhone = true
-                                    }
                                 }
                             },
                             enabled = block == null,
-                            showDivider = false
+                            showDivider = phone.readiness != PhoneAi.Readiness.UNSUPPORTED
                         )
                         if (phone.readiness != PhoneAi.Readiness.UNSUPPORTED) {
                             SettingsRowToggle(
@@ -224,8 +225,11 @@ internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
                                 icon = Symbols.Outlined.Memory,
                                 isChecked = onPhone && phone.readiness == PhoneAi.Readiness.READY,
                                 onCheckedChange = { on ->
-                                    if (on && phone.readiness == PhoneAi.Readiness.NEEDS_DOWNLOAD) phone.download { onPhone = true }
-                                    else if (phone.readiness == PhoneAi.Readiness.READY) onPhone = on
+                                    if (on && phone.readiness == PhoneAi.Readiness.NEEDS_DOWNLOAD) {
+                                        phoneAi.startDownload(autoEnableOnComplete = true)
+                                    } else if (phone.readiness == PhoneAi.Readiness.READY) {
+                                        onPhone = on
+                                    }
                                 },
                                 enabled = enabled && block == null && phone.readiness != PhoneAi.Readiness.DOWNLOADING,
                                 showDivider = false
@@ -378,46 +382,10 @@ private const val PHONE_AI_FAILED_SUBTITLE = "The Download Didn't Finish. Turn O
 
 private val PHONE_AI_SUBTITLES = listOf(PHONE_AI_READY_SUBTITLE, PHONE_AI_DOWNLOAD_SUBTITLE, PHONE_AI_FAILED_SUBTITLE)
 
-private fun phoneAiSubtitle(phone: PhoneAiState): String = when (phone.readiness) {
+private fun phoneAiSubtitle(phone: PhoneAi.Status): String = when (phone.readiness) {
     PhoneAi.Readiness.DOWNLOADING -> if (phone.megabytes > 0) "Downloading… ${phone.megabytes} MB" else "Downloading…"
     PhoneAi.Readiness.NEEDS_DOWNLOAD -> if (phone.failed) PHONE_AI_FAILED_SUBTITLE else PHONE_AI_DOWNLOAD_SUBTITLE
     else -> PHONE_AI_READY_SUBTITLE
-}
-
-/** Whether this phone has its own AI, and its download when it needs one. */
-private class PhoneAiState(private val ai: PhoneAi, private val scope: CoroutineScope) {
-    var readiness by mutableStateOf(PhoneAi.Readiness.UNSUPPORTED)
-    var megabytes by mutableLongStateOf(0L)
-    var failed by mutableStateOf(false)
-
-    fun download(onReady: () -> Unit) {
-        readiness = PhoneAi.Readiness.DOWNLOADING
-        failed = false
-        scope.launch {
-            ai.download().collect { step ->
-                when (step) {
-                    is PhoneAi.Download.Progress -> megabytes = step.megabytes
-                    PhoneAi.Download.Done -> {
-                        readiness = PhoneAi.Readiness.READY
-                        onReady()
-                    }
-                    PhoneAi.Download.Failed -> {
-                        readiness = PhoneAi.Readiness.NEEDS_DOWNLOAD
-                        failed = true
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun rememberPhoneAiState(): PhoneAiState {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val state = remember(context) { PhoneAiState(context.appEntryPoint.phoneAi(), scope) }
-    LaunchedEffect(state) { state.readiness = context.appEntryPoint.phoneAi().readiness() }
-    return state
 }
 
 private const val SAVED_KEY_SUPPORTING_TEXT = "Encrypted on This Phone and Never Backed Up."

@@ -533,6 +533,20 @@ class SearchViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            var previousSearchFiles = settingsState.value.searchFiles
+            settingsState.collect { current ->
+                val enabledNow = current.searchFiles && !previousSearchFiles
+                previousSearchFiles = current.searchFiles
+                if (enabledNow) {
+                    val state = _uiState.value
+                    val wantsFiles = state.scoped == null || state.scoped.scope == com.pixel.intelligentsearch.core.search.SearchScope.FILES
+                    if (state.query.isNotBlank() && wantsFiles) {
+                        executeLocalSearch(state.query)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
             corpus.filesRevision.collect { rev ->
                 if (rev > 0L) {
                     _personHubCorpusRevision.update { it + 1 }
@@ -1162,7 +1176,12 @@ class SearchViewModel @Inject constructor(
         if (state.liveAnswer == null || state.liveAnswer.query != previousQuery) return
         if (question !is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Weather &&
             question !is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Translate
-        ) return
+        ) {
+            if (state.liveAnswerSubject != null) {
+                _uiState.update { it.copy(liveAnswerSubject = null) }
+            }
+            return
+        }
         val kept = state.liveAnswerSubject
         val now = android.os.SystemClock.elapsedRealtime()
         if (kept != null && now - kept.shownAtMs < DELETING_WORDS_MS &&
@@ -1264,6 +1283,7 @@ class SearchViewModel @Inject constructor(
         val preservedAttempt = if (sameLiveQuestion) previousLiveRequest.attempt else 0
 
         if (scoped != null) {
+            phoneReadingJob?.cancel()
             aiJob?.cancel()
             aiJob = null
             _aiAnswerState.value = null
@@ -2326,6 +2346,7 @@ class SearchViewModel @Inject constructor(
         phoneReadingJob?.cancel()
         if (phoneReading?.first != query) phoneReading = null
         if (!customPrefs[SettingsManager.AI_ANSWERS_ENABLED] || !customPrefs[SettingsManager.AI_ON_PHONE]) return
+        if (com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(customPrefs) != null) return
         if (phoneReading != null || !_queryConfirmed.value || !com.pixel.intelligentsearch.core.ai.PhrasedRequest.mayBeOne(query)) return
         phoneReadingJob = viewModelScope.launch(defaultDispatcher) {
             delay(PHONE_READING_PAUSE_MS)
@@ -2390,10 +2411,17 @@ class SearchViewModel @Inject constructor(
      */
     fun askAi() {
         val query = _uiState.value.query
-        // Try Again on a follow-up that failed asks that one again, not the question that began the conversation.
+        // Try Again retries the exact failed turn on the exact destination (on-phone vs cloud provider).
         val failed = _aiAnswerState.value as? com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed
-        if (failed != null && failed.earlier.isNotEmpty()) {
-            streamAi(query, failed.question, failed.earlier)
+        if (failed != null) {
+            val targetQuestion = if (failed.earlier.isEmpty()) query else failed.question
+            streamAi(
+                query = query,
+                question = targetQuestion,
+                earlier = failed.earlier,
+                answeredBy = failed.provider.takeUnless { failed.onPhone },
+                forceOnPhone = failed.onPhone
+            )
             return
         }
         if (_uiState.value.askAi == null) return
@@ -2408,7 +2436,8 @@ class SearchViewModel @Inject constructor(
             _uiState.value.query, text,
             current.earlier + com.pixel.intelligentsearch.core.ai.AiTurn(current.question, current.text),
             // The conversation goes on where it began: with the provider that answered, or on the phone.
-            answeredBy = current.provider.takeUnless { current.onPhone }
+            answeredBy = current.provider.takeUnless { current.onPhone },
+            forceOnPhone = current.onPhone
         )
     }
 
@@ -2416,18 +2445,26 @@ class SearchViewModel @Inject constructor(
         query: String,
         question: String,
         earlier: List<com.pixel.intelligentsearch.core.ai.AiTurn>,
-        answeredBy: com.pixel.intelligentsearch.core.ai.AiProvider? = null
+        answeredBy: com.pixel.intelligentsearch.core.ai.AiProvider? = null,
+        forceOnPhone: Boolean = false
     ) {
         aiTriedProviders = emptySet()
         _fallbackAiProvider.value = null
         val engine = aiAnswers.get()
+        val usesPhone = forceOnPhone || (answeredBy == null && engine.usesPhone)
         startAiAnswerStream(
             query = query,
             provider = { answeredBy ?: engine.provider },
-            stream = { engine.ask(question, providerOverride = answeredBy, earlier = earlier) },
+            stream = { engine.ask(question, providerOverride = answeredBy, earlier = earlier, forceOnPhone = usesPhone) },
             hasKey = ::hasAiKeyFor,
             networkAllowed = { com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(customPrefs) == null },
-            streamForFallback = { altProvider -> engine.ask(question, providerOverride = altProvider, earlier = earlier) }
+            // Never auto-fall back when the destination is pinned (on-phone or an explicitly chosen/retried provider).
+            streamForFallback = if (usesPhone || answeredBy != null) null else { altProvider ->
+                engine.ask(question, providerOverride = altProvider, earlier = earlier)
+            },
+            onPhone = usesPhone,
+            askedQuestion = question,
+            earlierTurns = earlier
         )
     }
 
@@ -2439,12 +2476,16 @@ class SearchViewModel @Inject constructor(
         _fallbackAiProvider.value = null
         val engine = aiAnswers.get()
         val asked = _aiAnswerState.value?.takeIf { it.earlier.isNotEmpty() }
+        val targetQuestion = asked?.question ?: query
+        val targetEarlier = asked?.earlier.orEmpty()
         startAiAnswerStream(
             query = query,
             provider = { targetProvider },
-            stream = { engine.ask(asked?.question ?: query, providerOverride = targetProvider, earlier = asked?.earlier.orEmpty()) },
+            stream = { engine.ask(targetQuestion, providerOverride = targetProvider, earlier = targetEarlier) },
             hasKey = ::hasAiKeyFor,
-            networkAllowed = { com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(customPrefs) == null }
+            networkAllowed = { com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(customPrefs) == null },
+            askedQuestion = targetQuestion,
+            earlierTurns = targetEarlier
         )
     }
 
@@ -2454,7 +2495,10 @@ class SearchViewModel @Inject constructor(
         stream: () -> Flow<com.pixel.intelligentsearch.core.ai.AiAnswerState>,
         hasKey: (com.pixel.intelligentsearch.core.ai.AiProvider) -> Boolean = { false },
         networkAllowed: () -> Boolean = { false },
-        streamForFallback: ((com.pixel.intelligentsearch.core.ai.AiProvider) -> Flow<com.pixel.intelligentsearch.core.ai.AiAnswerState>)? = null
+        streamForFallback: ((com.pixel.intelligentsearch.core.ai.AiProvider) -> Flow<com.pixel.intelligentsearch.core.ai.AiAnswerState>)? = null,
+        onPhone: Boolean = false,
+        askedQuestion: String = query,
+        earlierTurns: List<com.pixel.intelligentsearch.core.ai.AiTurn> = emptyList()
     ) {
         aiJob?.cancel()
         _fallbackAiProvider.value = null
@@ -2462,7 +2506,8 @@ class SearchViewModel @Inject constructor(
             class TerminalFailureSignal(val failure: com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed) : Throwable()
             suspend fun runStream(
                 activeProvider: () -> com.pixel.intelligentsearch.core.ai.AiProvider,
-                activeStream: () -> Flow<com.pixel.intelligentsearch.core.ai.AiAnswerState>
+                activeStream: () -> Flow<com.pixel.intelligentsearch.core.ai.AiAnswerState>,
+                isOnPhone: Boolean
             ): com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed? {
                 var terminalFailure: com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed? = null
                 try {
@@ -2487,17 +2532,19 @@ class SearchViewModel @Inject constructor(
                     throw e
                 } catch (_: Throwable) {
                     terminalFailure = com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed(
-                        provider = activeProvider(),
-                        question = query,
-                        problem = com.pixel.intelligentsearch.core.ai.AiProblem.PROVIDER
+                        provider = if (isOnPhone) com.pixel.intelligentsearch.core.ai.AiProvider.GEMINI else activeProvider(),
+                        question = askedQuestion,
+                        problem = if (isOnPhone) com.pixel.intelligentsearch.core.ai.AiProblem.PHONE else com.pixel.intelligentsearch.core.ai.AiProblem.PROVIDER,
+                        earlier = earlierTurns,
+                        onPhone = isOnPhone
                     )
                 }
                 return terminalFailure
             }
 
-            var failed = runStream(provider, stream)
+            var failed = runStream(provider, stream, onPhone)
             val answered = _aiAnswerState.value
-            if (_uiState.value.query == query && (failed?.onPhone == true || (failed == null && answered?.onPhone == true))) {
+            if (_uiState.value.query == query && (onPhone || failed?.onPhone == true || (failed == null && answered?.onPhone == true))) {
                 // The phone answered, or couldn't: a provider with a key is one tap away, never asked by itself, since
                 // only that tap may send the question anywhere.
                 val alternate = if (networkAllowed()) withContext(ioDispatcher) {
@@ -2519,7 +2566,7 @@ class SearchViewModel @Inject constructor(
                     }
                     if (autoAlt != null && _uiState.value.query == query) {
                         aiTriedProviders = aiTriedProviders + autoAlt
-                        failed = runStream({ autoAlt }, { streamForFallback(autoAlt) })
+                        failed = runStream({ autoAlt }, { streamForFallback(autoAlt) }, isOnPhone = false)
                     }
                 }
             }

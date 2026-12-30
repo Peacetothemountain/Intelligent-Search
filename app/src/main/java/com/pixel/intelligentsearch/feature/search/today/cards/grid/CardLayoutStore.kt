@@ -160,9 +160,22 @@ internal class CardLayoutStore(context: Context) {
         out
     }
 
+    /** Every saved-search query still referenced by the active layout or any retained Day Mode layout. */
+    fun allReferencedSavedQueries(): Set<String> = synchronized(lock) {
+        val out = HashSet<String>()
+        fun collect(lay: DiscoverLayout) {
+            for (card in lay.cards) {
+                if (card.kind == CardKind.SEARCH && !card.query.isNullOrBlank()) out += card.query
+            }
+        }
+        collect(state.value)
+        for (lay in modeLayouts.values) collect(lay)
+        out
+    }
+
     /**
-     * When Day Modes is disabled, propagate explicit deletions of custom App widget or Website cards
-     * into retained [modeLayouts] so `AppWidgetHost` IDs and Website caches are never leaked forever.
+     * When Day Modes is disabled, propagate explicit deletions of custom App widget, Website, or Saved Search cards
+     * into retained [modeLayouts] so `AppWidgetHost` IDs, Website caches, and saved-search markers are never leaked.
      */
     private fun pruneDeletedCustomCardsLocked(prev: DiscoverLayout, next: DiscoverLayout) {
         if (dayModesFlow.value.enabled || modeLayouts.isEmpty()) return
@@ -175,12 +188,17 @@ internal class CardLayoutStore(context: Context) {
         val nextSites = next.cards.mapNotNullTo(HashSet()) { if (it.kind == CardKind.SITE && !it.url.isNullOrBlank()) siteKey(it.url) else null }
         val removedSites = prevSites - nextSites
 
-        if (removedWidgets.isEmpty() && removedSites.isEmpty()) return
+        val prevQueries = prev.cards.mapNotNullTo(HashSet()) { if (it.kind == CardKind.SEARCH && !it.query.isNullOrBlank()) it.query else null }
+        val nextQueries = next.cards.mapNotNullTo(HashSet()) { if (it.kind == CardKind.SEARCH && !it.query.isNullOrBlank()) it.query else null }
+        val removedQueries = prevQueries - nextQueries
+
+        if (removedWidgets.isEmpty() && removedSites.isEmpty() && removedQueries.isEmpty()) return
         for (mode in modeLayouts.keys.toList()) {
             val saved = modeLayouts[mode] ?: continue
             val filtered = saved.cards.filterNot { card ->
                 (card.kind == CardKind.APP && card.widgetId in removedWidgets) ||
-                    (card.kind == CardKind.SITE && !card.url.isNullOrBlank() && siteKey(card.url) in removedSites)
+                    (card.kind == CardKind.SITE && !card.url.isNullOrBlank() && siteKey(card.url) in removedSites) ||
+                    (card.kind == CardKind.SEARCH && !card.query.isNullOrBlank() && card.query in removedQueries)
             }
             if (filtered.size != saved.cards.size) {
                 modeLayouts[mode] = normalizedLayout(saved.copy(cards = filtered))
@@ -760,7 +778,8 @@ internal fun normalizedLayout(layout: DiscoverLayout): DiscoverLayout {
             id = id,
             frame = tidyFrame(card.frame),
             form = if (card.kind.shaped) card.form else CardForm.CARD,
-            shape = card.shape.takeIf { it in CARD_SHAPES } ?: CARD_SHAPES.first()
+            shape = card.shape.takeIf { it in CARD_SHAPES } ?: CARD_SHAPES.first(),
+            query = if (card.kind == CardKind.SEARCH) card.query else null
         )
     }
     val hidden = layout.hidden.filter { it.builtIn && it !in kinds }.toSet()

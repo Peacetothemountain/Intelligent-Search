@@ -610,9 +610,19 @@ internal fun FocusDialCard(
                 ) {
                     if (!notifOk) {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            notifRationaleBefore = context.findActivity()
+                            val hostActivity = context.findActivity()
+                            notifRationaleBefore = hostActivity
                                 ?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
-                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            if (hostActivity == null) {
+                                DiscoverOverlayService.pendingOverlayLeaveBy = null
+                                DiscoverOverlayService.pendingOverlayNotifOrigin = DiscoverOverlayService.NOTIF_ORIGIN_FOCUS
+                            }
+                            try {
+                                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } finally {
+                                DiscoverOverlayService.pendingOverlayNotifOrigin = null
+                                DiscoverOverlayService.pendingOverlayLeaveBy = null
+                            }
                         } else {
                             openSettingsPageToGrant(context, modeManager.notificationSettingsIntent())
                         }

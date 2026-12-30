@@ -773,7 +773,9 @@ internal fun NaturalCardBody(
         CardKind.WORD -> WordOfTheDay(state.word, onSearch, onNextWord = { state.wordOffset++ })
         CardKind.YEAR -> state.countdown?.let { CountdownCard(it, narrow) }
         CardKind.TOMORROW -> Tomorrow(state.today.plusDays(1), state.alarmTomorrow?.triggerAt, state.tomorrowWeather, state.tomorrowEvent, narrow)
-        CardKind.SEARCH -> spec.query?.let { SavedSearchCard(it, state.sources, state.active, state.readNow, onSearch) }
+        CardKind.SEARCH -> spec.query?.let {
+            SavedSearchCard(it, state.sources, state.active, state.readNow, onSearch, refreshToken = state.refreshToken)
+        }
         CardKind.APP, CardKind.SITE -> Unit
     }
 }

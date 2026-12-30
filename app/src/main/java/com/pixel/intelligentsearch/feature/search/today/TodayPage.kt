@@ -197,8 +197,7 @@ internal const val REFRESH_MS = 15 * 60_000L
 internal const val LEAD_SETTLES_MS = 3_000L
 internal const val LEAD_EVENT_MS = 60 * 60_000L
 
-/** The height (dp) of the small cards that share a row, and the largest text they still read well at. */
-private const val SMALL_CARD_HEIGHT = 136f
+/** The largest text size at which small cards still share a row cleanly. */
 private const val SMALL_FONT_MOST = 1.3f
 
 /** The page's look: Up Next on the primary container, other cards on the container colors, round 24 to 28 dp corners. */
@@ -652,6 +651,9 @@ internal fun TodayPage(
                 }
                 if (siteUrls.isNotEmpty()) siteSource.forceRefresh(siteUrls)
                 if (shapedWidgetIds.isNotEmpty()) widgets.refresh(shapedWidgetIds)
+                if (cardStore.layout.value.cards.any { it.kind == CardKind.SEARCH }) {
+                    context.appEntryPoint.corpusIndexManager().forceReindexFiles()
+                }
                 refreshToken++
                 val elapsed = System.currentTimeMillis() - startedAt
                 if (elapsed < 350L) delay(350L - elapsed)
@@ -707,6 +709,7 @@ internal fun TodayPage(
                                     widgetId = newCard.widgetId,
                                     provider = newCard.provider,
                                     url = null,
+                                    query = null,
                                     form = targetForm,
                                     frame = old.frame.copy(x = targetX, width = targetWidth, height = targetHeight)
                                 )
@@ -716,6 +719,11 @@ internal fun TodayPage(
                         } else {
                             now.copy(cards = now.cards + newCard)
                         }
+                    }
+                    // Clean up seen-timestamps if a non-edit widget replacement replaced a Saved Search card.
+                    val replacedOld = cardLayout.cards.firstOrNull { it.id == replaceCardId }
+                    if (replacedOld?.kind == CardKind.SEARCH) {
+                        forgetSavedSearch(context, replacedOld.query.orEmpty(), cardStore.allReferencedSavedQueries())
                     }
                 }
                 editState.announce("Widget replaced")
@@ -739,15 +747,58 @@ internal fun TodayPage(
     // back on the way up, at either end, and where there is nothing to scroll.
     var readingDown by remember { mutableStateOf(false) }
     val talkBack = remember(context) { context.getSystemService(android.view.accessibility.AccessibilityManager::class.java) }
-    LaunchedEffect(scroll) {
+    fun readSpokenActive(): Boolean = talkBack?.getEnabledAccessibilityServiceList(
+        android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_SPOKEN
+    )?.isNotEmpty() == true
+    var touchExploration by remember(talkBack) { mutableStateOf(talkBack?.isTouchExplorationEnabled == true) }
+    var spokenActive by remember(talkBack) { mutableStateOf(readSpokenActive()) }
+    DisposableEffect(talkBack) {
+        if (talkBack == null) return@DisposableEffect onDispose {}
+        val touchListener = android.view.accessibility.AccessibilityManager.TouchExplorationStateChangeListener { enabled ->
+            touchExploration = enabled
+            if (enabled) readingDown = false
+        }
+        val stateListener = android.view.accessibility.AccessibilityManager.AccessibilityStateChangeListener {
+            val spoken = readSpokenActive()
+            spokenActive = spoken
+            if (spoken) readingDown = false
+        }
+        val servicesListener = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            android.view.accessibility.AccessibilityManager.AccessibilityServicesStateChangeListener {
+                val spoken = readSpokenActive()
+                spokenActive = spoken
+                if (spoken) readingDown = false
+            }
+        } else null
+        talkBack.addTouchExplorationStateChangeListener(touchListener)
+        talkBack.addAccessibilityStateChangeListener(stateListener)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && servicesListener != null) {
+            talkBack.addAccessibilityServicesStateChangeListener(servicesListener)
+        }
+        touchExploration = talkBack.isTouchExplorationEnabled
+        spokenActive = readSpokenActive()
+        onDispose {
+            talkBack.removeTouchExplorationStateChangeListener(touchListener)
+            talkBack.removeAccessibilityStateChangeListener(stateListener)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && servicesListener != null) {
+                talkBack.removeAccessibilityServicesStateChangeListener(servicesListener)
+            }
+        }
+    }
+    LaunchedEffect(scroll, active, touchExploration, spokenActive) {
+        if (!active || touchExploration || spokenActive) {
+            readingDown = false
+            return@LaunchedEffect
+        }
         val slop = with(density) { 24.dp.toPx() }.toInt()
         var turned = scroll.value
-        snapshotFlow { scroll.value }.collect { at ->
+        snapshotFlow { Triple(scroll.value, scroll.maxValue, editState.editing) }.collect { (at, maxVal, isEditing) ->
             when {
-                at <= slop || at >= scroll.maxValue - slop -> { readingDown = false; turned = at }
+                isEditing || at <= slop || maxVal <= slop || at >= maxVal - slop -> {
+                    readingDown = false
+                    turned = at
+                }
                 readingDown -> if (at > turned) turned = at else if (turned - at > slop) { readingDown = false; turned = at }
-                // TalkBack keeps them: its user can't see that they would come back.
-                talkBack?.isTouchExplorationEnabled == true || editState.editing -> turned = at
                 else -> if (at < turned) turned = at else if (at - turned > slop) { readingDown = true; turned = at }
             }
         }
@@ -795,7 +846,7 @@ internal fun TodayPage(
     val heldSmall = remember(pageState) { arrayOf(smallNow) }
     if (!editState.editing) heldSmall[0] = smallNow
     val small = heldSmall[0]
-    val dayPage = remember(lead, small, density.fontScale) { DayPage(lead, small, SMALL_CARD_HEIGHT * density.fontScale.coerceAtLeast(1f)) }
+    val dayPage = remember(lead, small) { DayPage(lead, small, smallHeight = 0f) }
     val pageLayout = remember(cardLayout, followsDay, dayPage) { if (followsDay) dayPage.show(cardLayout) else cardLayout }
     val savePage: (DiscoverLayout) -> Unit = { new ->
         // Undone, or with only a card added, it is still the default arrangement.
@@ -1257,6 +1308,7 @@ internal fun TodayPage(
                                                 widgetId = 0,
                                                 provider = null,
                                                 url = newCard.url,
+                                                query = null,
                                                 form = newCard.form,
                                                 shape = newCard.shape,
                                                 frame = old.frame.copy(height = targetHeight)
@@ -1268,6 +1320,10 @@ internal fun TodayPage(
                                         now.copy(cards = now.cards + newCard)
                                     }
                                 }
+                                val replacedOld = cardLayout.cards.firstOrNull { it.id == replaceCardId }
+                                if (replacedOld?.kind == CardKind.SEARCH) {
+                                    forgetSavedSearch(context, replacedOld.query.orEmpty(), cardStore.allReferencedSavedQueries())
+                                }
                             }
                         } else if (editState.editing) {
                             editState.addCustomCard(newCard)
@@ -1278,7 +1334,7 @@ internal fun TodayPage(
                 )
             },
             onRemoveCustom = {
-                if (it.kind == CardKind.SEARCH) forgetSavedSearch(context, it.query.orEmpty(), cardStore.layout.value)
+                if (it.kind == CardKind.SEARCH) forgetSavedSearch(context, it.query.orEmpty(), cardStore.allReferencedSavedQueries())
                 forgetCard(
                     spec = it,
                     layout = cardStore.layout.value,

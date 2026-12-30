@@ -52,6 +52,7 @@ class EverySettingBackupTest {
         SettingsManager.SEARCH_WEB_SUGGESTIONS,
         SettingsManager.LIVE_CURRENCY_RATES,
         SettingsManager.AI_ANSWERS_ENABLED,
+        SettingsManager.AI_ON_PHONE,
         SettingsManager.TODAY_LEAVE_BY,
         SettingsManager.CONTACT_DIRECT_CALL,
         SettingsManager.NOTIFICATION_SHORTCUT,

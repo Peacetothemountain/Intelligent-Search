@@ -142,10 +142,10 @@ internal fun DiscoverFoldableTwoPaneBody(
             if (spec.mode == CardMode.SHAPED) return@buildFoldableBrowsingColumns true
             if (spec.frame.width > 0.52f) return@buildFoldableBrowsingColumns false
             if (spec.mode == CardMode.BOX) {
-                val minFrac = editState.runtimeMinWidthFraction(spec)
-                if (minFrac > 0.52f) return@buildFoldableBrowsingColumns false
-                // Promote widgets whose Edit-canvas minimum width exceeds our half-tile width.
-                if (minFrac * 520f > maxHalfTileDp.value) return@buildFoldableBrowsingColumns false
+                val minDp = editState.runtimeMinWidthDp(spec)
+                if (minDp > maxHalfTileDp.value) return@buildFoldableBrowsingColumns false
+            } else if (spec.mode == CardMode.NATURAL && !spec.kind.shaped && spec.kind.minCardDp > maxHalfTileDp.value) {
+                return@buildFoldableBrowsingColumns false
             }
             true
         }

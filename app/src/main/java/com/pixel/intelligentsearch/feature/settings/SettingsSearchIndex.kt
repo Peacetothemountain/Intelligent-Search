@@ -266,7 +266,7 @@ internal object SettingsSearchIndex {
             section = "Search Sources › Web",
             route = Route.AiAnswers,
             icon = Symbols.Outlined.AutoAwesome,
-            synonyms = listOf("gemini", "openai", "claude", "llm", "api key", "ai", "assistant", "chat", "gemini nano", "on device", "on this phone", "web lookup", "follow up")
+            synonyms = listOf("gemini", "openai", "claude", "llm", "api key", "ai", "assistant", "chat", "gemini nano", "on device", "on this phone", "follow up")
         ),
 
         // Contacts and Files

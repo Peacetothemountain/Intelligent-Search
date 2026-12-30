@@ -193,6 +193,8 @@ class BackupManager @Inject constructor(
             SettingsManager.SEARCH_WEB_SUGGESTIONS to "Web Suggestions",
             SettingsManager.LIVE_CURRENCY_RATES to "Live Currency Rates",
             SettingsManager.AI_ANSWERS_ENABLED to "AI Answers",
+            // Runs Google ML Kit Gemini Nano on supported phones and sends Google usage statistics.
+            SettingsManager.AI_ON_PHONE to "Use This Phone's AI",
             // Off-device Calendar event address geocoding and immediate phone dialing require explicit user opt-in.
             SettingsManager.TODAY_LEAVE_BY to "Leave-By Time",
             SettingsManager.CONTACT_DIRECT_CALL to "Direct Call",
@@ -1296,10 +1298,12 @@ class BackupManager @Inject constructor(
             val seen = local.mapTo(HashSet()) { it.query.lowercase(Locale.ROOT) }
             val before = local.minOfOrNull { it.timestamp } ?: System.currentTimeMillis()
             val entities = cleanedHistory.filter { seen.add(it.lowercase(Locale.ROOT)) }
-                .take(HISTORY_LIMIT - local.size)
+                .take((HISTORY_LIMIT - local.size).coerceAtLeast(0))
                 .mapIndexed { idx, q -> HistoryEntity(query = q, timestamp = before - (idx + 1) * 1000L) }
-            historyDao.insertSearches(entities)
-            restoredCount += cleanedHistory.size
+            if (entities.isNotEmpty()) {
+                historyDao.insertSearches(entities)
+            }
+            restoredCount += entities.size
         }
 
         // 5. Update Home Screen Widgets immediately

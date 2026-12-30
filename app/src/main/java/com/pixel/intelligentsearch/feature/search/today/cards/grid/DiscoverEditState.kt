@@ -717,6 +717,7 @@ internal class DiscoverEditState(
             widgetId = newCard.widgetId,
             provider = newCard.provider,
             url = null,
+            query = null,
             form = targetForm,
             frame = oldSpec.frame.copy(x = targetX, width = targetWidth, height = targetHeight)
         )
@@ -797,6 +798,7 @@ internal class DiscoverEditState(
             widgetId = 0,
             provider = null,
             url = newCard.url,
+            query = null,
             form = targetForm,
             shape = newCard.shape,
             frame = oldSpec.frame.copy(height = targetHeight)
@@ -894,6 +896,16 @@ internal class DiscoverEditState(
         val least = widgetLeastDp(spec) ?: return 0f
         if (least.first <= 0f) return 0f
         return (leastWidth(spec) / pagePx).coerceIn(0f, 1f)
+    }
+
+    /**
+     * Width-independent runtime minimum width (dp) for a live [CardMode.BOX] widget, safe to read even when
+     * [DiscoverGrid] is not mounted (such as unfolded foldable two-pane browsing).
+     */
+    internal fun runtimeMinWidthDp(spec: CardSpec): Float {
+        if (spec.kind != CardKind.APP || spec.mode != CardMode.BOX) return 0f
+        val least = widgetLeastDp(spec)?.first ?: 0f
+        return if (least > 0f) maxOf(spec.kind.minCardDp.toFloat(), least) else 0f
     }
 
     /**

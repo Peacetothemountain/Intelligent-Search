@@ -548,11 +548,28 @@ open class MainActivity :
     /** The home screen's search bar this was opened from ([BarOrigin]); only this app's own bar can say so. */
     private var barOrigin by mutableStateOf<com.pixel.intelligentsearch.feature.search.BarOrigin?>(null)
 
+    private var barOriginConfigKey: Triple<Int, Int, Int>? = null
+
+    private fun currentBarConfigKey(config: android.content.res.Configuration = resources.configuration): Triple<Int, Int, Int> =
+        Triple(config.screenWidthDp, config.screenHeightDp, config.orientation)
+
     private fun tappedBar(intent: Intent?): com.pixel.intelligentsearch.feature.search.BarOrigin? {
         if (!translucentLaunch || isInMultiWindowMode) return null
-        return com.pixel.intelligentsearch.feature.search.BarOrigin.from(
+        val origin = com.pixel.intelligentsearch.feature.search.BarOrigin.from(
             intent, resources.displayMetrics.density, resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
         )
+        barOriginConfigKey = if (origin != null) currentBarConfigKey() else null
+        return origin
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val launchedKey = barOriginConfigKey
+        if (barOrigin != null && (isInMultiWindowMode || (launchedKey != null && currentBarConfigKey(newConfig) != launchedKey))) {
+            barOrigin = null
+            barOriginConfigKey = null
+            setBlurFraction(blurFraction)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

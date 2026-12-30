@@ -103,6 +103,7 @@ object ImageTextReader {
     /** ImageDecoder turns the picture upright from its EXIF data, so the text is read the way it is seen. */
     private fun decode(context: Context, file: FileItem): Bitmap? = try {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, file.uri.toUri())) { decoder, info, _ ->
+            // ML Kit InputImage.fromBitmap requires ARGB_8888; keep default memory policy (not LOW_RAM/RGB_565).
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             val longest = maxOf(info.size.width, info.size.height)
             if (longest > MAX_READ_SIDE) {
@@ -113,6 +114,9 @@ object ImageTextReader {
                 )
             }
         }
+    } catch (_: OutOfMemoryError) {
+        Log.w(TAG, "Image skipped: out of memory")
+        null
     } catch (e: Exception) {
         Log.w(TAG, "Image not decoded: ${e.javaClass.simpleName}") // messages can name files
         null

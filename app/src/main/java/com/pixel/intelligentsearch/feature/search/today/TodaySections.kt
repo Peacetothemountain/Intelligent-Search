@@ -471,7 +471,7 @@ internal fun WeatherRetryCard(onRetry: () -> Unit, modifier: Modifier = Modifier
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                "Couldn't load the forecast. Check your connection or Location.",
+                "Couldn't load the forecast. Check your connection or location.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f)
@@ -1131,7 +1131,14 @@ private fun TileLabel(icon: ImageVector, label: String) = CardLabel(icon, label)
  * would read badly).
  */
 @Composable
-internal fun CardLabel(icon: ImageVector, label: String, modifier: Modifier = Modifier, detail: String? = null, spokenDetail: String? = detail) {
+internal fun CardLabel(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    detail: String? = null,
+    spokenDetail: String? = detail,
+    onPage: Boolean = false
+) {
     val scheme = MaterialTheme.colorScheme
     val configuration = LocalConfiguration.current
     // Whether the name was cut on its one line beside the detail ("Pick up ..." at the largest text on a narrow card).
@@ -1139,12 +1146,14 @@ internal fun CardLabel(icon: ImageVector, label: String, modifier: Modifier = Mo
     // Wherever the name fits, the label is drawn exactly as it always was.
     val windowWidth = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
     var cut by remember(label, detail, windowWidth, configuration.fontScale) { mutableStateOf(false) }
+    val labelColor = if (onPage) scheme.onPage else scheme.onSurfaceVariant
+    val iconColor = if (onPage) scheme.accentOnPage else scheme.primary
     val name: @Composable (Modifier) -> Unit = { nameModifier ->
         Text(
             label,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
-            color = scheme.onSurfaceVariant,
+            color = labelColor,
             maxLines = if (cut) 2 else 1,
             overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (!cut && it.hasVisualOverflow) cut = true },
@@ -1156,7 +1165,7 @@ internal fun CardLabel(icon: ImageVector, label: String, modifier: Modifier = Mo
             Text(
                 detail,
                 style = MaterialTheme.typography.labelMedium,
-                color = scheme.primary,
+                color = iconColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = detailModifier.clearAndSetSemantics { text = AnnotatedString(spokenDetail ?: detail) }
@@ -1166,7 +1175,7 @@ internal fun CardLabel(icon: ImageVector, label: String, modifier: Modifier = Mo
     if (cut && detail != null) {
         Column(modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, tint = scheme.primary, modifier = Modifier.size(16.dp))
+                Icon(icon, null, tint = iconColor, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(7.dp))
                 name(Modifier.weight(1f, fill = false))
             }
@@ -1175,7 +1184,7 @@ internal fun CardLabel(icon: ImageVector, label: String, modifier: Modifier = Mo
         }
     } else {
         Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = scheme.primary, modifier = Modifier.size(16.dp))
+            Icon(icon, null, tint = iconColor, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(7.dp))
             name(Modifier.weight(1f, fill = false))
             if (detail != null) {
@@ -1319,7 +1328,12 @@ internal fun LeftOff(searches: List<String>, onSearch: (String) -> Unit) {
     }
     // Straight on the page: the searches are cards of their own.
     Column(Modifier.fillMaxWidth()) {
-        CardLabel(Symbols.Filled.History, "Pick up where you left off", modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 10.dp))
+        CardLabel(
+            Symbols.Filled.History,
+            "Pick up where you left off",
+            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+            onPage = true
+        )
         Row(
             Modifier
                 .onGloballyPositioned { coordsRef[0] = it }

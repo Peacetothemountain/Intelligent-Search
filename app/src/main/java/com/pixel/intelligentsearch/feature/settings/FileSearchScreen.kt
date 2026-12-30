@@ -1,10 +1,12 @@
 package com.pixel.intelligentsearch.feature.settings
 
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
+import com.pixel.intelligentsearch.core.data.settings.put
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import android.content.SharedPreferences
 import android.widget.Toast
+import androidx.core.content.edit
 import com.pixel.intelligentsearch.core.data.UserGrantedFiles
 import com.pixel.intelligentsearch.core.files.ImageTextReader
 import kotlinx.coroutines.Dispatchers
@@ -386,10 +388,16 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     var imageText by rememberSetting(SettingsManager.FILES_IMAGE_TEXT)
                     SettingsRowToggle(
                         title = "Search Text in Images",
-                        subtitle = "Find Screenshots and Photos by Text. Google Play Services Reads It on Your Phone and Sends Google Usage Statistics. Images Never Leave Your Phone.",
+                        subtitle = if (searchFiles) {
+                            "Find Screenshots and Photos by Text. Google Play Services Reads It on Your Phone and Sends Google Usage Statistics. Images Never Leave Your Phone."
+                        } else {
+                            "Turn On File Search Above to Read Text Inside Screenshots and Photos."
+                        },
                         icon = Symbols.Filled.ImageSearch,
-                        isChecked = imageText,
+                        isChecked = imageText && searchFiles,
+                        enabled = searchFiles,
                         onCheckedChange = { enabled ->
+                            if (!searchFiles) return@SettingsRowToggle
                             imageText = enabled
                             val app = context.applicationContext
                             val ep = dagger.hilt.android.EntryPointAccessors.fromApplication(
@@ -403,12 +411,12 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                                     ImageTextReader.Readiness.READY -> ep.fileContentIndex().runScheduledIndex(app)
                                     ImageTextReader.Readiness.DOWNLOADING -> withContext(Dispatchers.Main) {
                                         // The idle indexing job picks the images up once the download is in.
-                                        if (imageText) {
+                                        if (ImageTextReader.isEnabled(app)) {
                                             Toast.makeText(app, "Google Play services is downloading the text reader. Images will be searchable later.", Toast.LENGTH_LONG).show()
                                         }
                                     }
                                     ImageTextReader.Readiness.UNAVAILABLE -> withContext(Dispatchers.Main) {
-                                        imageText = false
+                                        SettingsManager.storedPrefs(app).edit { put(SettingsManager.FILES_IMAGE_TEXT, false) }
                                         Toast.makeText(app, "Can't read text in images. Google Play services is unavailable.", Toast.LENGTH_LONG).show()
                                     }
                                 }

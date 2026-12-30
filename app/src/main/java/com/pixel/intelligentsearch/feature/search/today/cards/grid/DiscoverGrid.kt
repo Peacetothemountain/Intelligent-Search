@@ -304,6 +304,8 @@ internal fun DiscoverGrid(
     EnsureSelectedVisible(state, selected, active != null, state.strip, scroll)
     AutoScroll(state, scroll)
     val cardLongPressSuppressor = remember(state) { CardLongPressSuppressor() }
+    val pairHeightTick = remember { mutableIntStateOf(0) }
+    val lastPairMismatchSig = remember { arrayOf("") }
 
     val showResizeBadge = active != null && (active.pinching || active.gripping)
 
@@ -386,8 +388,9 @@ internal fun DiscoverGrid(
                 }
             }
         ) { measurables, constraints ->
-            // Read off-main widget bounds version so widgets update cleanly once loaded.
+            // Read off-main widget bounds version and pair equalization tick so cards re-measure cleanly.
             state.widgetLeastVersion
+            pairHeightTick.intValue
             val width = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
             val gap = GAP.roundToPx()
             val page = width + gap
@@ -433,6 +436,38 @@ internal fun DiscoverGrid(
             } else {
                 emptyMap()
             }
+            // Equalize side-by-side browsing NATURAL half-width cards (e.g. DayPage small pairs) to the taller
+            // partner's true intrinsic height without ever setting a fixed maxHeight clip.
+            val browsingPairedPartners = if (!editing && page > 0) {
+                val partners = HashMap<String, String>()
+                fun pairableFullSurface(spec: CardSpec): Boolean {
+                    if (spec.mode != CardMode.NATURAL || spec.frame.height != 0f || spec.frame.gap != 0f) return false
+                    if (spec.frame.width > 0.52f) return false
+                    if (spec.kind == CardKind.CATCH_UP || spec.kind == CardKind.CONTROLS || spec.kind == CardKind.LEFT_OFF) return false
+                    val drawnDp = (((spec.frame.width * page).roundToInt() - gap).coerceAtLeast(1)) / density
+                    if (shouldUseCompactForm(spec, drawnDp, state.minCardDp(spec))) return false
+                    return true
+                }
+                var i = 0
+                while (i + 1 < onPage.size) {
+                    val a = onPage[i]
+                    val b = onPage[i + 1]
+                    if (pairableFullSurface(a) && pairableFullSurface(b) &&
+                        a.frame.x < 0.25f && b.frame.x >= 0.25f &&
+                        a.frame.x + a.frame.width <= b.frame.x + 0.01f &&
+                        a.id !in browsingLeftOverrides && b.id !in browsingLeftOverrides
+                    ) {
+                        partners[a.id] = b.id
+                        partners[b.id] = a.id
+                        i += 2
+                    } else {
+                        i++
+                    }
+                }
+                partners
+            } else {
+                emptyMap()
+            }
             val placeables = HashMap<String, Placeable>(onPage.size)
             val flowCards = ArrayList<FlowCard>(onPage.size)
             var liveIndex = -1
@@ -457,8 +492,23 @@ internal fun DiscoverGrid(
                         if (height > 0) {
                             measurable.measure(Constraints(minWidth = drawnWidth, maxWidth = drawnWidth, minHeight = height, maxHeight = height))
                         } else {
-                            measurable.measure(Constraints(minWidth = drawnWidth, maxWidth = drawnWidth)).also {
-                                if (!isLive) state.naturalHeights[spec.id] = it.height + gap
+                            val partnerId = browsingPairedPartners[spec.id]
+                            val myNatural = state.naturalHeights[spec.id]?.minus(gap) ?: 0
+                            val partnerNatural = if (partnerId != null) (state.naturalHeights[partnerId]?.minus(gap) ?: 0) else 0
+                            val equalizedMin = if (partnerNatural > myNatural && myNatural > 0) partnerNatural else 0
+                            measurable.measure(
+                                Constraints(
+                                    minWidth = drawnWidth,
+                                    maxWidth = drawnWidth,
+                                    minHeight = equalizedMin
+                                )
+                            ).also {
+                                if (!isLive && equalizedMin == 0) {
+                                    state.naturalHeights[spec.id] = it.height + gap
+                                } else if (!isLive && it.height > equalizedMin) {
+                                    // Grew taller than its partner: become the new natural leader.
+                                    state.naturalHeights[spec.id] = it.height + gap
+                                }
                             }
                         }
                     }
@@ -490,6 +540,24 @@ internal fun DiscoverGrid(
                     liveGapPx = gapPx
                 }
                 flowCards += FlowCard(spec.id, left, slotWidth, slotHeight, gapPx)
+            }
+            if (!editing && browsingPairedPartners.isNotEmpty()) {
+                var mismatchSig: StringBuilder? = null
+                for ((id, partnerId) in browsingPairedPartners) {
+                    val myMeasured = placeables[id]?.height ?: continue
+                    val partnerMeasured = placeables[partnerId]?.height ?: continue
+                    if (myMeasured != partnerMeasured) {
+                        val sb = mismatchSig ?: StringBuilder().also { mismatchSig = it }
+                        sb.append(id).append(':').append(myMeasured).append('!').append(partnerMeasured).append(';')
+                    }
+                }
+                val sig = mismatchSig?.toString().orEmpty()
+                if (sig.isNotEmpty() && sig != lastPairMismatchSig[0]) {
+                    lastPairMismatchSig[0] = sig
+                    pairHeightTick.intValue++
+                } else if (sig.isEmpty()) {
+                    lastPairMismatchSig[0] = ""
+                }
             }
 
             // If a browsing long-press/pinch just entered Edit Mode, rebase ActiveCard against the newly expanded

@@ -103,9 +103,15 @@ class AiAnswers internal constructor(
     @Inject constructor(settings: SettingsManager, vault: AiKeyVault, phoneAi: PhoneAi) :
         this(settings, vault, HttpsAiTransport(), phoneAi)
 
-    /** Whether the phone's own AI answers and reads requests; its settings page only turns this on where there is one. */
+    /** Whether the phone's own AI answers and reads requests; off under Tor/Web-Off or on devices without Gemini Nano. */
     val usesPhone: Boolean
-        get() = phoneAi != null && settings[SettingsManager.AI_ANSWERS_ENABLED] && settings[SettingsManager.AI_ON_PHONE]
+        get() {
+            val phone = phoneAi ?: return false
+            if (!settings[SettingsManager.AI_ANSWERS_ENABLED] || !settings[SettingsManager.AI_ON_PHONE]) return false
+            if (NetworkPolicy.aiBlock(settings.prefs) != null) return false
+            val st = phone.status.value
+            return !st.checked || st.readiness == PhoneAi.Readiness.READY
+        }
 
     val provider: AiProvider get() = AiProvider.fromId(settings[SettingsManager.AI_PROVIDER])
 
@@ -139,8 +145,14 @@ class AiAnswers internal constructor(
      * Passing [providerOverride] asks that provider, not the phone's AI, without changing the user's settings. With
      * [earlier], the conversation so far, [query] is a follow-up: asked as it is, whether or not it reads as a question.
      */
-    fun ask(query: String, providerOverride: AiProvider? = null, earlier: List<AiTurn> = emptyList()): Flow<AiAnswerState> =
-        if (providerOverride == null && usesPhone) askPhone(query, earlier) else askProvider(query, providerOverride ?: provider, earlier)
+    fun ask(
+        query: String,
+        providerOverride: AiProvider? = null,
+        earlier: List<AiTurn> = emptyList(),
+        forceOnPhone: Boolean = false
+    ): Flow<AiAnswerState> =
+        if (forceOnPhone || (providerOverride == null && usesPhone)) askPhone(query, earlier)
+        else askProvider(query, providerOverride ?: provider, earlier)
 
     private fun questionFor(query: String, earlier: List<AiTurn>): String? =
         if (earlier.isEmpty()) questionIn(query) else query.trim().take(MAX_QUESTION_LENGTH).ifEmpty { null }

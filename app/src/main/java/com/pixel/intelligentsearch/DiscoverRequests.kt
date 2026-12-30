@@ -35,6 +35,20 @@ internal class DiscoverRequests(private val activity: MainActivity) {
             pendingDiscoverReplaceCardId?.let { outState.putString(STATE_PENDING_DISCOVER_REPLACE_CARD_ID, it) }
             if (pendingDiscoverForceConfigure) outState.putBoolean(STATE_PENDING_DISCOVER_FORCE_CONFIGURE, true)
         }
+        pendingNotifOrigin?.let { outState.putString(STATE_PENDING_NOTIF_ORIGIN, it) }
+        pendingLeaveBy?.let { leaveBy ->
+            outState.putString(STATE_PENDING_LEAVE_TITLE, leaveBy.eventTitle)
+            outState.putString(STATE_PENDING_LEAVE_DETAIL, leaveBy.detail)
+            outState.putInt(STATE_PENDING_LEAVE_PROGRESS, leaveBy.progressPermille)
+            outState.putLong(STATE_PENDING_LEAVE_START_MS, leaveBy.eventStartMs)
+            outState.putInt(STATE_PENDING_LEAVE_ACCENT, leaveBy.accentArgb)
+        }
+        if (pendingDiscoverPermissionRationale.isNotEmpty()) {
+            val keys = pendingDiscoverPermissionRationale.keys.toTypedArray()
+            val values = BooleanArray(keys.size) { pendingDiscoverPermissionRationale[keys[it]] == true }
+            outState.putStringArray(STATE_PENDING_PERM_RATIONALE_KEYS, keys)
+            outState.putBooleanArray(STATE_PENDING_PERM_RATIONALE_VALUES, values)
+        }
     }
 
     fun restore(savedInstanceState: Bundle?, holdWidget: Boolean) {
@@ -42,6 +56,23 @@ internal class DiscoverRequests(private val activity: MainActivity) {
         pendingDiscoverWidgetProvider = savedInstanceState?.getString(STATE_PENDING_DISCOVER_WIDGET_PROVIDER)
         pendingDiscoverReplaceCardId = savedInstanceState?.getString(STATE_PENDING_DISCOVER_REPLACE_CARD_ID)
         pendingDiscoverForceConfigure = savedInstanceState?.getBoolean(STATE_PENDING_DISCOVER_FORCE_CONFIGURE) == true
+        pendingNotifOrigin = savedInstanceState?.getString(STATE_PENDING_NOTIF_ORIGIN)
+        val leaveTitle = savedInstanceState?.getString(STATE_PENDING_LEAVE_TITLE)
+        val leaveStart = savedInstanceState?.getLong(STATE_PENDING_LEAVE_START_MS, 0L) ?: 0L
+        pendingLeaveBy = if (!leaveTitle.isNullOrBlank() && leaveStart > 0L) {
+            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.PendingOverlayLeaveBy(
+                eventTitle = leaveTitle,
+                detail = savedInstanceState.getString(STATE_PENDING_LEAVE_DETAIL).orEmpty(),
+                progressPermille = savedInstanceState.getInt(STATE_PENDING_LEAVE_PROGRESS, 0),
+                eventStartMs = leaveStart,
+                accentArgb = savedInstanceState.getInt(STATE_PENDING_LEAVE_ACCENT, 0)
+            )
+        } else null
+        val rKeys = savedInstanceState?.getStringArray(STATE_PENDING_PERM_RATIONALE_KEYS)
+        val rVals = savedInstanceState?.getBooleanArray(STATE_PENDING_PERM_RATIONALE_VALUES)
+        pendingDiscoverPermissionRationale = if (rKeys != null && rVals != null && rKeys.size == rVals.size) {
+            rKeys.indices.associate { rKeys[it] to rVals[it] }
+        } else emptyMap()
         if (holdWidget && pendingDiscoverWidgetId != 0) {
             com.pixel.intelligentsearch.feature.search.today.cards.widget.androidWidgetCards(activity)
                 .holdForAdd(pendingDiscoverWidgetId)
@@ -76,6 +107,7 @@ internal class DiscoverRequests(private val activity: MainActivity) {
         replaceCardId: String?
     ) {
         var removedOldWidgetId = 0
+        var replacedOldSavedQuery: String? = null
         cards.added(widgetId, needsSetup = false)
         store.edit { now ->
             if (now.cards.any {
@@ -122,10 +154,14 @@ internal class DiscoverRequests(private val activity: MainActivity) {
                     widgetId = newCard.widgetId,
                     provider = newCard.provider,
                     url = null,
+                    query = null,
                     form = targetForm,
                     frame = old.frame.copy(x = targetX, width = targetWidth, height = targetHeight)
                 )
                 val updated = now.cards.toMutableList().apply { this[replaceIndex] = replaced }
+                if (old.kind == com.pixel.intelligentsearch.feature.search.today.cards.CardKind.SEARCH && !old.query.isNullOrBlank()) {
+                    replacedOldSavedQuery = old.query
+                }
                 if (old.kind == com.pixel.intelligentsearch.feature.search.today.cards.CardKind.APP &&
                     old.widgetId != 0 &&
                     updated.none { it.widgetId == old.widgetId }
@@ -141,6 +177,14 @@ internal class DiscoverRequests(private val activity: MainActivity) {
         if (removedOldWidgetId != 0 && !isDiscoverWidgetInLayout(removedOldWidgetId)) {
             cards.remove(removedOldWidgetId)
         }
+        val replacedSavedQuery = replacedOldSavedQuery
+        if (replacedSavedQuery != null) {
+            com.pixel.intelligentsearch.feature.search.today.forgetSavedSearch(
+                activity.applicationContext,
+                replacedSavedQuery,
+                store.allReferencedSavedQueries()
+            )
+        }
     }
 
     private fun isDiscoverWidgetInLayout(widgetId: Int): Boolean =
@@ -148,23 +192,45 @@ internal class DiscoverRequests(private val activity: MainActivity) {
             .allReferencedWidgetIds()
 
     private var pendingDiscoverPermissionRationale: Map<String, Boolean> = emptyMap()
+    private var pendingNotifOrigin: String? = null
+    private var pendingLeaveBy: com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.PendingOverlayLeaveBy? = null
 
     private val discoverPermissionLauncher = activity.registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         awayGrantingAccess = false
         val rationaleBefore = pendingDiscoverPermissionRationale
+        val notifOrigin = pendingNotifOrigin
+        val leaveBy = pendingLeaveBy
         pendingDiscoverPermissionRationale = emptyMap()
+        pendingNotifOrigin = null
+        pendingLeaveBy = null
         if (results[android.Manifest.permission.READ_CALENDAR] == true) {
             activity.settingsManager.set(SettingsManager.TODAY_UP_NEXT, true)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             results[android.Manifest.permission.POST_NOTIFICATIONS] == true
         ) {
-            activity.applicationContext.appEntryPoint.compoundModeManager()
-                .updateOptions(com.pixel.intelligentsearch.core.system.CompoundModeKind.FOCUS) {
-                    it.copy(showLiveUpdate = true)
+            when (notifOrigin) {
+                com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.NOTIF_ORIGIN_DAY_ARC -> {
+                    if (leaveBy != null) {
+                        activity.applicationContext.appEntryPoint.liveUpdateNotifier().postLeaveBy(
+                            eventTitle = leaveBy.eventTitle,
+                            detail = leaveBy.detail,
+                            progressPermille = leaveBy.progressPermille,
+                            eventStartMs = leaveBy.eventStartMs,
+                            accentArgb = leaveBy.accentArgb
+                        )
+                    }
                 }
+                com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.NOTIF_ORIGIN_FOCUS -> {
+                    activity.applicationContext.appEntryPoint.compoundModeManager()
+                        .updateOptions(com.pixel.intelligentsearch.core.system.CompoundModeKind.FOCUS) {
+                            it.copy(showLiveUpdate = true)
+                        }
+                }
+                else -> Unit
+            }
         }
         val permanentlyDenied = results.entries.firstOrNull { (perm, granted) ->
             !granted && com.pixel.intelligentsearch.feature.settings.declinedForGood(
@@ -373,6 +439,27 @@ internal class DiscoverRequests(private val activity: MainActivity) {
                 false
             )
         }.getOrDefault(false)
+        val notifOrigin = runCatching {
+            intent.getStringExtra(com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_NOTIF_ORIGIN)
+        }.getOrNull()
+        val leaveByPayload = if (notifOrigin == com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.NOTIF_ORIGIN_DAY_ARC) {
+            runCatching {
+                val title = intent.getStringExtra(com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_LEAVE_TITLE)
+                val detail = intent.getStringExtra(com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_LEAVE_DETAIL)
+                val startMs = intent.getLongExtra(com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_LEAVE_START_MS, 0L)
+                val progress = intent.getIntExtra(com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_LEAVE_PROGRESS, 0)
+                val accent = intent.getIntExtra(com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_LEAVE_ACCENT, 0)
+                if (!title.isNullOrBlank() && startMs > 0L) {
+                    com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.PendingOverlayLeaveBy(
+                        eventTitle = title,
+                        detail = detail.orEmpty(),
+                        progressPermille = progress,
+                        eventStartMs = startMs,
+                        accentArgb = accent
+                    )
+                } else null
+            }.getOrNull()
+        } else null
         clearDiscoverPendingActionExtras()
         when (action) {
             com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.ACTION_PENDING_PERMISSION -> {
@@ -384,10 +471,14 @@ internal class DiscoverRequests(private val activity: MainActivity) {
                     pendingDiscoverPermissionRationale = allowedPerms.associateWith {
                         activity.shouldShowRequestPermissionRationale(it)
                     }
+                    pendingNotifOrigin = notifOrigin
+                    pendingLeaveBy = leaveByPayload
                     awayGrantingAccess = true
                     if (runCatching { discoverPermissionLauncher.launch(allowedPerms) }.isFailure) {
                         awayGrantingAccess = false
                         pendingDiscoverPermissionRationale = emptyMap()
+                        pendingNotifOrigin = null
+                        pendingLeaveBy = null
                     }
                 }
             }
@@ -495,12 +586,26 @@ internal class DiscoverRequests(private val activity: MainActivity) {
             com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_WIDGET_PROVIDER,
             com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_WIDGET_CONFIGURE,
             com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_REPLACE_CARD_ID,
-            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_FORCE_CONFIGURE
+            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_FORCE_CONFIGURE,
+            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_NOTIF_ORIGIN,
+            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_LEAVE_TITLE,
+            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_LEAVE_DETAIL,
+            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_LEAVE_PROGRESS,
+            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_LEAVE_START_MS,
+            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_LEAVE_ACCENT
         )
 
         private const val STATE_PENDING_DISCOVER_WIDGET_ID = "pending_discover_widget_id"
         private const val STATE_PENDING_DISCOVER_WIDGET_PROVIDER = "pending_discover_widget_provider"
         private const val STATE_PENDING_DISCOVER_REPLACE_CARD_ID = "pending_discover_replace_card_id"
         private const val STATE_PENDING_DISCOVER_FORCE_CONFIGURE = "pending_discover_force_configure"
+        private const val STATE_PENDING_NOTIF_ORIGIN = "pending_discover_notif_origin"
+        private const val STATE_PENDING_LEAVE_TITLE = "pending_discover_leave_title"
+        private const val STATE_PENDING_LEAVE_DETAIL = "pending_discover_leave_detail"
+        private const val STATE_PENDING_LEAVE_PROGRESS = "pending_discover_leave_progress"
+        private const val STATE_PENDING_LEAVE_START_MS = "pending_discover_leave_start_ms"
+        private const val STATE_PENDING_LEAVE_ACCENT = "pending_discover_leave_accent"
+        private const val STATE_PENDING_PERM_RATIONALE_KEYS = "pending_discover_perm_rationale_keys"
+        private const val STATE_PENDING_PERM_RATIONALE_VALUES = "pending_discover_perm_rationale_values"
     }
 }

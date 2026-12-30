@@ -672,12 +672,20 @@ internal class AndroidWidgetCards(
                 val verdict = runCatching { ReadVerdict.valueOf(data.getString(KEY_VERDICT).orEmpty()) }.getOrNull() ?: return
                 val read = SnapCandidate(verdict, SnapCodec.decode(data.getString(KEY_MODEL)), data.getString(KEY_FP).orEmpty().take(16))
                 val record = records[id] ?: return
+                val wasAlreadyReadyPicture = record.data.state == AppCardState.READY && record.data.model == null
                 applyRead(record, read, System.currentTimeMillis())?.let {
                     records[id] = it
                     publish()
                 }
-                // A trusted answer (or a final one) ends the wait for this card; anything else waits for a better read.
-                if (verdict == ReadVerdict.GOOD || verdict == ReadVerdict.SETUP || verdict == ReadVerdict.REMOVED) awaiting.remove(id)
+                // A trusted answer (or an already-known picture-only card confirmed again) ends the wait;
+                // first-time picture verdicts stay awaiting briefly in case a slow async widget pushes text next.
+                if (verdict == ReadVerdict.GOOD ||
+                    verdict == ReadVerdict.SETUP ||
+                    verdict == ReadVerdict.REMOVED ||
+                    (verdict == ReadVerdict.PICTURE && wasAlreadyReadyPicture)
+                ) {
+                    awaiting.remove(id)
+                }
             }
         }
         maybeDone()

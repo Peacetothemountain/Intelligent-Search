@@ -60,6 +60,9 @@ import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -110,11 +113,33 @@ internal fun GrowingCard(
     val currentOnClosed by rememberUpdatedState(onClosed)
     var place by remember { mutableStateOf(Rect.Zero) }
     val closing = remember { arrayOfNulls<Job>(1) }
+    val snapTargets = remember { Channel<Float>(Channel.CONFLATED) }
+    val dragProgress = remember { floatArrayOf(-1f) }
+
+    LaunchedEffect(snapTargets) {
+        for (target in snapTargets) {
+            if (closing[0]?.isActive != true && dragProgress[0] >= 0f) {
+                try {
+                    progress.snapTo(target)
+                } catch (_: CancellationException) {
+                    // MutatorMutex can interrupt snapTo when settle() or predictive back takes over; keep listening.
+                    currentCoroutineContext().ensureActive()
+                }
+            }
+        }
+    }
 
     fun settle(open: Boolean, velocity: Float = 0f) {
         if (closing[0]?.isActive == true) return
+        dragProgress[0] = -1f
+        snapTargets.tryReceive()
+        val spec = if (open) {
+            ExpressiveMotionTokens.Spatial.ExpressiveDefault<Float>()
+        } else {
+            ExpressiveMotionTokens.criticallyDampedSpring()
+        }
         val job = scope.launch {
-            progress.animateTo(if (open) 1f else 0f, ExpressiveMotionTokens.Spatial.ExpressiveDefault(), velocity)
+            progress.animateTo(if (open) 1f else 0f, spec, velocity)
             if (!open) currentOnClosed()
         }
         if (!open) closing[0] = job
@@ -124,6 +149,8 @@ internal fun GrowingCard(
 
     PredictiveBackHandler { events ->
         try {
+            dragProgress[0] = -1f
+            snapTargets.tryReceive()
             events.collect { progress.snapTo(1f - it.progress * BACK_REACH) }
             settle(open = false)
         } catch (e: CancellationException) {
@@ -135,30 +162,48 @@ internal fun GrowingCard(
     // Pulled down: the finger takes the card back toward its row, and letting go decides.
     fun pull(by: Float): Float {
         if (place.height <= 0f || closing[0]?.isActive == true) return 0f
-        val before = progress.value
+        val before = if (dragProgress[0] >= 0f) dragProgress[0] else progress.value
         val after = (before - by / place.height).coerceIn(0f, 1f)
         if (after == before) return 0f
-        scope.launch { progress.snapTo(after) }
+        dragProgress[0] = after
+        snapTargets.trySend(after)
         return (before - after) * place.height
     }
     fun release(velocity: Float) {
+        val current = if (dragProgress[0] >= 0f) dragProgress[0] else progress.value
         val open = when {
             velocity > FLING_PX_PER_S -> false
             velocity < -FLING_PX_PER_S -> true
-            else -> progress.value > KEEPS_OPEN_ABOVE
+            else -> current > KEEPS_OPEN_ABOVE
         }
         settle(open, if (place.height > 0f) -velocity / place.height else 0f)
     }
     val scrolls = remember {
         object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
-                if (available.y < 0f && progress.value < 1f && source == NestedScrollSource.UserInput) Offset(0f, pull(available.y)) else Offset.Zero
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val p = if (dragProgress[0] >= 0f) dragProgress[0] else progress.value
+                return if (available.y < 0f && p < 1f && source == NestedScrollSource.UserInput) Offset(0f, pull(available.y)) else Offset.Zero
+            }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
                 if (available.y > 0f && source == NestedScrollSource.UserInput) Offset(0f, pull(available.y)) else Offset.Zero
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (progress.value >= 1f || progress.isRunning) return Velocity.Zero
+                val dragging = dragProgress[0] >= 0f
+                val p = if (dragging) dragProgress[0] else progress.value
+                if (p >= 1f) {
+                    dragProgress[0] = -1f
+                    snapTargets.tryReceive()
+                    if (closing[0]?.isActive != true && progress.value < 1f) {
+                        try {
+                            progress.snapTo(1f)
+                        } catch (_: CancellationException) {
+                            currentCoroutineContext().ensureActive()
+                        }
+                    }
+                    return Velocity.Zero
+                }
+                if (!dragging && progress.isRunning) return Velocity.Zero
                 release(available.y)
                 return available
             }

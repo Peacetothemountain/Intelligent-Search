@@ -37,7 +37,7 @@ internal fun DiscoverLayout.isDefaultArrangement(): Boolean {
         own.zipWithNext().all { (a, b) -> CardKind.PAGE_ORDER.indexOf(a.kind) < CardKind.PAGE_ORDER.indexOf(b.kind) }
 }
 
-/** Which card leads the default arrangement now, and which are [small] enough now to share a row, [smallHeight] dp tall. */
+/** Which card leads the default arrangement now, and which are [small] enough now to share a row. */
 @Immutable
 internal data class DayPage(val lead: CardKind? = null, val small: Set<CardKind> = emptySet(), val smallHeight: Float = 0f) {
 

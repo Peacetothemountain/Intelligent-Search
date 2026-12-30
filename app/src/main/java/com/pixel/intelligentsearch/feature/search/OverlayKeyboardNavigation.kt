@@ -639,9 +639,11 @@ internal fun launchDirectActionIntent(context: Context, action: DirectAction): B
  */
 internal fun openDirectAction(context: Context, action: DirectAction): Boolean {
     val opened = launchDirectActionIntent(context, action)
-    if (!opened) android.widget.Toast.makeText(context, directActionMissingAppMessage(action), android.widget.Toast.LENGTH_SHORT).show()
-    if (opened && action.then != null) openDirectAction(context, action.then)
-    return opened
+    if (!opened) {
+        android.widget.Toast.makeText(context, directActionMissingAppMessage(action), android.widget.Toast.LENGTH_SHORT).show()
+        return false
+    }
+    return action.then?.let { openDirectAction(context, it) } ?: true
 }
 
 /** What a toast says when nothing could open [action]: the kind of app that would. */

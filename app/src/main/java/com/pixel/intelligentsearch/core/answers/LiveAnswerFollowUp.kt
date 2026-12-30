@@ -41,8 +41,14 @@ object LiveAnswerFollowUp {
         val asPlace = words.startsWith("in ") || words.startsWith("for ")
         if (!asPlace && !led) return null
         val asked = LiveAnswerParser.parse(if (asPlace) "weather $words" else "weather in $words") as? LiveAnswerQuery.Weather ?: return null
-        if (asked.place == null) return asked.unit?.let { before.copy(unit = it) }
         val namesDay = words.split(' ').any { it in TODAY || it in TOMORROW }
+        if (asked.place == null) {
+            if (!namesDay && asked.unit == null) return null
+            return before.copy(
+                day = if (namesDay) asked.day else before.day,
+                unit = asked.unit ?: before.unit
+            )
+        }
         return asked.copy(day = if (namesDay) asked.day else before.day, unit = asked.unit ?: before.unit)
     }
 

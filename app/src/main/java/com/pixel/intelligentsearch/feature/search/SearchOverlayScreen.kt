@@ -915,7 +915,7 @@ private fun SearchOverlayLifecycleEffects(
                 session.overlayProgressAnim.animateTo(
                     targetValue = 0f,
                     initialVelocity = currentVel,
-                    animationSpec = ExpressiveMotionTokens.Spatial.ExpressiveDefault()
+                    animationSpec = ExpressiveMotionTokens.criticallyDampedSpring()
                 )
                 viewModel.onQueryChanged("")
                 finishWithoutTransition(act)

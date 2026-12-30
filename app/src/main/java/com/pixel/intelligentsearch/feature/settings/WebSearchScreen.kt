@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -310,6 +311,8 @@ private fun AiAnswersRow(onOpen: () -> Unit) {
     val searchEngine by rememberSetting(SettingsManager.SEARCH_ENGINE)
     val aiOn by rememberSetting(SettingsManager.AI_ANSWERS_ENABLED)
     val onPhone by rememberSetting(SettingsManager.AI_ON_PHONE)
+    val phoneStatus by remember(context) { context.appEntryPoint.phoneAi().status }.collectAsStateWithLifecycle()
+    val phoneReady = !phoneStatus.checked || phoneStatus.readiness == com.pixel.intelligentsearch.core.ai.PhoneAi.Readiness.READY
     val providerId by rememberSetting(SettingsManager.AI_PROVIDER)
     val provider = com.pixel.intelligentsearch.core.ai.AiProvider.fromId(providerId)
     // Check key presence off the main thread (and skip completely while AI Answers is off).
@@ -332,7 +335,7 @@ private fun AiAnswersRow(onOpen: () -> Unit) {
         title = "AI Answers",
         subtitle = com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(web, searchEngine)
             ?.let(com.pixel.intelligentsearch.core.security.NetworkPolicy::blockSubtitle)
-            ?: if (aiOn && onPhone) "On. Questions Are Answered on This Phone."
+            ?: if (aiOn && onPhone && phoneReady) "On. Questions Are Answered on This Phone."
             else if (aiOn && !hasKey) "On, but Needs Your ${provider.displayName} API Key to Ask."
             else if (aiOn) "On. A Question Is Sent Only When You Tap Ask."
             else "Answer Questions with Claude, ChatGPT or Gemini Using Your Own Key.",

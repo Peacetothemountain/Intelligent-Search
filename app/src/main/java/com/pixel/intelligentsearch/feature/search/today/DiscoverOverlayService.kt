@@ -1419,6 +1419,14 @@ class DiscoverOverlayService : Service() {
         }
     }
 
+    internal data class PendingOverlayLeaveBy(
+        val eventTitle: String,
+        val detail: String,
+        val progressPermille: Int,
+        val eventStartMs: Long,
+        val accentArgb: Int
+    )
+
     companion object {
         private const val TAG = "DiscoverOverlayService"
         private const val INVALID_UID = -1
@@ -1439,6 +1447,20 @@ class DiscoverOverlayService : Service() {
         const val EXTRA_PENDING_WIDGET_CONFIGURE = "com.pixel.intelligentsearch.extra.PENDING_WIDGET_CONFIGURE"
         const val EXTRA_PENDING_REPLACE_CARD_ID = "com.pixel.intelligentsearch.extra.PENDING_REPLACE_CARD_ID"
         const val EXTRA_PENDING_FORCE_CONFIGURE = "com.pixel.intelligentsearch.extra.PENDING_FORCE_CONFIGURE"
+        const val EXTRA_PENDING_NOTIF_ORIGIN = "com.pixel.intelligentsearch.extra.PENDING_NOTIF_ORIGIN"
+        const val EXTRA_PENDING_LEAVE_TITLE = "com.pixel.intelligentsearch.extra.PENDING_LEAVE_TITLE"
+        const val EXTRA_PENDING_LEAVE_DETAIL = "com.pixel.intelligentsearch.extra.PENDING_LEAVE_DETAIL"
+        const val EXTRA_PENDING_LEAVE_PROGRESS = "com.pixel.intelligentsearch.extra.PENDING_LEAVE_PROGRESS"
+        const val EXTRA_PENDING_LEAVE_START_MS = "com.pixel.intelligentsearch.extra.PENDING_LEAVE_START_MS"
+        const val EXTRA_PENDING_LEAVE_ACCENT = "com.pixel.intelligentsearch.extra.PENDING_LEAVE_ACCENT"
+        const val NOTIF_ORIGIN_FOCUS = "focus"
+        const val NOTIF_ORIGIN_DAY_ARC = "day_arc"
+
+        @Volatile
+        internal var pendingOverlayNotifOrigin: String? = null
+
+        @Volatile
+        internal var pendingOverlayLeaveBy: PendingOverlayLeaveBy? = null
 
         internal const val INTERFACE_OVERLAY = "com.google.android.libraries.launcherclient.ILauncherOverlay"
         private const val INTERFACE_CALLBACK = "com.google.android.libraries.launcherclient.ILauncherOverlayCallback"
@@ -1531,17 +1553,38 @@ class DiscoverOverlayService : Service() {
                     is String -> {
                         putExtra(EXTRA_PENDING_ACTION, ACTION_PENDING_PERMISSION)
                         putExtra(EXTRA_PENDING_PERMISSIONS, arrayOf(input))
+                        if (input == android.Manifest.permission.POST_NOTIFICATIONS) {
+                            attachPendingNotifOrigin(this)
+                        }
                     }
                     is Array<*> -> {
                         val perms = input.filterIsInstance<String>().toTypedArray()
                         if (perms.isNotEmpty()) {
                             putExtra(EXTRA_PENDING_ACTION, ACTION_PENDING_PERMISSION)
                             putExtra(EXTRA_PENDING_PERMISSIONS, perms)
+                            if (android.Manifest.permission.POST_NOTIFICATIONS in perms) {
+                                attachPendingNotifOrigin(this)
+                            }
                         }
                     }
                 }
             }
         )
+
+        private fun attachPendingNotifOrigin(intent: Intent) {
+            val origin = pendingOverlayNotifOrigin
+            val leaveBy = pendingOverlayLeaveBy
+            pendingOverlayNotifOrigin = null
+            pendingOverlayLeaveBy = null
+            if (origin != null) intent.putExtra(EXTRA_PENDING_NOTIF_ORIGIN, origin)
+            if (origin == NOTIF_ORIGIN_DAY_ARC && leaveBy != null) {
+                intent.putExtra(EXTRA_PENDING_LEAVE_TITLE, leaveBy.eventTitle)
+                intent.putExtra(EXTRA_PENDING_LEAVE_DETAIL, leaveBy.detail)
+                intent.putExtra(EXTRA_PENDING_LEAVE_PROGRESS, leaveBy.progressPermille)
+                intent.putExtra(EXTRA_PENDING_LEAVE_START_MS, leaveBy.eventStartMs)
+                intent.putExtra(EXTRA_PENDING_LEAVE_ACCENT, leaveBy.accentArgb)
+            }
+        }
 
         private fun <T> Bundle.getParcelableCompat(key: String, clazz: Class<T>): T? =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

@@ -47,7 +47,8 @@ object PhrasedRequest {
     private val NUMBER_WORDS = mapOf(
         "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5, "six" to 6, "seven" to 7, "eight" to 8,
         "nine" to 9, "ten" to 10, "eleven" to 11, "twelve" to 12, "fifteen" to 15, "twenty" to 20, "thirty" to 30,
-        "forty" to 40, "fifty" to 50, "sixty" to 60, "noon" to 12, "midday" to 12, "midnight" to 12, "half" to 30
+        "forty" to 40, "fifty" to 50, "sixty" to 60, "noon" to 12, "midday" to 12, "midnight" to 12, "half" to 30,
+        "quarter" to 15
     )
     private val ONE_OF = Regex("\\ban? (?:hour|minute)\\b")
     private val SAYS_PM = Regex("\\b(?:afternoon|evening|tonight|night|noon|midday)\\b|(?:\\b|(?<=\\d))p\\.?m\\b")
@@ -59,12 +60,15 @@ object PhrasedRequest {
     private val UNDOES = Regex("\\b(?:don'?t|do not|not|never|cancel|stop|delete|remove|turn off|dismiss)\\b")
     private val CLOCK = Regex("(\\d+)(am|pm|h|m|min|mins|hr|hrs|s)?")
 
+    private val COMMAND_PREFIX = Regex("^command\\s*:\\s*", RegexOption.IGNORE_CASE)
+
     /**
      * [said] when it only repeats what [request] said, else null: every name, word, number, and AM or PM in it has to
      * come from the request, so the model can't invent a time or a person.
      */
     fun checked(request: String, said: String): String? {
-        val command = said.trim().lineSequence().firstOrNull()?.trim()?.trim('"', '.', '`').orEmpty()
+        val rawLine = said.trim().lineSequence().firstOrNull()?.trim().orEmpty()
+        val command = COMMAND_PREFIX.replace(rawLine, "").trim().trim('"', '.', '`')
         if (command.isEmpty() || command.equals("none", ignoreCase = true)) return null
         val asked = request.lowercase(Locale.ROOT).replace('’', '\'')
         val askedWords = WORDS.findAll(asked).map { it.value }.toSet()

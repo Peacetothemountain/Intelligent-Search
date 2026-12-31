@@ -110,3 +110,88 @@ Landroidx/compose/runtime/ComposerImpl;
 Landroidx/compose/runtime/RecomposeScopeImpl;
 Landroidx/compose/ui/platform/AndroidComposeView;
 Landroidx/compose/ui/node/LayoutNode;
+
+# ----------------------------------------------------------------------
+# 6. Discover / Today Feed Hot Paths
+# ----------------------------------------------------------------------
+HPLcom/pixel/intelligentsearch/feature/search/today/TodayPageKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/search/today/TodayMotionKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/search/today/TodayEntranceKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/search/today/TodayCardSlotsKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/search/today/TodaySectionsKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/search/today/cards/grid/DiscoverGridKt;->**(**)**
+Lcom/pixel/intelligentsearch/feature/search/today/TodayPageKt;
+Lcom/pixel/intelligentsearch/feature/search/today/TodayPageState;
+Lcom/pixel/intelligentsearch/feature/search/today/TodayMotionKt;
+Lcom/pixel/intelligentsearch/feature/search/today/LoopClock;
+Lcom/pixel/intelligentsearch/feature/search/today/TodayEntranceKt;
+Lcom/pixel/intelligentsearch/feature/search/today/PartsInTurn;
+Lcom/pixel/intelligentsearch/feature/search/today/TodayCardSlotsKt;
+Lcom/pixel/intelligentsearch/feature/search/today/TodaySectionsKt;
+Lcom/pixel/intelligentsearch/feature/search/today/WeatherDialCardKt;
+Lcom/pixel/intelligentsearch/feature/search/today/DayArcDialCardKt;
+Lcom/pixel/intelligentsearch/feature/search/today/FocusDialCardKt;
+Lcom/pixel/intelligentsearch/feature/search/today/cards/grid/DiscoverGridKt;
+
+# ----------------------------------------------------------------------
+# 7. Settings, Tabs, Progressive Blur & Device Health
+# ----------------------------------------------------------------------
+HPLcom/pixel/intelligentsearch/feature/settings/MainSettingsScreenKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/settings/SettingsNavHostKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/settings/BottomSearchKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/settings/SearchBehaviorScreenKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/settings/DeviceHealthScreenKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/settings/DebugDiagnosticsPageKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/settings/HardwareSecurityPageKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/tabs/SettingsTabsKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/tabs/FloatingPillKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/tabs/ui/ProgressiveBlurKt;->**(**)**
+Lcom/pixel/intelligentsearch/feature/settings/MainSettingsScreenKt;
+Lcom/pixel/intelligentsearch/feature/settings/SettingsNavHostKt;
+Lcom/pixel/intelligentsearch/feature/settings/BottomSearchKt;
+Lcom/pixel/intelligentsearch/feature/settings/SearchBehaviorScreenKt;
+Lcom/pixel/intelligentsearch/feature/settings/LaunchPortalScreenKt;
+Lcom/pixel/intelligentsearch/feature/settings/WidgetSettingsScreenKt;
+Lcom/pixel/intelligentsearch/feature/settings/WidgetEditorDialogsKt;
+Lcom/pixel/intelligentsearch/feature/settings/DeviceHealthScreenKt;
+Lcom/pixel/intelligentsearch/feature/settings/DebugDiagnosticsPageKt;
+Lcom/pixel/intelligentsearch/feature/settings/HardwareSecurityPageKt;
+Lcom/pixel/intelligentsearch/feature/settings/BatterySeaLifeKt;
+Lcom/pixel/intelligentsearch/feature/settings/RamPeaksKt;
+Lcom/pixel/intelligentsearch/feature/settings/StorageHorizonOrbKt;
+Lcom/pixel/intelligentsearch/feature/settings/SecurityPostureChartKt;
+Lcom/pixel/intelligentsearch/feature/settings/DebugScreenKt;
+Lcom/pixel/intelligentsearch/feature/tabs/SettingsTabsKt;
+Lcom/pixel/intelligentsearch/feature/tabs/FloatingPillKt;
+Lcom/pixel/intelligentsearch/feature/tabs/ui/ProgressiveBlurKt;
+Lcom/pixel/intelligentsearch/feature/tabs/wellbeing/WellbeingPageKt;
+
+# ----------------------------------------------------------------------
+# 8. Gallery Looks, Wallpapers & Invisible Lazy Susan
+# ----------------------------------------------------------------------
+HPLcom/pixel/intelligentsearch/feature/tabs/gallery/GalleryPageKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/tabs/gallery/GalleryFanKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/tabs/gallery/GalleryLazySusanKt;->**(**)**
+HPLcom/pixel/intelligentsearch/feature/tabs/gallery/GalleryLooksKt;->**(**)**
+Lcom/pixel/intelligentsearch/feature/tabs/gallery/GalleryPageKt;
+Lcom/pixel/intelligentsearch/feature/tabs/gallery/GalleryPagePartsKt;
+Lcom/pixel/intelligentsearch/feature/tabs/gallery/GalleryFanKt;
+Lcom/pixel/intelligentsearch/feature/tabs/gallery/FanEngine;
+Lcom/pixel/intelligentsearch/feature/tabs/gallery/GalleryFanUiKt;
+Lcom/pixel/intelligentsearch/feature/tabs/gallery/GalleryLazySusanKt;
+Lcom/pixel/intelligentsearch/feature/tabs/gallery/LazySusanController;
+Lcom/pixel/intelligentsearch/feature/tabs/gallery/GalleryLooksKt;
+Lcom/pixel/intelligentsearch/feature/tabs/gallery/GalleryWallpapersKt;
+Lcom/pixel/intelligentsearch/feature/tabs/gallery/GalleryWallpapersMoreKt;
+Lcom/pixel/intelligentsearch/feature/tabs/gallery/GalleryStateKt;
+Lcom/pixel/intelligentsearch/feature/tabs/gallery/GalleryOverlaysKt;
+
+# ----------------------------------------------------------------------
+# 9. AGSL Shaders & Motion Infrastructure
+# ----------------------------------------------------------------------
+HPLcom/pixel/intelligentsearch/core/ui/DynamicMeshShaderKt;->**(**)**
+HPLcom/pixel/intelligentsearch/core/ui/GeminiPlateIdleFlowKt;->**(**)**
+Lcom/pixel/intelligentsearch/core/ui/DynamicMeshShaderKt;
+Lcom/pixel/intelligentsearch/core/ui/GeminiPlateIdleFlowKt;
+Lcom/pixel/intelligentsearch/core/ui/RuntimeShaderPool;
+Lcom/pixel/intelligentsearch/feature/search/AnimatedMatrixBackgroundKt;

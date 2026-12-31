@@ -159,10 +159,11 @@ fun MainSettingsScreen(
         // Keep the mascot unmounted on Frame 0 while it rests behind or below the floating pill so cold start
         // skips its GraphicsLayers, AGSL shaders, poster decode, and 30fps blurBands collisions; mounts as soon
         // as the user starts scrolling or when already above the pill on tablets/Robolectric goldens.
-        val bugdroidNearView by remember(scrollState, contentTopPadPx, pillCoverPx, bugdroidPlayer) {
+        val bugdroidNearView by remember(scrollState, contentTopPadPx, pillCoverPx, bugdroidPlayer, entranceSettled) {
             derivedStateOf {
                 if (bugdroidPlayer == null) return@derivedStateOf false
                 if (com.pixel.intelligentsearch.core.util.isRobolectricTest) return@derivedStateOf true
+                if (!entranceSettled) return@derivedStateOf false
                 val vp = scrollState.viewportSize
                 val top = footerTopPx
                 val bottom = footerBottomPx
@@ -185,9 +186,12 @@ fun MainSettingsScreen(
             }
         }
 
-        // Gate the bottom blur band when the last content item sits cleanly above the pill blur region (at the bottom
-        // of the scroll or on tall screens), avoiding continuous full-page blurBands re-recording while the mascot plays.
-        var contentBottomPx by remember { mutableFloatStateOf(0f) }
+        // Gate the bottom blur band once the last settings card sits cleanly above the pill blur region (on tall
+        // displays or near the bottom of the scroll), preventing 30fps Bugdroid TextureView frames from forcing
+        // full-screen blurBands FBO re-recording and 11-stop BlurRadiusSpec passes when zero cards sit behind the pill.
+        var leftCardsBottomPx by remember { mutableFloatStateOf(0f) }
+        var rightCardsBottomPx by remember { mutableFloatStateOf(0f) }
+        var singleCardsBottomPx by remember { mutableFloatStateOf(0f) }
         val rawPillBlur = com.pixel.intelligentsearch.feature.tabs.ui.LocalPillBlur.current
         val bottomBandPx = rawPillBlur?.let { ceil(with(density) { it.height.toPx() }) } ?: 0f
         val gatedPillBlur = remember(rawPillBlur, scrollState, contentTopPadPx, bottomBandPx) {
@@ -195,7 +199,8 @@ fun MainSettingsScreen(
                 com.pixel.intelligentsearch.feature.tabs.ui.PillBlur(pill.height) {
                     val base = pill.strength()
                     val vp = scrollState.viewportSize
-                    val bottom = maxOf(footerBottomPx, contentBottomPx)
+                    val cardsBottom = maxOf(singleCardsBottomPx, leftCardsBottomPx, rightCardsBottomPx)
+                    val bottom = if (cardsBottom > 0f) cardsBottom else footerTopPx
                     if (base <= 0f || (vp > 0 && bottom > 0f && contentTopPadPx + bottom - scrollState.value <= vp.toFloat() - bottomBandPx)) {
                         0f
                     } else {
@@ -555,14 +560,16 @@ fun MainSettingsScreen(
                     null
                 }
                 if (twoPaneSplit != null) {
+                    SideEffect { singleCardsBottomPx = 0f }
                     com.pixel.intelligentsearch.core.ui.FoldableTwoPaneRow(
                         split = twoPaneSplit,
-                        modifier = Modifier.onPlaced { coords ->
-                            contentBottomPx = coords.positionInParent().y + coords.size.height
-                        },
                         left = {
                             Column(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onPlaced { coords ->
+                                        leftCardsBottomPx = coords.positionInParent().y + coords.size.height
+                                    },
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 primarySettingsCards()
@@ -573,19 +580,41 @@ fun MainSettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
-                                secondarySettingsCards()
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onPlaced { coords ->
+                                            rightCardsBottomPx = coords.positionInParent().y + coords.size.height
+                                        },
+                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    secondarySettingsCards()
+                                }
                                 Spacer(modifier = Modifier.height(8.dp))
                                 bugdroidFooter()
                             }
                         }
                     )
                 } else {
+                    SideEffect {
+                        leftCardsBottomPx = 0f
+                        rightCardsBottomPx = 0f
+                    }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        primarySettingsCards()
-                        secondarySettingsCards()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onPlaced { coords ->
+                                    singleCardsBottomPx = coords.positionInParent().y + coords.size.height
+                                },
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            primarySettingsCards()
+                            secondarySettingsCards()
+                        }
                         Spacer(modifier = Modifier.height(32.dp))
                         bugdroidFooter()
                     }

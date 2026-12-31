@@ -126,9 +126,12 @@ internal fun rememberPlateIdleFlow(idle: Boolean): PlateIdleFlow {
     )
     val flowingState = rememberUpdatedState(flowing)
     val clockPaused by remember { derivedStateOf { !flowingState.value && strength.value == 0f } }
-    val time = rememberMeshClock(isPaused = clockPaused)
+    val time = rememberMeshClock(isPaused = clockPaused, frameGapMs = IDLE_FLOW_FRAME_GAP_MS)
     return remember(strength, time, animationsEnabled) { PlateIdleFlow(strength, time, animationsEnabled) }
 }
+
+/** Pause after each idle-flow tick (~20 Hz, phase-aligned with AnimatedMatrixBackground for gentle 5–9s waves). */
+private const val IDLE_FLOW_FRAME_GAP_MS = 48L
 
 /** How long the flow takes to appear once the bar is idle, and to go once typing or listening starts. */
 private const val IDLE_FLOW_FADE_IN_MS = 1200

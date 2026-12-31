@@ -936,6 +936,9 @@ open class MainActivity :
                             value = emptyList()
                             return@produceState
                         }
+                        if (!com.pixel.intelligentsearch.core.util.isRobolectricTest) {
+                            kotlinx.coroutines.delay(120L)
+                        }
                         runCatching {
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 historyDao.get()

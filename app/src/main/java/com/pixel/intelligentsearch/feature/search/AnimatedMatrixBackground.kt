@@ -132,20 +132,18 @@ fun AnimatedMatrixBackground(modifier: Modifier = Modifier, isPaused: Boolean = 
     val lifecycleOwner = LocalLifecycleOwner.current
     val phaseState = remember { mutableFloatStateOf(0f) }
 
-    // Battery-efficient 30 FPS phase pacing (~33.3ms interval): cuts GPU frame invalidations by 75%
-    // on 120Hz displays while keeping the gentle Gemini star twinkle completely smooth.
+    // Battery-efficient ~20 FPS phase pacing (~48ms interval, aligned with GeminiPlateIdleFlow):
+    // cuts GPU frame wakeups by >80% on 120Hz displays while keeping the 8.2s Gemini star twinkle silky smooth.
     LaunchedEffect(lifecycleOwner, shouldAnimate, animationDurationSec) {
         if (shouldAnimate) {
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 var lastUpdateNanos = 0L
-                // The wait below paces the updates; this only drops a frame that came early. It must stay under four
-                // frames of a 120 Hz screen (33,333,332 ns), or every other update is skipped there.
-                val minFrameIntervalNanos = 30_000_000L
+                val minFrameIntervalNanos = 46_000_000L
                 val twoPi = (2.0f * PI.toFloat())
                 while (isActive) {
                     // Sleep between updates instead of waking every vsync just to skip it; the phase uses
                     // the measured time step, so the motion is unchanged.
-                    if (lastUpdateNanos != 0L) kotlinx.coroutines.delay(30)
+                    if (lastUpdateNanos != 0L) kotlinx.coroutines.delay(48)
                     withFrameNanos { frameTime ->
                         if (lastUpdateNanos == 0L) {
                             lastUpdateNanos = frameTime

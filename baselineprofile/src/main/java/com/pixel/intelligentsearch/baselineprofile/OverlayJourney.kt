@@ -55,7 +55,7 @@ fun MacrobenchmarkScope.typeAQuery() {
 }
 
 /** The settings pages people open most, in the order the main page lists them. */
-private val SETTINGS_PAGES = listOf("Appearance", "Search Sources", "Search Behavior", "Widget Customization", "Launch Portal")
+private val SETTINGS_PAGES = listOf("Appearance", "Search Sources", "Search Behavior", "Widget Customization", "Launch Portal", "Device Health and Security")
 
 /** Flings the current screen's scrollable container down then up, re-querying to avoid stale Compose nodes. */
 private fun MacrobenchmarkScope.flingVertical() {
@@ -142,13 +142,16 @@ fun MacrobenchmarkScope.browseSettingsTabs() {
         tabButton.click()
         device.waitForIdle()
         if (tab == "Gallery") {
-            // Swipe across looks / swatch fan horizontally so GalleryPreview, SwatchFan, and MCU tones are compiled AOT.
+            // Swipe across looks / swatch fan horizontally and rotate the invisible lazy Susan so GalleryPreview,
+            // SwatchFan, LazySusan, and MCU tones are compiled AOT.
             val y = device.displayHeight / 2
             val xRight = (device.displayWidth * 0.80f).toInt()
             val xLeft = (device.displayWidth * 0.20f).toInt()
             runCatching { device.swipe(xRight, y, xLeft, y, 18) }
             device.waitForIdle()
             runCatching { device.swipe(xLeft, y, xRight, y, 18) }
+            device.waitForIdle()
+            runCatching { device.findObject(By.desc("Next swatch set"))?.click() }
             device.waitForIdle()
         }
         flingVertical()

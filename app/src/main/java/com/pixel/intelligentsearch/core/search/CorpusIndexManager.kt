@@ -90,6 +90,11 @@ class CorpusIndexManager @Inject constructor(
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    // Cap concurrent background indexing threads to avoid a 20+ thread DefaultDispatcher startup burst on big cores,
+    // while preserving injected test dispatchers verbatim in unit tests.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val indexDispatcher: CoroutineDispatcher =
+        if (ioDispatcher === Dispatchers.IO) Dispatchers.IO.limitedParallelism(3) else ioDispatcher
 
     private val _isAppsReady = MutableStateFlow(false)
     val isAppsReady: StateFlow<Boolean> = _isAppsReady.asStateFlow()
@@ -234,15 +239,14 @@ class CorpusIndexManager @Inject constructor(
         if (isInitialized.getAndSet(true)) {
             return
         }
-        scope.launch(ioDispatcher) {
+        scope.launch(indexDispatcher) {
             try {
                 val startMs = System.currentTimeMillis()
                 // Register live system listeners before the first scan so package changes arriving mid-scan are never missed.
                 registerObservers()
 
-                // Concurrently index all corpuses and warm disk-backed memories for instant readiness.
-                // Each domain flips its own readiness flow immediately upon completion so fast domains
-                // (apps, contacts) never wait behind slow SAF folder crawling.
+                // Index typing-critical fast corpuses (calculator memory, selection memory, installed apps) first on a
+                // bounded dispatcher so big cores stay free for Frame 0/1 UI, then hydrate secondary corpuses cleanly.
                 coroutineScope {
                     val calcDeferred = async { searchCoordinator.get().calculatorMemory.preload() }
                     val selectionDeferred = async { selectionMemory.get().preload() }
@@ -253,7 +257,11 @@ class CorpusIndexManager @Inject constructor(
                             if (isActive) _isAppsReady.value = true
                         }
                     }
-                    refreshAppUsageIfStale()
+                    awaitAll(calcDeferred, selectionDeferred, appsDeferred)
+                }
+
+                coroutineScope {
+                    val usageDeferred = async { refreshAppUsageIfStale() }
                     val contactsDeferred = async {
                         try {
                             reindexContactsInternal(skipIfWatermarkUnchanged = true)
@@ -269,7 +277,7 @@ class CorpusIndexManager @Inject constructor(
                         }
                     }
                     val calendarDeferred = async { reindexCalendarInternal(onlyIfOlderThanMs = CALENDAR_REFRESH_INTERVAL_MS) }
-                    awaitAll(calcDeferred, selectionDeferred, appsDeferred, contactsDeferred, filesDeferred, calendarDeferred)
+                    awaitAll(usageDeferred, contactsDeferred, filesDeferred, calendarDeferred)
                 }
 
                 _isIndexReady.value = true

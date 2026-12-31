@@ -110,9 +110,13 @@ internal class Loop(val duration: Long, val easing: Easing, val reverse: Boolean
 
 private const val UNSET = Long.MIN_VALUE
 
-/** Minimum interval between ambient loop ticks (~60 Hz cap so 90/120/144 Hz LTPO panels can step down when idle). */
-private const val LOOP_MIN_STEP_NANOS = 15_500_000L
-private const val LOOP_FRAME_DELAY_MS = 15L
+/** Minimum interval between ambient loop ticks (~22 Hz on hardware so 90/120/144 Hz LTPO panels save power when idle). */
+private const val LOOP_MIN_STEP_NANOS = 40_000_000L
+private const val LOOP_FRAME_DELAY_MS = 42L
+private const val TEST_LOOP_MIN_STEP_NANOS = 15_500_000L
+private const val TEST_LOOP_FRAME_DELAY_MS = 15L
+/** Default step quantization for ambient card loops (~20 Hz): skips GPU redraws between ticks. */
+private const val DEFAULT_AMBIENT_STEP_NANOS = 48_000_000L
 
 /**
  * One frame loop for all of the page's endless motion: the living light, the sun's glow, the weather line, the sheen
@@ -159,6 +163,8 @@ internal class LoopClock {
 
     /** Ticks while any loop is in it, and waits without asking for frames while none is. */
     suspend fun run() {
+        val delayMs = if (com.pixel.intelligentsearch.core.util.isRobolectricTest) TEST_LOOP_FRAME_DELAY_MS else LOOP_FRAME_DELAY_MS
+        val minStepNanos = if (com.pixel.intelligentsearch.core.util.isRobolectricTest) TEST_LOOP_MIN_STEP_NANOS else LOOP_MIN_STEP_NANOS
         var hadFrame = false
         isRunning = true
         try {
@@ -171,7 +177,7 @@ internal class LoopClock {
                     }
                 }
                 if (hadFrame) {
-                    delay(LOOP_FRAME_DELAY_MS)
+                    delay(delayMs)
                     if (loops.isEmpty()) continue
                 }
                 // Animator duration scale, as an infinite transition reads it: stop ticking cleanly when animations are 0x.
@@ -195,7 +201,7 @@ internal class LoopClock {
                             changed = true
                         }
                     }
-                    if (changed || frameNanos == 0L || now < frameNanos || now - frameNanos >= LOOP_MIN_STEP_NANOS) {
+                    if (changed || frameNanos == 0L || now < frameNanos || now - frameNanos >= minStepNanos) {
                         frameNanos = now
                         tickCount++
                     }
@@ -268,7 +274,7 @@ internal fun rememberLoop(
     durationMs: Int,
     easing: Easing = FastOutSlowInEasing,
     reverse: Boolean = false,
-    stepNanos: Long = 0L
+    stepNanos: Long = DEFAULT_AMBIENT_STEP_NANOS
 ): LoopReader {
     val animate by rememberAnimationsEnabled()
     val powerSave by rememberPowerSaveMode()
@@ -309,8 +315,8 @@ internal fun rememberLoop(
     }
 }
 
-/** One step of the living light: 24 a second. */
-private const val LIGHT_STEP_NANOS = 41_666_667L
+/** One step of the living light: 12 a second (< 0.5 px per step across 40–60s soft radial sweeps). */
+private const val LIGHT_STEP_NANOS = 83_333_333L
 
 /**
  * The light behind the page: three soft glows (the accent, the tertiary and a warm one) drifting very slowly on

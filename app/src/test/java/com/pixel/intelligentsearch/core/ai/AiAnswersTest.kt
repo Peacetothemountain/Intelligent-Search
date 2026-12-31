@@ -130,11 +130,11 @@ class AiAnswersTest {
 
     @Test
     fun theChosenProviderAndModelAreUsed() {
-        settings.prefs.edit().put(SettingsManager.AI_PROVIDER, "gemini").put(SettingsManager.AI_MODEL, "gemini-3.5-flash-lite").commit()
+        settings.prefs.edit().put(SettingsManager.AI_PROVIDER, "gemini").put(SettingsManager.AI_MODEL, "gemini-helium").commit()
         vault.save(AiProvider.GEMINI, "gemini-key-0123456789")
         ask("why?")
         assertEquals(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:streamGenerateContent?alt=sse",
             transport.requests.single().url
         )
         assertEquals("gemini-key-0123456789", transport.requests.single().headers["x-goog-api-key"])
@@ -143,10 +143,10 @@ class AiAnswersTest {
     @Test
     fun theProvidersOwnModelLevelAndSpeedAreUsedAndRefusedFastFallsBackOnce() {
         settings.prefs.edit()
-            .put(SettingsManager.AI_MODEL, "gemini-3.5-flash-lite")
-            .put(SettingsManager.AI_MODELS, setOf("anthropic=claude-opus-5-5", "gemini=gemini-4-argon"))
-            .put(SettingsManager.AI_REASONING, setOf("claude-opus-5-5=high"))
-            .put(SettingsManager.AI_FAST_MODELS, setOf("claude-opus-5-5"))
+            .put(SettingsManager.AI_MODEL, "gemini-helium")
+            .put(SettingsManager.AI_MODELS, setOf("anthropic=claude-fable-5-2", "gemini=gemini-4-neon"))
+            .put(SettingsManager.AI_REASONING, setOf("claude-fable-5-2=high"))
+            .put(SettingsManager.AI_FAST_MODELS, setOf("claude-fable-5-2"))
             .commit()
         transport.lines = listOf(
             """data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"8,849 m"}}""",
@@ -160,7 +160,7 @@ class AiAnswersTest {
         assertEquals("fast", fast.getString("speed"))
         assertFalse(standard.has("speed"))
         for (body in listOf(fast, standard)) {
-            assertEquals("claude-opus-5-5", body.getString("model"))
+            assertEquals("claude-fable-5-2", body.getString("model"))
             assertEquals("high", body.getJSONObject("output_config").getString("effort"))
         }
 

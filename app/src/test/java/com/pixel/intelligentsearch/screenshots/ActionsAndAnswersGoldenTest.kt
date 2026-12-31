@@ -43,7 +43,7 @@ internal object AiAnswerSamples {
                 "Mount Everest is **8,849 m** (29,032 ft) tall.\n\n- Measured by China and Nepal in 2020\n- Its summit is the highest point above sea level",
                 done = true
             ),
-            model = "claude-sonnet-5-5"
+            model = "claude-sonnet-5-6"
         ) {}
         AiAnswerCard(AiAnswerState.Failed(AiProvider.OPENAI, "why is the sky blue?", AiProblem.BAD_KEY), model = "gpt-6.1-terra") {}
     }

@@ -35,9 +35,11 @@ class AiModel(val id: String, val reasoning: List<AiReasoning>, val defaultReaso
     }
 }
 
-/** Thinking levels: Claude and GPT take five; Gemini three, its Flash-Lite also Minimal; some can also skip thinking. */
+/** Thinking levels accepted by each provider's models on the endpoints AI Answers calls. */
 private val THINKING = listOf(LOW, MEDIUM, HIGH, XHIGH, MAX)
+private val OPENAI_CHAT_THINKING = listOf(LOW, MEDIUM, HIGH, XHIGH)
 private val GEMINI_THINKING = listOf(LOW, MEDIUM, HIGH)
+private val GEMINI_EXTENDED = listOf(LOW, MEDIUM, HIGH, XHIGH)
 
 /**
  * The providers AI Answers can ask, with the user's own API key: the endpoint's host (named in the settings and the
@@ -63,33 +65,35 @@ enum class AiProvider(
     ANTHROPIC(
         "anthropic", "Anthropic Claude", "Claude", "Claude", "api.anthropic.com",
         listOf(
-            // Sonnet turns thinking off with "between_tools", Haiku with "disabled"; Opus and Fable can't turn it off.
-            AiModel("claude-sonnet-5-5", listOf(OFF) + THINKING, OFF, fast = false),
+            // Only Haiku can turn thinking off ("disabled"); Sonnet 5.6, Fable 5.2, and Opus 5.6 always think
+            // adaptively. Direct API fast mode is available on Fable 5.2.
+            AiModel("claude-sonnet-5-6", THINKING, LOW, fast = false),
             AiModel("claude-fable-5-2", THINKING, LOW, fast = true),
-            AiModel("claude-opus-5-5", THINKING, LOW, fast = true),
+            AiModel("claude-opus-5-6", THINKING, LOW, fast = false),
             AiModel("claude-haiku-5-5", listOf(OFF) + THINKING, OFF, fast = false)
         ),
         AiAssistants.CLAUDE, "platform.claude.com"
     ),
     OPENAI(
         "openai", "OpenAI", "ChatGPT", "OpenAI", "api.openai.com",
-        // The GPT-6 family; Terra is its fast one for clear writing. Astra and 6.1 Sol can't turn reasoning off.
+        // The GPT-6 family; Terra is its fast one for clear writing. Astra 6.3 and Sol 6.2 can't turn reasoning off
+        // and cap at xhigh on Chat Completions (max is Responses API only).
         listOf(
             AiModel("gpt-6.1-terra", listOf(OFF) + THINKING, OFF, fast = true),
-            AiModel("gpt-6-astra", THINKING, LOW, fast = true),
-            AiModel("gpt-6.1-sol", THINKING, LOW, fast = true),
+            AiModel("gpt-6.3-astra", OPENAI_CHAT_THINKING, LOW, fast = true),
+            AiModel("gpt-6.2-sol", OPENAI_CHAT_THINKING, LOW, fast = true),
             AiModel("gpt-6-luna", listOf(OFF) + THINKING, OFF, fast = true)
         ),
         AiAssistants.CHATGPT, "platform.openai.com"
     ),
     GEMINI(
         "gemini", "Google Gemini", "Gemini", "Gemini", "generativelanguage.googleapis.com",
-        // Flash is Google's everyday model; Carbon and Argon are the Gemini 4 models. None can turn thinking off.
+        // Helium is Google's fast everyday model (and accepts minimal thinking); Hydrogen, Neon, and Carbon are Gemini 4.
         listOf(
-            AiModel("gemini-3.8-flash", GEMINI_THINKING, LOW, fast = true),
-            AiModel("gemini-4-carbon", GEMINI_THINKING, LOW, fast = true),
-            AiModel("gemini-4-argon", GEMINI_THINKING, LOW, fast = true),
-            AiModel("gemini-3.5-flash-lite", listOf(MINIMAL) + GEMINI_THINKING, LOW, fast = true)
+            AiModel("gemini-helium", listOf(MINIMAL) + GEMINI_EXTENDED, LOW, fast = true),
+            AiModel("gemini-4-hydrogen", GEMINI_EXTENDED, LOW, fast = true),
+            AiModel("gemini-4-neon", GEMINI_EXTENDED, LOW, fast = true),
+            AiModel("gemini-4-carbon", GEMINI_THINKING, LOW, fast = true)
         ),
         AiAssistants.GEMINI, "aistudio.google.com"
     );

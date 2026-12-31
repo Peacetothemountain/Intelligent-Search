@@ -68,7 +68,7 @@ class AiAnswersScreenTest {
         }
         compose.waitForIdle()
 
-        // Default is Claude (claude-sonnet-5-5, fast = false): Speed selector stays mounted, Standard selected, Fast disabled.
+        // Default is Claude (claude-sonnet-5-6, fast = false): Speed selector stays mounted, Standard selected, Fast disabled.
         compose.onNodeWithTag(AI_ANSWERS_SPEED_ROW_TAG).assertExists()
         compose.onNodeWithText("Standard").assertIsSelected()
         compose.onNodeWithText("Fast").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Disabled))

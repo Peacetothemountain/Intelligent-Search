@@ -22,17 +22,16 @@ class AiRequestsTest {
 
     @Test
     fun anthropicGetsTheMessagesApiWithItsVersionAndFallbacks() {
-        val request = AiRequests.build(AiProvider.ANTHROPIC, "claude-sonnet-5-5", key, question)
+        val request = AiRequests.build(AiProvider.ANTHROPIC, "claude-sonnet-5-6", key, question)
         assertEquals("https://api.anthropic.com/v1/messages", request.url)
         assertEquals(key, request.headers["x-api-key"])
         assertEquals("2026-10-21", request.headers["anthropic-version"])
         assertEquals(AiRequests.ANTHROPIC_FALLBACK_BETA, request.headers["anthropic-beta"])
         val body = JSONObject(request.body)
-        assertEquals("claude-sonnet-5-5", body.getString("model"))
-        assertEquals(400, body.getInt("max_tokens"))
-        // Sonnet 5.5's lowest thinking setting ("disabled" is refused there); a fallback runs it as disabled.
-        assertEquals("between_tools", body.getJSONObject("thinking").getString("type"))
-        assertEquals(setOf("type"), body.getJSONObject("thinking").keySet())
+        assertEquals("claude-sonnet-5-6", body.getString("model"))
+        assertEquals(1024, body.getInt("max_tokens"))
+        // Sonnet 5.6 always thinks adaptively via output_config.effort ("disabled"/"between_tools" are refused).
+        assertFalse(body.has("thinking"))
         assertTrue(body.getBoolean("stream"))
         assertEquals("default", body.getString("fallbacks"))
         assertEquals("low", body.getJSONObject("output_config").getString("effort"))
@@ -41,13 +40,13 @@ class AiRequestsTest {
         assertEquals(question, message.getString("content"))
         assertEquals(1, body.getJSONArray("messages").length())
         // No sampling settings (the API refuses them) and nothing but what is listed here.
-        assertEquals(setOf("model", "max_tokens", "stream", "system", "messages", "output_config", "thinking", "fallbacks"), body.keySet())
+        assertEquals(setOf("model", "max_tokens", "stream", "system", "messages", "output_config", "fallbacks"), body.keySet())
     }
 
     @Test
-    fun opusAndFableThinkAtLowEffortWithRoomForTheAnswer() = listOf("claude-opus-5-5", "claude-fable-5-2").forEach { model ->
+    fun opusAndFableThinkAtLowEffortWithRoomForTheAnswer() = listOf("claude-opus-5-6", "claude-fable-5-2").forEach { model ->
         val body = JSONObject(AiRequests.build(AiProvider.ANTHROPIC, model, key, question).body)
-        // Thinking can't be turned off on Opus 5.5 or Fable 5.2, and max_tokens counts it with the answer.
+        // Thinking can't be turned off on Opus 5.6 or Fable 5.2, and max_tokens counts it with the answer.
         assertFalse(body.has("thinking"))
         assertEquals(1024, body.getInt("max_tokens"))
         assertEquals("low", body.getJSONObject("output_config").getString("effort"))
@@ -79,21 +78,23 @@ class AiRequestsTest {
         assertEquals("developer", messages.getJSONObject(0).getString("role"))
         assertEquals(AiRequests.INSTRUCTIONS, messages.getJSONObject(0).getString("content"))
         assertEquals(question, messages.getJSONObject(1).getString("content"))
-        val sol = JSONObject(AiRequests.build(AiProvider.OPENAI, "gpt-6.1-sol", key, question).body)
-        assertEquals("Sol refuses none: its lowest, with room", "low" to 1024, sol.getString("reasoning_effort") to sol.getInt("max_completion_tokens"))
+        for (model in listOf("gpt-6.2-sol", "gpt-6.3-astra")) {
+            val forced = JSONObject(AiRequests.build(AiProvider.OPENAI, model, key, question).body)
+            assertEquals("$model refuses none: its lowest, with room", "low" to 1024, forced.getString("reasoning_effort") to forced.getInt("max_completion_tokens"))
+        }
     }
 
     @Test
     fun geminiGetsTheModelInTheAddressAndTheKeyInItsHeader() {
-        val request = AiRequests.build(AiProvider.GEMINI, "gemini-3.8-flash", key, question)
-        assertEquals("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse", request.url)
+        val request = AiRequests.build(AiProvider.GEMINI, "gemini-helium", key, question)
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:streamGenerateContent?alt=sse", request.url)
         assertEquals(key, request.headers["x-goog-api-key"])
         // Never in the address, where logs could keep it.
         assertFalse(key in request.url)
         val body = JSONObject(request.body)
         val config = body.getJSONObject("generationConfig")
         assertEquals(AiRequests.MAX_OUTPUT_TOKENS_WITH_THINKING, config.getInt("maxOutputTokens"))
-        // Gemini 3's thinking level, lowest both Flash models offer; never with a thinkingBudget (a 400 together).
+        // Gemini's thinkingLevel, default low; never with a thinkingBudget (a 400 together).
         assertEquals("low", config.getJSONObject("thinkingConfig").getString("thinkingLevel"))
         assertFalse(config.getJSONObject("thinkingConfig").has("thinkingBudget"))
         val part = body.getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0)
@@ -105,19 +106,23 @@ class AiRequestsTest {
         fun body(provider: AiProvider, model: String, reasoning: AiReasoning, fast: Boolean) =
             JSONObject(AiRequests.build(provider, model, key, question, reasoning, fast).body)
 
-        // Claude: a thinking level is adaptive thinking at that effort, with room for it; Off is each model's own way.
-        val sonnet = body(AiProvider.ANTHROPIC, "claude-sonnet-5-5", AiReasoning.HIGH, fast = true)
+        // Claude: thinking levels run adaptively at that effort; only Haiku accepts Off; only Fable has direct Fast mode.
+        val sonnet = body(AiProvider.ANTHROPIC, "claude-sonnet-5-6", AiReasoning.HIGH, fast = true)
         assertFalse(sonnet.has("thinking"))
         assertEquals("high", sonnet.getJSONObject("output_config").getString("effort"))
         assertEquals(4096, sonnet.getInt("max_tokens"))
         assertFalse("Sonnet has no fast mode", sonnet.has("speed"))
+        val opus = body(AiProvider.ANTHROPIC, "claude-opus-5-6", AiReasoning.MAX, fast = true)
+        assertFalse("Opus 5.6 has no direct API fast mode", opus.has("speed"))
+        assertEquals("max", opus.getJSONObject("output_config").getString("effort"))
+        assertEquals(16_000, opus.getInt("max_tokens"))
         val haiku = body(AiProvider.ANTHROPIC, "claude-haiku-5-5", AiReasoning.OFF, fast = false)
         assertEquals("disabled", haiku.getJSONObject("thinking").getString("type"))
         assertEquals("low", haiku.getJSONObject("output_config").getString("effort"))
-        val opus = body(AiProvider.ANTHROPIC, "claude-opus-5-5", AiReasoning.MAX, fast = true)
-        assertEquals("fast", opus.getString("speed"))
-        assertEquals("max", opus.getJSONObject("output_config").getString("effort"))
-        assertEquals(16_000, opus.getInt("max_tokens"))
+        val fable = body(AiProvider.ANTHROPIC, "claude-fable-5-2", AiReasoning.MAX, fast = true)
+        assertEquals("fast", fable.getString("speed"))
+        assertEquals("max", fable.getJSONObject("output_config").getString("effort"))
+        assertEquals(16_000, fable.getInt("max_tokens"))
 
         val terra = body(AiProvider.OPENAI, "gpt-6.1-terra", AiReasoning.MEDIUM, fast = true)
         assertEquals("medium", terra.getString("reasoning_effort"))
@@ -126,12 +131,12 @@ class AiRequestsTest {
         assertFalse(body(AiProvider.OPENAI, "gpt-6.1-terra", AiReasoning.OFF, fast = false).has("service_tier"))
 
         // Gemini's fast mode is its Priority tier, named at the top of the request, not in its config.
-        val argon = body(AiProvider.GEMINI, "gemini-4-argon", AiReasoning.HIGH, fast = true)
-        assertEquals("priority", argon.getString("service_tier"))
-        val config = argon.getJSONObject("generationConfig")
-        assertEquals("high", config.getJSONObject("thinkingConfig").getString("thinkingLevel"))
-        assertEquals(4096, config.getInt("maxOutputTokens"))
-        assertEquals("minimal", body(AiProvider.GEMINI, "gemini-3.5-flash-lite", AiReasoning.MINIMAL, fast = false)
+        val neon = body(AiProvider.GEMINI, "gemini-4-neon", AiReasoning.XHIGH, fast = true)
+        assertEquals("priority", neon.getString("service_tier"))
+        val config = neon.getJSONObject("generationConfig")
+        assertEquals("xhigh", config.getJSONObject("thinkingConfig").getString("thinkingLevel"))
+        assertEquals(8192, config.getInt("maxOutputTokens"))
+        assertEquals("minimal", body(AiProvider.GEMINI, "gemini-helium", AiReasoning.MINIMAL, fast = false)
             .getJSONObject("generationConfig").getJSONObject("thinkingConfig").getString("thinkingLevel"))
     }
 
@@ -147,11 +152,14 @@ class AiRequestsTest {
 
     @Test
     fun theDefaultModelsAreTheCurrentRecommendations() {
-        assertEquals("claude-sonnet-5-5", AiProvider.ANTHROPIC.defaultModel)
-        assertEquals("claude-sonnet-5-5", AiProvider.ANTHROPIC.model(""))
+        assertEquals("claude-sonnet-5-6", AiProvider.ANTHROPIC.defaultModel)
+        assertEquals("claude-sonnet-5-6", AiProvider.ANTHROPIC.model(""))
+        assertEquals("gemini-helium", AiProvider.GEMINI.defaultModel)
         // A model of another provider (or a removed one) falls back to the default.
-        assertEquals("gpt-6.1-terra", AiProvider.OPENAI.model("gpt-5.1"))
-        assertEquals("claude-opus-5-5", AiProvider.ANTHROPIC.model("claude-opus-5-5"))
+        assertEquals("claude-sonnet-5-6", AiProvider.ANTHROPIC.model("claude-sonnet-5-5"))
+        assertEquals("gpt-6.1-terra", AiProvider.OPENAI.model("gpt-6-astra"))
+        assertEquals("gemini-helium", AiProvider.GEMINI.model("gemini-4-argon"))
+        assertEquals("claude-opus-5-6", AiProvider.ANTHROPIC.model("claude-opus-5-6"))
     }
 
     @Test

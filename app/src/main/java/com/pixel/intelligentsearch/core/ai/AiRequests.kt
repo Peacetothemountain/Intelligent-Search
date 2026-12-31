@@ -122,15 +122,10 @@ object AiRequests {
     private fun anthropic(
         model: String, apiKey: String, question: String, reasoning: AiReasoning, fast: Boolean, earlier: List<AiTurn>
     ): AiRequest {
-        // Off is each model's own way of not thinking: Sonnet 5.5 says "between_tools" ("disabled" is refused there),
-        // Haiku 5.5 "disabled" (accepted at low effort). Every other level thinks adaptively at that effort; Opus and
-        // Fable can't turn thinking off, so they never offer Off.
+        // Only Haiku 5.5 can turn thinking off ("disabled", at low effort). Sonnet 5.6, Opus 5.6, and Fable 5.2 always
+        // think adaptively at output_config.effort and reject thinking: disabled / between_tools.
         val off = reasoning == AiReasoning.OFF
-        val thinking = when {
-            !off -> null
-            model.startsWith("claude-sonnet") -> JSONObject().put("type", "between_tools")
-            else -> JSONObject().put("type", "disabled")
-        }
+        val thinking = if (off) JSONObject().put("type", "disabled") else null
         val body = JSONObject()
             .put("model", model)
             .put("max_tokens", outputLimit(reasoning))
@@ -140,7 +135,7 @@ object AiRequests {
             // With thinking off, low effort keeps the answer quick; otherwise effort is how long it thinks.
             .put("output_config", JSONObject().put("effort", if (off) AiReasoning.LOW.id else reasoning.id))
         if (thinking != null) body.put("thinking", thinking)
-        // Fast mode: up to 2.5 times the output speed at twice the price, on Opus 5.5 and Fable 5.2.
+        // Fast mode: up to 2.5 times the output speed at twice the price, on Fable 5.2.
         if (fast) body.put("speed", "fast")
         val headers = linkedMapOf(
             "x-api-key" to apiKey,

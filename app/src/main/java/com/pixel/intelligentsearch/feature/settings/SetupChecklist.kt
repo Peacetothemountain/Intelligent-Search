@@ -223,7 +223,7 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
-                "${done.values.count { it }} of ${steps.size} Done. Each One Is Optional, and Everything Intelligent Search Reads Stays on This Phone.",
+                "${done.values.count { it }} of ${steps.size} completed. Every option is optional, and all indexed data stays on your device.",
                 style = MaterialTheme.typography.bodyMedium,
                 fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -233,16 +233,16 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
                 steps.forEach { step ->
                     val isDone = done[step] == true
                     val (title, why, icon) = when (step) {
-                        SetupStep.WIDGET -> Triple("Search Bar Widget", "Add the Search Bar to Your Home Screen.", Symbols.Outlined.Widgets)
-                        SetupStep.CONTACTS -> Triple("Contacts", "Find People as You Type, Then Call or Message Them.", Symbols.Outlined.Contacts)
-                        SetupStep.NOTIFICATIONS -> Triple("Notifications", "Search Your Notifications. Then Turn On Timers and Media Controls in At a Glance.", Symbols.Outlined.Notifications)
-                        SetupStep.FILES -> Triple("Files", "Choose the Folders to Search. Nothing Else Is Read.", Symbols.Outlined.Folder)
-                        SetupStep.SEARCH_BAR -> Triple("Home Screen Search Bar", "Use Intelligent Search in Your Home Screen's Search Bar.", Symbols.Outlined.Search)
+                        SetupStep.WIDGET -> Triple("Search Bar Widget", "Add the search bar widget to your home screen", Symbols.Outlined.Widgets)
+                        SetupStep.CONTACTS -> Triple("Contacts", "Search contacts as you type to call or message them directly", Symbols.Outlined.Contacts)
+                        SetupStep.NOTIFICATIONS -> Triple("Notifications", "Search notifications and enable live timers and media controls", Symbols.Outlined.Notifications)
+                        SetupStep.FILES -> Triple("Files", "Choose specific folders to include in search", Symbols.Outlined.Folder)
+                        SetupStep.SEARCH_BAR -> Triple("Home Screen Search Bar", "Set Intelligent Search as your home screen search bar", Symbols.Outlined.Search)
                     }
                     item {
                         SettingsRow(
                             title = title,
-                            subtitle = if (isDone) "Done." else why,
+                            subtitle = if (isDone) "Completed" else why,
                             icon = if (isDone) Symbols.Outlined.CheckCircle else icon,
                             onClick = {
                                 when (step) {

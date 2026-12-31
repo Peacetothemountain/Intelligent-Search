@@ -321,7 +321,7 @@ internal fun WidgetColorStudioTab(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Switch G Icon Style to Custom to Tint the G Icon, Shortcuts and Action Button Independently.",
+                    text = "Switch G Icon Style to Custom to tint the G icon, shortcuts, and action button individually.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -548,7 +548,7 @@ private fun InnerPillPalette(fields: WidgetDraftFields) {
     SettingsCard(lit = false, title = "Inner Pill and Circle Color") {
         SettingsRowToggle(
             title = "Solid Inner Pill and Circle",
-            subtitle = "Paint Both in the Color Below.",
+            subtitle = "Fill both the inner pill and action circle with the selected color",
             isChecked = lockBlack,
             onCheckedChange = { lockBlack = it },
             showDivider = false
@@ -752,14 +752,14 @@ private fun CustomIconColorsCard(
     SettingsCard(lit = false, title = "Custom Icon Colors") {
         SettingsRowToggle(
             title = "Default Google Color Palette",
-            subtitle = "Preserve Multi-Colored Google Logo While Customizing Shortcuts and Action Button.",
+            subtitle = "Keep the multicolor Google logo while customizing shortcuts and the action button",
             isChecked = localKeepSystemG,
             onCheckedChange = { keep -> localKeepSystemG = keep },
             showDivider = true
         )
         SettingsRowToggle(
             title = "Sync All Colors",
-            subtitle = if (localKeepSystemG) "Set Shortcuts and Action Icon to the Same Color." else "Set the G Icon, Shortcuts and Action Icon to the Same Color.",
+            subtitle = if (localKeepSystemG) "Apply one color to all shortcuts and the action button" else "Apply one color to the G icon, shortcuts, and action button",
             isChecked = localCustomSyncColors,
             onCheckedChange = { synced ->
                 localCustomSyncColors = synced

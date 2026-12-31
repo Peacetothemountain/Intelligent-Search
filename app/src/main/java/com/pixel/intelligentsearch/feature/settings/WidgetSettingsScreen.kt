@@ -443,6 +443,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
             .put(SettingsManager.WIDGET_THEME_STYLE, activeStyle)
             .apply()
         widgetSettingsViewModel?.updateSetting(SettingsManager.WIDGET_THEME_STYLE, activeStyle)
+        com.pixel.intelligentsearch.feature.widget.PinWidgetReceiver.invalidatePinPreviewCache()
         com.pixel.intelligentsearch.feature.widget.WidgetDoodles.onSettingsChanged(context)
         updateWidgets(context)
         android.widget.Toast.makeText(
@@ -559,6 +560,11 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     val canPinWidget by produceState(initialValue = false, context) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             android.appwidget.AppWidgetManager.getInstance(context)?.isRequestPinAppWidgetSupported == true
+        }
+    }
+    LaunchedEffect(showOverflowMenu, canPinWidget, isSystem, hasUnsavedChanges) {
+        if (showOverflowMenu && canPinWidget && !hasUnsavedChanges) {
+            com.pixel.intelligentsearch.feature.widget.PinWidgetReceiver.prewarmPinPreview(context, isMaterial = !isSystem)
         }
     }
     val dirtyProfiles by remember {

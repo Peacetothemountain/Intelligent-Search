@@ -142,7 +142,7 @@ internal fun improvementPlan(axes: List<SecurityPosture.AxisScore>): List<Pair<S
 internal const val RADAR_SWEEP_MILLIS = 4200
 
 /** How long after the previous check each check springs out, on entry and on a re-scan. */
-internal const val RADAR_ENTRY_STAGGER_MILLIS = 70L
+internal const val RADAR_ENTRY_STAGGER_MILLIS = 18L
 
 /** How far a check still being checked reaches out, so the shape stays whole while it waits. */
 internal const val RADAR_PENDING_REACH = 0.18f
@@ -287,7 +287,10 @@ private fun PostureRadar(
     val powerSave by rememberPowerSaveMode()
     val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
     val windowInfo = LocalWindowInfo.current
-    var isResumed by remember { mutableStateOf(false) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    var isResumed by remember(lifecycle) {
+        mutableStateOf(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+    }
     LifecycleResumeEffect(Unit) {
         isResumed = true
         onPauseOrDispose { isResumed = false }

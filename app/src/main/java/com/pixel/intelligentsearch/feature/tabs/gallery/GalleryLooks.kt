@@ -2,8 +2,10 @@ package com.pixel.intelligentsearch.feature.tabs.gallery
 
 import android.util.Base64
 import androidx.compose.runtime.Immutable
+import com.pixel.intelligentsearch.core.occasion.OccasionCalendar
 import org.json.JSONObject
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.temporal.IsoFields
 import java.util.zip.CRC32
 import java.util.zip.Deflater
@@ -85,13 +87,28 @@ internal data class SearchLook(
 internal enum class Season(val title: String, val months: String) {
     WINTER("Winter", "Dec to Feb"), SPRING("Spring", "Mar to May"), SUMMER("Summer", "Jun to Aug"), FALL("Fall", "Sep to Nov");
 
+    fun opposite(): Season = when (this) {
+        WINTER -> SUMMER
+        SPRING -> FALL
+        SUMMER -> WINTER
+        FALL -> SPRING
+    }
+
+    /** The season's calendar months in [zone] (flipped south of the equator). */
+    fun months(zone: ZoneId = ZoneId.systemDefault()): String =
+        if (OccasionCalendar.isSouthern(zone)) opposite().months else months
+
     companion object {
-        /** Northern months; Intelligent Search asks OccasionCalendar, which also knows the southern half. */
-        fun of(date: LocalDate): Season = when (date.monthValue) {
-            12, 1, 2 -> WINTER
-            3, 4, 5 -> SPRING
-            6, 7, 8 -> SUMMER
-            else -> FALL
+        /** Hemisphere-aware season for [date] in [zone], flipping south of the equator via [OccasionCalendar.isSouthern]. */
+        @JvmOverloads
+        fun of(date: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Season {
+            val north = when (date.monthValue) {
+                12, 1, 2 -> WINTER
+                3, 4, 5 -> SPRING
+                6, 7, 8 -> SUMMER
+                else -> FALL
+            }
+            return if (OccasionCalendar.isSouthern(zone)) north.opposite() else north
         }
     }
 }
@@ -332,30 +349,187 @@ private val MORE_LOOKS: List<Look> by lazy {
     )
 }
 
-/** Every built-in look: the first sixteen and the twenty-four that came with the swatch fan. */
-internal val BUILT_IN_LOOKS: List<Look> by lazy { FIRST_LOOKS + MORE_LOOKS }
+/**
+ * Twenty-eight new built-in looks: fourteen seasonal looks expanding every season's catalog to 5–6 looks, plus
+ * fourteen fresh editorial looks across Your Colors, Light, Dark, Glass, Bold, and Quiet. Every look has its own
+ * procedural wallpaper in [MORE_WALLPAPERS] and verified bar contrast.
+ */
+private val NEW_LOOKS: List<Look> by lazy {
+    listOf(
+        // Winter (+4 -> 6 total)
+        Look("glacier", "Glacier", "Crisp ice blue carved in clean light.", false, Design.MATERIAL, setOf("seasonal", "light"),
+            fixed(0xFFEAF6FF, G_ACCENTED, outline = 2), rimmed(0xFF56A8D8, 0xFFEAF6FF, 8, G_ACCENTED),
+            SearchLook(theme = ThemeChoice.Light, blur = 55, transparency = 55, stars = false), season = Season.WINTER),
+        Look("hearth", "Hearth", "Warm firelight on a freezing night.", false, Design.SYSTEM, setOf("seasonal", "dark"),
+            fixed(0xFF24110B, G_ACCENTED, outline = 2), rimmed(0xFFE87A3E, 0xFF24110B, 6, G_ACCENTED),
+            SearchLook(theme = ThemeChoice.Dark, blur = 75, transparency = 25, stars = true), season = Season.WINTER),
+        Look("solstice", "Solstice", "Long indigo night with a silver moon.", false, Design.MATERIAL, setOf("seasonal", "dark"),
+            fixed(0xFF121836, G_ACCENTED), rimmed(0xFF8CA4F8, 0xFF121836, 6, G_ACCENTED),
+            SearchLook(theme = ThemeChoice.Dark, blur = 70, transparency = 30, stars = true), season = Season.WINTER),
+        Look("evergreen", "Evergreen", "Snow-dusted pines, deep and steady.", false, Design.SYSTEM, setOf("seasonal", "dark"),
+            fixed(0xFF0E2922, G_SYSTEM, outline = 2), rimmed(0xFF3E8C6E, 0xFF0E2922, 6, G_SYSTEM),
+            SearchLook(theme = ThemeChoice.Dark, blur = 65, transparency = 35, stars = false), season = Season.WINTER),
+        // Spring (+4 -> 5 total)
+        Look("blossom", "Blossom", "Soft pink petals after the first rain.", false, Design.MATERIAL, setOf("seasonal", "light"),
+            fixed(0xFFFFF0F5, G_ACCENTED), rimmed(0xFFE88AA8, 0xFFFFF0F5, 8, G_ACCENTED),
+            SearchLook(theme = ThemeChoice.Light, blur = 45, transparency = 65, stars = false, clock = "cookie"), season = Season.SPRING),
+        Look("dewdrop", "Dewdrop", "Fresh morning light through clear glass.", true, Design.SYSTEM, setOf("seasonal", "glass"),
+            StyleSpec(subtheme = "Light", transparency = 30, gIcon = G_ACCENTED),
+            StyleSpec(lockBlack = false, transparency = 28, outline = 6, gIcon = G_ACCENTED),
+            SearchLook(blur = 35, transparency = 75, pillOpacity = 75, stars = false), season = Season.SPRING),
+        Look("clover", "Clover", "Bright meadow green, crisp and lively.", false, Design.SYSTEM, setOf("seasonal", "light"),
+            fixed(0xFFEEFAF0, G_ACCENTED, outline = 2), rimmed(0xFF3AA65C, 0xFFEEFAF0, 8, G_ACCENTED),
+            SearchLook(theme = ThemeChoice.Light, blur = 50, transparency = 60, stars = false), season = Season.SPRING),
+        Look("lilac", "Lilac", "Breezy lavender at the edge of May.", false, Design.MATERIAL, setOf("seasonal", "quiet"),
+            fixed(0xFFF4EEFF, null), rimmed(0xFF9C7CE8, 0xFFF4EEFF, 8, null),
+            SearchLook(theme = ThemeChoice.Light, blur = 55, transparency = 55, stars = false), season = Season.SPRING),
+        // Summer (+3 -> 5 total)
+        Look("citrus", "Citrus", "Zesty lemon and tangerine in bright sun.", false, Design.MATERIAL, setOf("seasonal", "bold"),
+            fixed(0xFFFFF8DF, G_ACCENTED, outline = 2), rimmed(0xFFFF8C24, 0xFFFFF8DF, 8, G_ACCENTED),
+            SearchLook(theme = ThemeChoice.Light, blur = 35, transparency = 65, stars = false, clock = "sunny"), season = Season.SUMMER),
+        Look("reef", "Reef", "Sunlit turquoise over warm coral sand.", false, Design.SYSTEM, setOf("seasonal", "glass"),
+            fixed(0xFF0A4D5C, G_ACCENTED, transparency = 28),
+            rimmed(0xFF2CD0C8, 0xFF0A4D5C, 6, G_ACCENTED).copy(lockBlack = false, transparency = 24),
+            SearchLook(blur = 30, transparency = 75, pillOpacity = 75, stars = false), season = Season.SUMMER),
+        Look("sunbeam", "Sunbeam", "Warm apricot light stretched past six.", false, Design.SYSTEM, setOf("seasonal", "light"),
+            fixed(0xFFFFF3E0, G_SYSTEM), rimmed(0xFFF5A623, 0xFFFFF3E0, 8, G_SYSTEM),
+            SearchLook(theme = ThemeChoice.Light, blur = 40, transparency = 70, stars = false, clock = "sunny"), season = Season.SUMMER),
+        // Fall (+3 -> 5 total)
+        Look("amber", "Amber", "Honeyed gold caught in late sun.", false, Design.SYSTEM, setOf("seasonal", "bold"),
+            fixed(0xFF2B1807, G_ACCENTED, outline = 2), rimmed(0xFFE59A28, 0xFF2B1807, 8, G_ACCENTED),
+            SearchLook(blur = 55, transparency = 45, stars = false), season = Season.FALL),
+        Look("cider", "Cider", "Spiced cinnamon, dark and cozy.", false, Design.MATERIAL, setOf("seasonal", "dark"),
+            fixed(0xFF2E120C, G_ACCENTED), rimmed(0xFFC85A32, 0xFF2E120C, 8, G_ACCENTED),
+            SearchLook(theme = ThemeChoice.Dark, blur = 70, transparency = 30, stars = false), season = Season.FALL),
+        Look("birch", "Birch", "Pale bark and quiet yellow leaves.", false, Design.SYSTEM, setOf("seasonal", "quiet"),
+            fixed(0xFFF7F2E8, null, outline = 2), rimmed(0xFFD6B25E, 0xFFF7F2E8, 6, null),
+            SearchLook(theme = ThemeChoice.Light, blur = 55, transparency = 55, stars = false), season = Season.FALL),
+        // New editorial — Your Colors
+        Look("prism", "Prism", "Sharp dynamic outline with crisp corners.", true, Design.MATERIAL, setOf("colors", "bold"),
+            StyleSpec(gIcon = G_ACCENTED, outline = 4, corner = 16),
+            StyleSpec(outline = 10, transparency = 0, corner = 16, gIcon = G_ACCENTED),
+            SearchLook(blur = 45, transparency = 55, clock = "square")),
+        Look("opal", "Opal", "Soft pearl sheen tinted by your wallpaper.", true, Design.SYSTEM, setOf("colors", "glass"),
+            StyleSpec(subtheme = "Light", transparency = 28, gIcon = G_ACCENTED),
+            StyleSpec(lockBlack = false, transparency = 24, outline = 6, gIcon = G_ACCENTED),
+            SearchLook(blur = 40, transparency = 70, pillOpacity = 80, stars = false)),
+        // New editorial — Light
+        Look("alabaster", "Alabaster", "Sculpted ivory with a crisp stone edge.", false, Design.MATERIAL, setOf("light", "quiet"),
+            fixed(0xFFFAF7F2, G_SYSTEM, outline = 2, corner = 18), rimmed(0xFFD6CEC2, 0xFFFAF7F2, 6, G_SYSTEM, corner = 18),
+            SearchLook(theme = ThemeChoice.Light, wallpaper = false, stars = false)),
+        Look("matcha", "Matcha", "Creamy green tea, calm and grounded.", false, Design.SYSTEM, setOf("light"),
+            fixed(0xFFF1F7EA, G_ACCENTED, outline = 2), rimmed(0xFF6B9E59, 0xFFF1F7EA, 8, G_ACCENTED),
+            SearchLook(theme = ThemeChoice.Light, blur = 55, transparency = 55, stars = false)),
+        Look("quartz", "Quartz", "Blush mineral crystal in pale light.", false, Design.MATERIAL, setOf("light"),
+            fixed(0xFFFDF0F2, G_ACCENTED), rimmed(0xFFE09AA8, 0xFFFDF0F2, 8, G_ACCENTED),
+            SearchLook(theme = ThemeChoice.Light, blur = 50, transparency = 60, stars = false)),
+        // New editorial — Dark
+        Look("obsidian", "Obsidian", "Jet black glass with a razor rim.", false, Design.MATERIAL, setOf("dark"),
+            fixed(0xFF0A0B0E, G_ACCENTED, outline = 2, corner = 16), rimmed(0xFF7A88A8, 0xFF0A0B0E, 4, G_ACCENTED, corner = 16),
+            SearchLook(theme = ThemeChoice.Dark, blur = 80, transparency = 20, stars = false, clock = "digital")),
+        Look("velvet", "Velvet", "Deep plum plush with a warm magenta edge.", false, Design.SYSTEM, setOf("dark"),
+            fixed(0xFF210E26, G_ACCENTED), rimmed(0xFFC252A8, 0xFF210E26, 6, G_ACCENTED),
+            SearchLook(theme = ThemeChoice.Dark, blur = 75, transparency = 25, stars = true)),
+        Look("indigo", "Indigo", "Rich midnight dye, sharp and tailored.", false, Design.MATERIAL, setOf("dark"),
+            fixed(0xFF10173B, G_ACCENTED, outline = 2), rimmed(0xFF5472F0, 0xFF10173B, 8, G_ACCENTED),
+            SearchLook(theme = ThemeChoice.Dark, blur = 70, transparency = 30, stars = true)),
+        // New editorial — Glass
+        Look("jade", "Jade", "Translucent emerald cool as river stone.", false, Design.SYSTEM, setOf("glass"),
+            fixed(0xFF0E382E, G_ACCENTED, transparency = 36),
+            rimmed(0xFF3CC29E, 0xFF0E382E, 6, G_ACCENTED).copy(lockBlack = false, transparency = 32),
+            SearchLook(theme = ThemeChoice.Dark, blur = 40, transparency = 65, pillOpacity = 78, stars = false)),
+        Look("cinder", "Cinder", "Frosted charcoal haze over warm ash.", false, Design.MATERIAL, setOf("glass", "dark"),
+            fixed(0xFF231F1E, G_ACCENTED, transparency = 38),
+            rimmed(0xFFD97C54, 0xFF231F1E, 6, G_ACCENTED).copy(lockBlack = false, transparency = 34),
+            SearchLook(theme = ThemeChoice.Dark, blur = 55, transparency = 50, pillOpacity = 76, stars = false)),
+        // New editorial — Bold
+        Look("saffron", "Saffron", "Golden spice with deep espresso contrast.", false, Design.MATERIAL, setOf("bold"),
+            fixed(0xFFFFE082, G_ACCENTED, outline = 2), rimmed(0xFF3D1D08, 0xFFFFE082, 10, G_ACCENTED),
+            SearchLook(blur = 45, transparency = 55, stars = false)),
+        Look("coral", "Coral", "Vibrant reef punch that pops right off.", false, Design.SYSTEM, setOf("bold"),
+            fixed(0xFFC82B3A, G_ACCENTED, outline = 2), rimmed(0xFFFFD9D2, 0xFFC82B3A, 8, G_ACCENTED),
+            SearchLook(blur = 40, transparency = 60, stars = false)),
+        // New editorial — Quiet
+        Look("terracotta", "Terracotta", "Sun-baked clay, warm and matte.", false, Design.SYSTEM, setOf("quiet"),
+            fixed(0xFFF6E7DF, null), rimmed(0xFFC46B52, 0xFFF6E7DF, 6, null),
+            SearchLook(theme = ThemeChoice.Light, blur = 55, transparency = 55, stars = false)),
+        Look("slate", "Slate", "Cool blue-gray stone, effortless all day.", false, Design.MATERIAL, setOf("quiet"),
+            fixed(0xFFE7ECF2, G_SYSTEM, corner = 16), rimmed(0xFF5D6F85, 0xFFE7ECF2, 6, G_SYSTEM, corner = 14),
+            SearchLook(blur = 60, transparency = 45, stars = false, clock = "square")),
+    )
+}
+
+/** Every built-in look across the Signature, Fresh Picks, and Seasonal Vault collections. */
+internal val BUILT_IN_LOOKS: List<Look> by lazy { FIRST_LOOKS + MORE_LOOKS + NEW_LOOKS }
 
 internal fun Look.matches(filter: String): Boolean = if (filter == "all") season == null else filter in tags
 
 /** The rack's order for a filter: the look in season first. */
-internal fun rack(filter: String, today: LocalDate): List<Look> {
-    val now = Season.of(today)
+internal fun rack(filter: String, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<Look> {
+    val now = Season.of(today, zone)
     return BUILT_IN_LOOKS.filter { it.matches(filter) }.sortedByDescending { it.season == now }
 }
 
-/** Every built-in look in the rack's order: the twelve, then the seasonal ones. */
-internal fun fullRack(today: LocalDate): List<Look> = rack("all", today) + rack("seasonal", today)
+/** Every built-in look in the rack's order: non-seasonal looks, then the seasonal ones. */
+internal fun fullRack(today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<Look> =
+    rack("all", today, zone) + rack("seasonal", today, zone)
+
+/** Number of days between automatic Suggested Looks card rotations. */
+internal const val SUGGESTION_ROTATION_DAYS = 3L
+
+/**
+ * Curated looks for the Suggested Looks section on [today]. Rotates automatically every [SUGGESTION_ROTATION_DAYS]
+ * days and shifts immediately when the user taps Shuffle ([offset]). Selects up to 3 looks from the current season's
+ * expanded pool plus 1 fresh non-seasonal spotlight (prioritizing the new editorial looks and avoiding [excludeIds])
+ * so the cards stay fresh throughout the season.
+ */
+internal fun suggestedLooks(
+    today: LocalDate,
+    offset: Int = 0,
+    zone: ZoneId = ZoneId.systemDefault(),
+    excludeIds: Set<String> = emptySet(),
+    count: Int = 4
+): List<Look> {
+    val season = Season.of(today, zone)
+    val seasonalPool = BUILT_IN_LOOKS.filter { it.season == season }
+    val slot = Math.floorDiv(today.toEpochDay(), SUGGESTION_ROTATION_DAYS).toInt() + offset
+    val result = ArrayList<Look>(count)
+    val seasonalTarget = minOf(maxOf(1, count - 1), seasonalPool.size)
+    if (seasonalPool.isNotEmpty()) {
+        val m = seasonalPool.size
+        // Step by 2 (with a phase shift for even pool sizes) so consecutive 3-day slots swap most cards and visit every look.
+        val start = when {
+            m <= 1 -> 0
+            m % 2 == 0 -> Math.floorMod(slot * 2 + Math.floorDiv(slot, m / 2), m)
+            else -> Math.floorMod(slot * 2, m)
+        }
+        for (k in 0 until seasonalTarget) {
+            result.add(seasonalPool[(start + k) % m])
+        }
+    }
+    if (result.size < count) {
+        val newEditorial = FRESH_EDITORIAL_IDS.mapNotNull { id -> BUILT_IN_LOOKS.firstOrNull { it.id == id } }
+        val otherEditorial = BUILT_IN_LOOKS.filter { it.season == null && it.id in CATALOG_LOOK_IDS && it.id !in FRESH_EDITORIAL_ID_SET }
+        val spotlightPool = (newEditorial + otherEditorial).filter { it.id !in excludeIds && result.none { r -> r.id == it.id } }
+            .ifEmpty { (newEditorial + otherEditorial).filter { result.none { r -> r.id == it.id } } }
+        if (spotlightPool.isNotEmpty()) {
+            val pick = spotlightPool[Math.floorMod(slot, spotlightPool.size)]
+            result.add(pick)
+        }
+    }
+    return result
+}
 
 /** The ISO week [today] is in, as "2026-W47": the look of the week is kept under it. */
 internal fun weekKey(today: LocalDate): String =
     "${today.get(IsoFields.WEEK_BASED_YEAR)}-W${today.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)}"
 
-private val CATALOG_LOOK_IDS: Set<String> by lazy { FAN_ORDER.toHashSet() }
+private val CATALOG_LOOK_IDS: Set<String> by lazy { ALL_CATALOG_ORDER.toHashSet() }
 
-/** Whether [id] belongs to the active Swatch Fan catalog (excludes legacy orphan looks like "classic"). */
+/** Whether [id] belongs to the active Swatch Fan catalog across all decks (excludes legacy orphan looks like "classic"). */
 internal fun isCatalogLook(id: String): Boolean = id in CATALOG_LOOK_IDS
 
-/** Non-seasonal built-in looks in the active catalog, eligible to be Look of the Week. */
+/** Non-seasonal built-in looks in the active catalog (including new editorial looks), eligible to be Look of the Week. */
 internal fun heroPool(today: LocalDate): List<Look> = rack("all", today).filter { it.id in CATALOG_LOOK_IDS }
 
 /** Look of the week: the ISO week number modulo the non-seasonal catalog looks, worked out on the phone; skips the look that is on. */
@@ -388,7 +562,7 @@ internal fun Look.facts(phoneDark: Boolean, today: LocalDate): List<Fact> = buil
     if (search.theme == ThemeChoice.Light) add(Fact(FactIcon.Light, if (sw) "Switches to light theme" else "Always light theme"))
     add(Fact(FactIcon.G, if (setsG) "Sets the G icon: ${gName(gChoice)}" else "Keeps your G icon"))
     note?.let { add(Fact(FactIcon.Contrast, it)) }
-    if (season != null && season != Season.of(today)) add(Fact(FactIcon.Calendar, "In season ${season.months}"))
+    if (season != null && season != Season.of(today)) add(Fact(FactIcon.Calendar, "In season ${season.months()}"))
 }
 
 /** What TalkBack reads for a look: its name, what it is, its label and anything to know, then its state. */

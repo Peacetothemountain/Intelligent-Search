@@ -124,7 +124,25 @@ internal fun WidgetEditorDialogs(
     val activeCustomColorTarget by colors::activeCustomColorTarget
 
     if (showShortcutSheet) {
-        ModalBottomSheet(onDismissRequest = { showShortcutSheet = false }) {
+        val shortcutSheetState = androidx.compose.material3.rememberBottomSheetState(
+            initialValue = androidx.compose.material3.SheetValue.Hidden,
+            enabledValues = setOf(
+                androidx.compose.material3.SheetValue.Hidden,
+                androidx.compose.material3.SheetValue.Expanded
+            )
+        )
+        val currentSlotShortcut = when (activeShortcutSlot) {
+            1 -> localShortcut1
+            2 -> localShortcut2
+            else -> localShortcut3
+        }
+        ModalBottomSheet(
+            onDismissRequest = {
+                expandedDropdownFor = null
+                showShortcutSheet = false
+            },
+            sheetState = shortcutSheetState
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -140,16 +158,12 @@ internal fun WidgetEditorDialogs(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    items(shortcutOptions.size) { index ->
+                    items(shortcutOptions.size, key = { shortcutOptions[it].first }) { index ->
                         val option = shortcutOptions[index]
-                        val isCustomizable = option.first in listOf("Weather", "Sports", "Dictionary")
+                        val isCustomizable = option.first == "Weather" || option.first == "Sports" || option.first == "Dictionary"
                         // The slot's shortcut as it stands: said as selected, and ringed, since the two circle colors
                         // are the same lightness and differ in hue alone (WCAG 1.4.1).
-                        val isCurrent = option.first == when (activeShortcutSlot) {
-                            1 -> localShortcut1
-                            2 -> localShortcut2
-                            else -> localShortcut3
-                        }
+                        val isCurrent = option.first == currentSlotShortcut
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.semantics { selected = isCurrent }.bouncyClickable {
@@ -165,11 +179,6 @@ internal fun WidgetEditorDialogs(
                                 }
                             }
                         ) {
-                            val currentShortcutSlotVal = when (activeShortcutSlot) {
-                                1 -> localShortcut1
-                                2 -> localShortcut2
-                                else -> localShortcut3
-                            }
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = option.second,
@@ -177,7 +186,7 @@ internal fun WidgetEditorDialogs(
                                     modifier = Modifier
                                         .size(56.dp)
                                         .background(
-                                            if (currentShortcutSlotVal == option.first) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                            if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                                             androidx.compose.foundation.shape.CircleShape
                                         )
                                         .then(
@@ -185,7 +194,7 @@ internal fun WidgetEditorDialogs(
                                             else Modifier
                                         )
                                         .padding(16.dp),
-                                    tint = if (currentShortcutSlotVal == option.first) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = if (isCurrent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 if (isCustomizable) {
                                     Icon(
@@ -197,69 +206,72 @@ internal fun WidgetEditorDialogs(
                                             .background(MaterialTheme.colorScheme.surface, androidx.compose.foundation.shape.CircleShape),
                                         tint = MaterialTheme.colorScheme.onSurface
                                     )
-                                    DropdownMenuPopup(
-                                        expanded = expandedDropdownFor == option.first,
-                                        onDismissRequest = { expandedDropdownFor = null },
-                                        modifier = Modifier.verticalScroll(rememberScrollState()),
-                                        properties = com.pixel.intelligentsearch.core.ui.rememberBlurredPopupProperties()
-                                    ) {
-                                        DropdownMenuGroup(
-                                            shapes = MenuDefaults.groupShape(0, 1),
-                                            containerColor = com.pixel.intelligentsearch.core.ui.MenuStyle.containerColor(),
-                                            border = com.pixel.intelligentsearch.core.ui.MenuStyle.border()
+                                    // Mount the blurred popup host only when opened so opening the sheet skips 3 popup windows.
+                                    if (expandedDropdownFor == option.first) {
+                                        DropdownMenuPopup(
+                                            expanded = true,
+                                            onDismissRequest = { expandedDropdownFor = null },
+                                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                                            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredPopupProperties()
                                         ) {
-                                            DropdownMenuItem(
-                                                onClick = {
-                                                    // Drop any custom URL/app override so the slot really returns to the default target.
-                                                    val shortcutKey = option.first
-                                                    if (prefs.getString("${shortcutKey}_custom_type", "default") == "default") {
-                                                        pendingCustomShortcutTypes.remove(shortcutKey)
-                                                        pendingCustomShortcutValues.remove(shortcutKey)
-                                                    } else {
-                                                        pendingCustomShortcutTypes[shortcutKey] = "default"
-                                                        pendingCustomShortcutValues.remove(shortcutKey)
-                                                    }
-                                                    when (activeShortcutSlot) {
-                                                        1 -> localShortcut1 = option.first
-                                                        2 -> localShortcut2 = option.first
-                                                        3 -> localShortcut3 = option.first
-                                                    }
-                                                    showShortcutSheet = false
-                                                    expandedDropdownFor = null
-                                                },
-                                                text = { Text("Default (Google)") },
-                                                shape = MenuDefaults.itemShape(0, 3).shape
-                                            )
-                                            DropdownMenuItem(
-                                                onClick = {
-                                                    val shortcutKey = option.first
-                                                    val existingType = pendingCustomShortcutTypes[shortcutKey]
-                                                        ?: prefs.getString("${shortcutKey}_custom_type", "default")
-                                                    val existingValue = pendingCustomShortcutValues[shortcutKey]
-                                                        ?: prefs.getString("${shortcutKey}_custom_value", "")
-                                                        ?: ""
-                                                    customInputValue = if (existingType == "url") existingValue else ""
-                                                    showCustomUrlDialogFor = shortcutKey
-                                                    expandedDropdownFor = null
-                                                },
-                                                text = { Text("Custom Website (URL)") },
-                                                shape = MenuDefaults.itemShape(1, 3).shape
-                                            )
-                                            DropdownMenuItem(
-                                                onClick = {
-                                                    val shortcutKey = option.first
-                                                    val existingType = pendingCustomShortcutTypes[shortcutKey]
-                                                        ?: prefs.getString("${shortcutKey}_custom_type", "default")
-                                                    val existingValue = pendingCustomShortcutValues[shortcutKey]
-                                                        ?: prefs.getString("${shortcutKey}_custom_value", "")
-                                                        ?: ""
-                                                    customInputValue = if (existingType == "app") existingValue else ""
-                                                    showCustomAppDialogFor = shortcutKey
-                                                    expandedDropdownFor = null
-                                                },
-                                                text = { Text("Custom App") },
-                                                shape = MenuDefaults.itemShape(2, 3).shape
-                                            )
+                                            DropdownMenuGroup(
+                                                shapes = MenuDefaults.groupShape(0, 1),
+                                                containerColor = com.pixel.intelligentsearch.core.ui.MenuStyle.containerColor(),
+                                                border = com.pixel.intelligentsearch.core.ui.MenuStyle.border()
+                                            ) {
+                                                DropdownMenuItem(
+                                                    onClick = {
+                                                        // Drop any custom URL/app override so the slot really returns to the default target.
+                                                        val shortcutKey = option.first
+                                                        if (prefs.getString("${shortcutKey}_custom_type", "default") == "default") {
+                                                            pendingCustomShortcutTypes.remove(shortcutKey)
+                                                            pendingCustomShortcutValues.remove(shortcutKey)
+                                                        } else {
+                                                            pendingCustomShortcutTypes[shortcutKey] = "default"
+                                                            pendingCustomShortcutValues.remove(shortcutKey)
+                                                        }
+                                                        when (activeShortcutSlot) {
+                                                            1 -> localShortcut1 = option.first
+                                                            2 -> localShortcut2 = option.first
+                                                            3 -> localShortcut3 = option.first
+                                                        }
+                                                        showShortcutSheet = false
+                                                        expandedDropdownFor = null
+                                                    },
+                                                    text = { Text("Default (Google)") },
+                                                    shape = MenuDefaults.itemShape(0, 3).shape
+                                                )
+                                                DropdownMenuItem(
+                                                    onClick = {
+                                                        val shortcutKey = option.first
+                                                        val existingType = pendingCustomShortcutTypes[shortcutKey]
+                                                            ?: prefs.getString("${shortcutKey}_custom_type", "default")
+                                                        val existingValue = pendingCustomShortcutValues[shortcutKey]
+                                                            ?: prefs.getString("${shortcutKey}_custom_value", "")
+                                                            ?: ""
+                                                        customInputValue = if (existingType == "url") existingValue else ""
+                                                        showCustomUrlDialogFor = shortcutKey
+                                                        expandedDropdownFor = null
+                                                    },
+                                                    text = { Text("Custom Website (URL)") },
+                                                    shape = MenuDefaults.itemShape(1, 3).shape
+                                                )
+                                                DropdownMenuItem(
+                                                    onClick = {
+                                                        val shortcutKey = option.first
+                                                        val existingType = pendingCustomShortcutTypes[shortcutKey]
+                                                            ?: prefs.getString("${shortcutKey}_custom_type", "default")
+                                                        val existingValue = pendingCustomShortcutValues[shortcutKey]
+                                                            ?: prefs.getString("${shortcutKey}_custom_value", "")
+                                                            ?: ""
+                                                        customInputValue = if (existingType == "app") existingValue else ""
+                                                        showCustomAppDialogFor = shortcutKey
+                                                        expandedDropdownFor = null
+                                                    },
+                                                    text = { Text("Custom App") },
+                                                    shape = MenuDefaults.itemShape(2, 3).shape
+                                                )
+                                            }
                                         }
                                     }
                                 }

@@ -57,9 +57,6 @@ private const val SUGGEST_DEBOUNCE_MS = 130L
 /** Coalescing window for back-to-back startup pinned-shortcut refreshes. */
 private const val PINNED_REFRESH_COALESCE_MS = 16L
 
-/** The debug menu's Simulate Web Latency delay before web suggestions are fetched. */
-private const val SIMULATED_LATENCY_MS = 2_000L
-
 /** The longest clipboard text read for its suggestion, as for every other way text reaches the search. */
 internal const val MAX_CLIP_CHARS = 512
 
@@ -1547,9 +1544,7 @@ class SearchViewModel @Inject constructor(
         // A query limited to one kind of result keeps its own search, whatever runs it again (a pin, the index loading).
         _uiState.value.takeIf { it.query == newQuery }?.scoped?.let { return executeScopedSearch(newQuery, it) }
 
-        val verboseLogging = debugSwitch(SettingsManager.DEBUG_VERBOSE_LOGGING)
         val showPerfStats = debugSwitch(SettingsManager.DEBUG_SHOW_PERF_STATS)
-        val forceSearchError = debugSwitch(SettingsManager.DEBUG_FORCE_SEARCH_ERROR)
         val mockLargeDataset = debugSwitch(SettingsManager.DEBUG_MOCK_LARGE_DATASET)
         val activeChipPrefix = chipSelectedNaturalPrefix
 
@@ -1557,15 +1552,7 @@ class SearchViewModel @Inject constructor(
         val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
         localResultsReady = ready
         searchJob = viewModelScope.launch(defaultDispatcher) {
-            if (verboseLogging) debugLog("Local query started (length ${newQuery.length})")
-            val startTime = if (showPerfStats || verboseLogging) System.currentTimeMillis() else 0L
-
-            if (forceSearchError) {
-                _uiState.update { it.copy(
-                    webSuggestions = listOf(WebSuggestion("Error: Unable to connect to search API"))
-                ) }
-                return@launch
-            }
+            val startTime = if (showPerfStats) System.currentTimeMillis() else 0L
 
             val settings = settingsState.value
             val typed = newQuery.trim()
@@ -1982,7 +1969,7 @@ class SearchViewModel @Inject constructor(
                 }
             } else null
 
-            val elapsed = if (showPerfStats || verboseLogging) System.currentTimeMillis() - startTime else 0L
+            val elapsed = if (showPerfStats) System.currentTimeMillis() - startTime else 0L
 
             currentCoroutineContext().ensureActive()
             if (_uiState.value.query != newQuery) return@launch
@@ -2035,11 +2022,6 @@ class SearchViewModel @Inject constructor(
                 if (current.hasLockedPrivateSpace) updated.withoutPrivateProfile() else updated
             }
             ready.complete(Unit)
-
-            if (verboseLogging) {
-                debugLog("Local query finished in ${elapsed} ms: ${resolvedApps.size} apps, ${shownContacts.size} contacts, " +
-                    "${shownFiles.size} files, ${directActions.size} actions")
-            }
 
             // "Did you mean": once typing pauses (the next keystroke cancels this job, so it never runs mid-word),
             // unless the query is plainly the start of an app or contact name, where a dictionary would "fix" it, or the
@@ -2143,12 +2125,7 @@ class SearchViewModel @Inject constructor(
 
         withContext(ioDispatcher) {
             try {
-                val started = System.currentTimeMillis()
-                if (debugSwitch(SettingsManager.DEBUG_SIMULATE_LATENCY)) delay(SIMULATED_LATENCY_MS)
                 val suggestions = sources.get().webSuggestions(query, engine).take(maxResults)
-                if (debugSwitch(SettingsManager.DEBUG_VERBOSE_LOGGING)) {
-                    debugLog("Web suggestions: ${suggestions.size} in ${System.currentTimeMillis() - started} ms")
-                }
                 currentCoroutineContext().ensureActive()
                 _uiState.update { current ->
                     val activeRaw = latestQueryForRemote
@@ -2169,14 +2146,6 @@ class SearchViewModel @Inject constructor(
     /** A debug menu switch, which applies only while debug mode is on. */
     private fun debugSwitch(key: com.pixel.intelligentsearch.core.data.settings.BooleanSetting): Boolean =
         customPrefs[SettingsManager.DEBUG_UNLOCKED] && customPrefs[key]
-
-    /**
-     * Verbose debug logging. Log.println, unlike Log.d, survives release builds (R8 strips v, d, i and w), and
-     * it records lengths, counts and timings only, never what the user typed.
-     */
-    private fun debugLog(message: String) {
-        android.util.Log.println(android.util.Log.INFO, "SearchDebug", message)
-    }
 
     @Volatile
     private var lastClearedHistory: List<HistoryEntity> = emptyList()

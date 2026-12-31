@@ -91,6 +91,7 @@ internal fun BatterySeaTank(level: Int, charging: Boolean, watts: Float?, animat
     LaunchedEffect(scene, lifecycle, shouldTick) {
         if (!shouldTick) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            scene.resetClock()
             while (true) withInfiniteAnimationFrameNanos { now ->
                 val r = reading.value
                 scene.frame(now, r.level, r.charging, r.watts)
@@ -322,16 +323,31 @@ internal class SeaScene(private val random: Random = Random.Default) {
         this.h = h
     }
 
+    /** Resets frame delta tracking when resuming after pause or off-screen scroll. */
+    fun resetClock() {
+        lastNanos = 0L
+    }
+
     /** Moves the scene on to the display frame at [nanos]. Nothing moves until the tank has a size. */
     fun frame(nanos: Long, level: Int, charging: Boolean, watts: Float) {
-        val dt = if (lastNanos == 0L) 0f else ((nanos - lastNanos) / 1e9f).coerceIn(0f, 0.1f)
+        val dt = if (lastNanos == 0L) 1f / 60f else ((nanos - lastNanos) / 1e9f).coerceIn(0f, 0.1f)
         lastNanos = nanos
         if (w > 0f && h > 0f) advance(dt, w, h, level, charging, watts)
     }
 
-    /** Moves the scene on by [dt] seconds. */
-    fun advance(dt: Float, w: Float, h: Float, level: Int, charging: Boolean, watts: Float) =
-        update(dt, w, h, level, charging, watts, still = false)
+    /** Moves the scene on by [dt] seconds, sub-stepping large deltas so stiff springs stay unconditionally stable. */
+    fun advance(dt: Float, w: Float, h: Float, level: Int, charging: Boolean, watts: Float) {
+        if (dt <= MAX_SUBSTEP_DT) {
+            update(dt, w, h, level, charging, watts, still = false)
+            return
+        }
+        var remaining = dt
+        while (remaining > 1e-6f) {
+            val step = min(remaining, MAX_SUBSTEP_DT)
+            update(step, w, h, level, charging, watts, still = false)
+            remaining -= step
+        }
+    }
 
     /** The still picture: the true level, everyone who fits, nobody moving. */
     fun settle(w: Float, h: Float, level: Int) = update(0f, w, h, level, charging = false, watts = 0f, still = true)
@@ -400,7 +416,7 @@ internal class SeaScene(private val random: Random = Random.Default) {
             bubbles.clear()
             ripples.clear()
         } else {
-            velocity += (60f * (level - shown) - 13f * velocity) * dt        // a soft spring
+            velocity += (160f * (level - shown) - 21f * velocity) * dt        // crisp, responsive spring
             shown += velocity * dt
             val want = if (charging) (watts / 30f).coerceIn(0.15f, 1f) else 0.08f
             energy += (want - energy) * min(1f, dt * 3f)
@@ -557,6 +573,7 @@ internal class SeaScene(private val random: Random = Random.Default) {
         private const val TAP_REACH = 15f
         private const val MAX_BUBBLES = 48
         private const val MAX_RIPPLES = 12
+        private const val MAX_SUBSTEP_DT = 1f / 60f
     }
 }
 

@@ -54,6 +54,14 @@ import kotlinx.coroutines.withContext
 internal const val DEVICE_HEALTH_TAB_DIAGNOSTICS = 0
 internal const val DEVICE_HEALTH_TAB_SECURITY = 1
 
+private const val SECURITY_CACHE_TTL_MS = 300_000L
+
+@Volatile
+private var cachedHardwareLevel: Pair<java.lang.ref.WeakReference<android.content.Context>, HardwareSecurityLevel>? = null
+
+@Volatile
+private var cachedAttestationResult: Triple<java.lang.ref.WeakReference<android.content.Context>, Long, AttestationResult>? = null
+
 /**
  * First-class full-screen destination for live Battery & Memory Diagnostics and Hardware Security Posture,
  * promoted out of the cramped Developer Note dialog so graphs, readings, and attestation details breathe.
@@ -65,63 +73,72 @@ fun DeviceHealthScreen(
     initialTab: Int = DEVICE_HEALTH_TAB_DIAGNOSTICS
 ) {
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext ?: context }
     val ioDispatcher = remember { if (isRobolectricTest) Dispatchers.Unconfined else Dispatchers.IO }
-    val foldablePosture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()
-    val wideTwoPane = foldablePosture.windowWidthDp >= 700.dp
     var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
-    // Defer StrongBox/Titan M keypair attestation and RoleManager IPC until the Hardware Security tab is visited
-    // (or immediately when both panes are visible side-by-side on an unfolded foldable).
-    var securityVisited by rememberSaveable(initialTab) { mutableStateOf(selectedTab == DEVICE_HEALTH_TAB_SECURITY || wideTwoPane) }
-    if ((selectedTab == DEVICE_HEALTH_TAB_SECURITY || wideTwoPane) && !securityVisited) {
-        securityVisited = true
-    }
+    val foldablePosture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()
 
-    val initialHardwareLevel = remember(context) {
-        if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)) {
-            HardwareSecurityLevel.STRONGBOX
-        } else {
-            HardwareSecurityLevel.TEE
-        }
+    // Seed from session cache and kick off hardware security probes immediately on screen entry (concurrently with
+    // Diagnostics) so switching to Hardware Security never stalls waiting for StrongBox/Titan M keypair generation.
+    val initialHardwareLevel = remember(appContext) {
+        cachedHardwareLevel?.takeIf { it.first.get() === appContext }?.second
+            ?: if (appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)) {
+                HardwareSecurityLevel.STRONGBOX
+            } else {
+                HardwareSecurityLevel.TEE
+            }
     }
-    val hardwareLevel by produceState(initialValue = initialHardwareLevel, context, securityVisited) {
-        if (!securityVisited) return@produceState
-        value = try {
-            withContext(ioDispatcher) { context.appEntryPoint.strongBoxSecurityManager().deviceKeySecurityLevel() }
+    val hardwareLevel by produceState(initialValue = initialHardwareLevel, appContext) {
+        val loaded = try {
+            withContext(ioDispatcher) { appContext.appEntryPoint.strongBoxSecurityManager().deviceKeySecurityLevel() }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.w("DeviceHealthScreen", "Could not read hardware security level", e)
             value
         }
+        cachedHardwareLevel = java.lang.ref.WeakReference(appContext) to loaded
+        value = loaded
     }
-    val hardwareInfo = remember(context, hardwareLevel) {
-        HardwareSecurityDetector.detectSecurityHardware(context, hardwareLevel)
+    val hardwareInfo = remember(appContext, hardwareLevel) {
+        HardwareSecurityDetector.detectSecurityHardware(appContext, hardwareLevel)
+    }
+    val cachedFreshAttestation = remember(appContext) {
+        if (isRobolectricTest) null
+        else cachedAttestationResult?.takeIf {
+            it.first.get() === appContext &&
+                (android.os.SystemClock.elapsedRealtime() - it.second) in 0L..SECURITY_CACHE_TTL_MS
+        }?.third
     }
     var attestationFailed by remember { mutableStateOf(false) }
-    val attestationResult by produceState<AttestationResult?>(initialValue = null, context, securityVisited) {
-        if (!securityVisited) return@produceState
+    val attestationResult by produceState<AttestationResult?>(initialValue = cachedFreshAttestation, appContext) {
+        if (value != null) return@produceState
         attestationFailed = false
-        value = try {
-            withContext(ioDispatcher) { KeyAttestationVerifier(context).generateAndVerifyAttestation() }
+        val verified = try {
+            withContext(ioDispatcher) { KeyAttestationVerifier(appContext).generateAndVerifyAttestation() }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.w("DeviceHealthScreen", "Could not verify hardware attestation", e)
             attestationFailed = true
             null
         }
-    }
-    val setupState = if (securityVisited) rememberPhoneSetupState(context).state else null
-    val posture = remember(hardwareLevel, attestationResult, setupState?.deviceSecure, securityVisited) {
-        if (!securityVisited) {
-            emptyList()
-        } else {
-            SecurityPosture.score(
-                keyLevel = hardwareLevel,
-                attestation = attestationResult,
-                securityPatch = Build.VERSION.SECURITY_PATCH,
-                today = LocalDate.now(),
-                deviceSecure = setupState?.deviceSecure == true
+        if (verified != null && !isRobolectricTest) {
+            cachedAttestationResult = Triple(
+                java.lang.ref.WeakReference(appContext),
+                android.os.SystemClock.elapsedRealtime(),
+                verified
             )
         }
+        value = verified
+    }
+    val setupState = rememberPhoneSetupState(context).state
+    val posture = remember(hardwareLevel, attestationResult, setupState.deviceSecure) {
+        SecurityPosture.score(
+            keyLevel = hardwareLevel,
+            attestation = attestationResult,
+            securityPatch = Build.VERSION.SECURITY_PATCH,
+            today = LocalDate.now(),
+            deviceSecure = setupState.deviceSecure
+        )
     }
 
     Scaffold(
@@ -181,7 +198,7 @@ fun DeviceHealthScreen(
                                     attestationResult = attestationResult,
                                     posture = posture,
                                     verifying = attestationResult == null && !attestationFailed,
-                                    advancedProtectionEnabled = setupState?.advancedProtectionEnabled
+                                    advancedProtectionEnabled = setupState.advancedProtectionEnabled
                                 )
                             }
                         }
@@ -243,7 +260,7 @@ fun DeviceHealthScreen(
                                     attestationResult = attestationResult,
                                     posture = posture,
                                     verifying = attestationResult == null && !attestationFailed,
-                                    advancedProtectionEnabled = setupState?.advancedProtectionEnabled
+                                    advancedProtectionEnabled = setupState.advancedProtectionEnabled
                                 )
                             }
                         }

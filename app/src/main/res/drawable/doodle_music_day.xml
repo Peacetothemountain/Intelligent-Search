@@ -1,266 +1,150 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- World Music Day: notes hop along a swaying stave over the G, a speaker thumps beside it and equaliser bars bounce
-     underneath.
-     See doodle_halloween.xml for the layout. -->
+<!-- 2027 Collection — World Music Day: vibrant studio headphones crown the G pulsing to the beat, a honey-wood acoustic guitar strums on the right, and concentric sound waves ripple on the left. -->
 <animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt">
     <aapt:attr name="android:drawable">
         <vector android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
-
-            <!-- Stave -->
-            <path android:name="stave" android:strokeColor="#FF9AA0A6" android:strokeWidth="0.3" android:strokeLineCap="round" android:pathData="M10,4.4C15,4.4 17,4.4 23.5,4.4S32,4.4 37,4.4M10,6.6C15,6.6 17,6.6 23.5,6.6S32,6.6 37,6.6M10,8.8C15,8.8 17,8.8 23.5,8.8S32,8.8 37,8.8" />
-
-            <!-- Notes -->
-            <group android:name="note_1" android:translateY="0" android:pivotX="14" android:pivotY="9.7" android:scaleY="1">
-                <path android:strokeColor="#FF1A73E8" android:strokeWidth="0.45" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M15.15,8.6L15.15,4.8" />
-                <path android:fillColor="#FF4285F4" android:strokeColor="#FF1A73E8" android:strokeWidth="0.3" android:pathData="M12.75,8.8a1.25,0.92 0,1 0,2.5 0a1.25,0.92 0,1 0,-2.5 0Z" />
+            <group android:name="headphones" android:translateX="24" android:translateY="11">
+                <path android:strokeColor="#FFA142F4" android:strokeWidth="1.55" android:strokeLineCap="round" android:pathData="M-8.2,0.5C-8.2,-8.2 8.2,-8.2 8.2,0.5" />
+                <path android:strokeColor="#FFC58AF9" android:strokeWidth="0.55" android:strokeLineCap="round" android:pathData="M-6.2,-4.6Q0,-6.6 6.2,-4.6" />
+                <path android:fillColor="#FF4285F4" android:strokeColor="#FF174EA6" android:strokeWidth="0.38" android:pathData="M-8.8,-1.6L-8.4,-1.6Q-7.2,-1.6 -7.2,-0.4L-7.2,2.2Q-7.2,3.4 -8.4,3.4L-8.8,3.4Q-10,3.4 -10,2.2L-10,-0.4Q-10,-1.6 -8.8,-1.6Z" />
+                <path android:fillColor="#FF4285F4" android:strokeColor="#FF174EA6" android:strokeWidth="0.38" android:pathData="M8.4,-1.6L8.8,-1.6Q10,-1.6 10,-0.4L10,2.2Q10,3.4 8.8,3.4L8.4,3.4Q7.2,3.4 7.2,2.2L7.2,-0.4Q7.2,-1.6 8.4,-1.6Z" />
             </group>
-            <group android:name="note_2" android:translateY="0" android:pivotX="20" android:pivotY="7.5" android:scaleY="1">
-                <path android:strokeColor="#FFC5221F" android:strokeWidth="0.45" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M21.15,6.4L21.15,2.6Q22.6,3.4 22.2,5" />
-                <path android:fillColor="#FFEA4335" android:strokeColor="#FFC5221F" android:strokeWidth="0.3" android:pathData="M18.75,6.6a1.25,0.92 0,1 0,2.5 0a1.25,0.92 0,1 0,-2.5 0Z" />
+            <group android:name="wave_1" android:translateX="9.2" android:translateY="25.5" android:scaleX="0.85" android:scaleY="0.85">
+                <path android:name="wave_1_art" android:strokeColor="#FF12B5CB" android:strokeWidth="0.85" android:strokeLineCap="round" android:pathData="M0,-3.2Q-2.6,0 0,3.2" />
             </group>
-            <group android:name="note_3" android:translateY="0" android:pivotX="26.5" android:pivotY="8.6" android:scaleY="1">
-                <path android:strokeColor="#FFF29900" android:strokeWidth="0.45" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M27.65,7.5L27.65,3.7" />
-                <path android:fillColor="#FFFBBC04" android:strokeColor="#FFF29900" android:strokeWidth="0.3" android:pathData="M25.25,7.7a1.25,0.92 0,1 0,2.5 0a1.25,0.92 0,1 0,-2.5 0Z" />
+            <group android:name="wave_2" android:translateX="6.8" android:translateY="25.5" android:scaleX="0.75" android:scaleY="0.75">
+                <path android:name="wave_2_art" android:strokeColor="#FFFF63B8" android:strokeWidth="0.85" android:strokeLineCap="round" android:pathData="M0,-5.0Q-3.6,0 0,5.0" />
             </group>
-            <group android:name="note_4" android:translateY="0" android:pivotX="32.5" android:pivotY="7.5" android:scaleY="1">
-                <path android:strokeColor="#FF188038" android:strokeWidth="0.45" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M33.65,6.4L33.65,2.6Q35.1,3.4 34.7,5" />
-                <path android:fillColor="#FF34A853" android:strokeColor="#FF188038" android:strokeWidth="0.3" android:pathData="M31.25,6.6a1.25,0.92 0,1 0,2.5 0a1.25,0.92 0,1 0,-2.5 0Z" />
+            <group android:name="guitar" android:translateX="39.6" android:translateY="28.2" android:rotation="-18">
+                <path android:fillColor="#FF7B5646" android:pathData="M-0.4,-9.2L0.4,-9.2Q0.7,-9.2 0.7,-8.9L0.7,-2.3Q0.7,-2 0.4,-2L-0.4,-2Q-0.7,-2 -0.7,-2.3L-0.7,-8.9Q-0.7,-9.2 -0.4,-9.2Z" />
+                <path android:fillColor="#FF5D4037" android:pathData="M-0.7,-10.8L0.7,-10.8Q1.1,-10.8 1.1,-10.4L1.1,-9.2Q1.1,-8.8 0.7,-8.8L-0.7,-8.8Q-1.1,-8.8 -1.1,-9.2L-1.1,-10.4Q-1.1,-10.8 -0.7,-10.8Z" />
+                <path android:fillColor="#FFFA7B17" android:strokeColor="#FF5D4037" android:strokeWidth="0.4" android:pathData="M-2.4,-1a2.4,2.4 0,1 0,4.8,0a2.4,2.4 0,1 0,-4.8,0ZM-3.3,2.2a3.3,3.3 0,1 0,6.6,0a3.3,3.3 0,1 0,-6.6,0Z" />
+                <path android:fillColor="#FF5D4037" android:strokeColor="#FFFFE082" android:strokeWidth="0.32" android:pathData="M-1.2,0.8a1.2,1.2 0,1 0,2.4,0a1.2,1.2 0,1 0,-2.4,0Z" />
+                <path android:fillColor="#FF5D4037" android:pathData="M-1.1,3.2L1.1,3.2L1.1,3.85L-1.1,3.85Z" />
+                <path android:strokeColor="#FFFEEFC3" android:strokeWidth="0.25" android:pathData="M-0.3,-8.8L-0.3,3.2 M0.3,-8.8L0.3,3.2" />
             </group>
-
-            <!-- Speaker -->
-            <path android:fillColor="#FFA142F4" android:strokeColor="#FF8430CE" android:strokeWidth="0.45" android:strokeLineJoin="round" android:pathData="M39.7,24.6L44.3,24.6A1.5,1.5 0,0 1 45.8,26.1L45.8,34.5A1.5,1.5 0,0 1 44.3,36L39.7,36A1.5,1.5 0,0 1 38.2,34.5L38.2,26.1A1.5,1.5 0,0 1 39.7,24.6Z" />
-            <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.3" android:pathData="M39.4,25.3L39.4,25.3A0.5,0.5 0,0 1 39.9,25.8L39.9,34.6A0.5,0.5 0,0 1 39.4,35.1L39.4,35.1A0.5,0.5 0,0 1 38.9,34.6L38.9,25.8A0.5,0.5 0,0 1 39.4,25.3Z" />
-            <path android:fillColor="#FFD7AEFB" android:strokeColor="#FF8430CE" android:strokeWidth="0.3" android:pathData="M40.85,27.6a1.15,1.15 0,1 0,2.3 0a1.15,1.15 0,1 0,-2.3 0Z" />
-            <group android:name="woofer" android:translateX="42" android:translateY="32.2" android:scaleX="1.12" android:scaleY="1.12">
-                <path android:fillColor="#FFD7AEFB" android:strokeColor="#FF8430CE" android:strokeWidth="0.35" android:pathData="M-2.6,0a2.6,2.6 0,1 0,5.2 0a2.6,2.6 0,1 0,-5.2 0Z" />
-                <path android:fillColor="#FF8430CE" android:pathData="M-0.9,0a0.9,0.9 0,1 0,1.8 0a0.9,0.9 0,1 0,-1.8 0Z" />
+            <group android:name="eq_1" android:translateX="16.5" android:translateY="43.8">
+                <path android:fillColor="#FFEA4335" android:pathData="M-0.1,-4L0.1,-4Q0.9,-4 0.9,-3.2L0.9,-0.8Q0.9,0 0.1,0L-0.1,0Q-0.9,0 -0.9,-0.8L-0.9,-3.2Q-0.9,-4 -0.1,-4Z" />
             </group>
-            <path android:name="sound" android:strokeColor="#FFD7AEFB" android:strokeAlpha="1" android:strokeWidth="0.45" android:strokeLineCap="round" android:pathData="M39.4,22.4Q42,20.4 44.6,22.4M38,20.4Q42,17.4 46,20.4" />
-
-            <!-- Equaliser -->
-            <group android:name="bar_1" android:pivotX="17" android:pivotY="46" android:scaleY="0.5">
-                <path android:fillColor="#FF4285F4" android:strokeColor="#FF1A73E8" android:strokeWidth="0.3" android:pathData="M16.4,40L17.6,40A0.6,0.6 0,0 1 18.2,40.6L18.2,45.4A0.6,0.6 0,0 1 17.6,46L16.4,46A0.6,0.6 0,0 1 15.8,45.4L15.8,40.6A0.6,0.6 0,0 1 16.4,40Z" />
+            <group android:name="eq_2" android:translateX="19.5" android:translateY="43.8">
+                <path android:fillColor="#FFFA7B17" android:pathData="M-0.1,-4L0.1,-4Q0.9,-4 0.9,-3.2L0.9,-0.8Q0.9,0 0.1,0L-0.1,0Q-0.9,0 -0.9,-0.8L-0.9,-3.2Q-0.9,-4 -0.1,-4Z" />
             </group>
-            <group android:name="bar_2" android:pivotX="20.5" android:pivotY="46" android:scaleY="0.9">
-                <path android:fillColor="#FFEA4335" android:strokeColor="#FFC5221F" android:strokeWidth="0.3" android:pathData="M19.9,40L21.1,40A0.6,0.6 0,0 1 21.7,40.6L21.7,45.4A0.6,0.6 0,0 1 21.1,46L19.9,46A0.6,0.6 0,0 1 19.3,45.4L19.3,40.6A0.6,0.6 0,0 1 19.9,40Z" />
+            <group android:name="eq_3" android:translateX="22.5" android:translateY="43.8">
+                <path android:fillColor="#FFFBBC04" android:pathData="M-0.1,-4L0.1,-4Q0.9,-4 0.9,-3.2L0.9,-0.8Q0.9,0 0.1,0L-0.1,0Q-0.9,0 -0.9,-0.8L-0.9,-3.2Q-0.9,-4 -0.1,-4Z" />
             </group>
-            <group android:name="bar_3" android:pivotX="24" android:pivotY="46" android:scaleY="0.6">
-                <path android:fillColor="#FFFBBC04" android:strokeColor="#FFF29900" android:strokeWidth="0.3" android:pathData="M23.4,40L24.6,40A0.6,0.6 0,0 1 25.2,40.6L25.2,45.4A0.6,0.6 0,0 1 24.6,46L23.4,46A0.6,0.6 0,0 1 22.8,45.4L22.8,40.6A0.6,0.6 0,0 1 23.4,40Z" />
+            <group android:name="eq_4" android:translateX="25.5" android:translateY="43.8">
+                <path android:fillColor="#FF34A853" android:pathData="M-0.1,-4L0.1,-4Q0.9,-4 0.9,-3.2L0.9,-0.8Q0.9,0 0.1,0L-0.1,0Q-0.9,0 -0.9,-0.8L-0.9,-3.2Q-0.9,-4 -0.1,-4Z" />
             </group>
-            <group android:name="bar_4" android:pivotX="27.5" android:pivotY="46" android:scaleY="1">
-                <path android:fillColor="#FF34A853" android:strokeColor="#FF188038" android:strokeWidth="0.3" android:pathData="M26.9,40L28.1,40A0.6,0.6 0,0 1 28.7,40.6L28.7,45.4A0.6,0.6 0,0 1 28.1,46L26.9,46A0.6,0.6 0,0 1 26.3,45.4L26.3,40.6A0.6,0.6 0,0 1 26.9,40Z" />
+            <group android:name="eq_5" android:translateX="28.5" android:translateY="43.8">
+                <path android:fillColor="#FF4285F4" android:pathData="M-0.1,-4L0.1,-4Q0.9,-4 0.9,-3.2L0.9,-0.8Q0.9,0 0.1,0L-0.1,0Q-0.9,0 -0.9,-0.8L-0.9,-3.2Q-0.9,-4 -0.1,-4Z" />
             </group>
-            <group android:name="bar_5" android:pivotX="31" android:pivotY="46" android:scaleY="0.45">
-                <path android:fillColor="#FFA142F4" android:strokeColor="#FF8430CE" android:strokeWidth="0.3" android:pathData="M30.4,40L31.6,40A0.6,0.6 0,0 1 32.2,40.6L32.2,45.4A0.6,0.6 0,0 1 31.6,46L30.4,46A0.6,0.6 0,0 1 29.8,45.4L29.8,40.6A0.6,0.6 0,0 1 30.4,40Z" />
+            <group android:name="eq_6" android:translateX="31.5" android:translateY="43.8">
+                <path android:fillColor="#FFA142F4" android:pathData="M-0.1,-4L0.1,-4Q0.9,-4 0.9,-3.2L0.9,-0.8Q0.9,0 0.1,0L-0.1,0Q-0.9,0 -0.9,-0.8L-0.9,-3.2Q-0.9,-4 -0.1,-4Z" />
             </group>
         </vector>
     </aapt:attr>
-
-    <!-- 3.2s: the stave sways, notes hop in turn twice, the speaker thumps every 0.4s. -->
-    <target android:name="stave">
+    <target android:name="eq_1">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="1600" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="M10,4.4C15,4.4 17,4.4 23.5,4.4S32,4.4 37,4.4M10,6.6C15,6.6 17,6.6 23.5,6.6S32,6.6 37,6.6M10,8.8C15,8.8 17,8.8 23.5,8.8S32,8.8 37,8.8" android:valueTo="M10,4.4C15,3.5 17,5.3 23.5,4.4S32,3.5 37,4.4M10,6.6C15,5.7 17,7.5 23.5,6.6S32,5.7 37,6.6M10,8.8C15,7.9 17,9.7 23.5,8.8S32,7.9 37,8.8" android:valueType="pathType" />
+            <objectAnimator android:duration="450" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="scaleY" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="0.35" android:valueTo="1.05" android:valueType="floatType" />
         </aapt:attr>
     </target>
-    <target android:name="note_1">
+    <target android:name="eq_2">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="1600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
-                <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="0" />
-                    <keyframe android:fraction="0.08" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.25" />
-                    <keyframe android:fraction="0.2" android:interpolator="@android:interpolator/decelerate_quad" android:value="-2.2" />
-                    <keyframe android:fraction="0.34" android:interpolator="@android:interpolator/accelerate_quad" android:value="0" />
-                    <keyframe android:fraction="0.4" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.2" />
-                    <keyframe android:fraction="0.46" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
-                </propertyValuesHolder>
-                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="1" />
-                    <keyframe android:fraction="0.08" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.85" />
-                    <keyframe android:fraction="0.2" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1.1" />
-                    <keyframe android:fraction="0.34" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
-                    <keyframe android:fraction="0.4" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.88" />
-                    <keyframe android:fraction="0.48" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
-                </propertyValuesHolder>
-            </objectAnimator>
+            <objectAnimator android:duration="600" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="scaleY" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="0.6" android:valueTo="0.9" android:valueType="floatType" />
         </aapt:attr>
     </target>
-    <target android:name="note_2">
+    <target android:name="eq_3">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="1600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
-                <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="0" />
-                    <keyframe android:fraction="0.118" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
-                    <keyframe android:fraction="0.12" android:interpolator="@android:interpolator/linear" android:value="0" />
-                    <keyframe android:fraction="0.2" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.25" />
-                    <keyframe android:fraction="0.32" android:interpolator="@android:interpolator/decelerate_quad" android:value="-2.2" />
-                    <keyframe android:fraction="0.46" android:interpolator="@android:interpolator/accelerate_quad" android:value="0" />
-                    <keyframe android:fraction="0.52" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.2" />
-                    <keyframe android:fraction="0.58" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/linear" android:value="0" />
-                </propertyValuesHolder>
-                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="1" />
-                    <keyframe android:fraction="0.118" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
-                    <keyframe android:fraction="0.12" android:interpolator="@android:interpolator/linear" android:value="1" />
-                    <keyframe android:fraction="0.2" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.85" />
-                    <keyframe android:fraction="0.32" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1.1" />
-                    <keyframe android:fraction="0.46" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
-                    <keyframe android:fraction="0.52" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.88" />
-                    <keyframe android:fraction="0.6" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/linear" android:value="1" />
-                </propertyValuesHolder>
-            </objectAnimator>
+            <objectAnimator android:duration="450" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="scaleY" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="0.35" android:valueTo="1.05" android:valueType="floatType" />
         </aapt:attr>
     </target>
-    <target android:name="note_3">
+    <target android:name="eq_4">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="1600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
-                <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="0" />
-                    <keyframe android:fraction="0.238" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
-                    <keyframe android:fraction="0.24" android:interpolator="@android:interpolator/linear" android:value="0" />
-                    <keyframe android:fraction="0.32" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.25" />
-                    <keyframe android:fraction="0.44" android:interpolator="@android:interpolator/decelerate_quad" android:value="-2.2" />
-                    <keyframe android:fraction="0.58" android:interpolator="@android:interpolator/accelerate_quad" android:value="0" />
-                    <keyframe android:fraction="0.64" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.2" />
-                    <keyframe android:fraction="0.7" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/linear" android:value="0" />
-                </propertyValuesHolder>
-                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="1" />
-                    <keyframe android:fraction="0.238" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
-                    <keyframe android:fraction="0.24" android:interpolator="@android:interpolator/linear" android:value="1" />
-                    <keyframe android:fraction="0.32" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.85" />
-                    <keyframe android:fraction="0.44" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1.1" />
-                    <keyframe android:fraction="0.58" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
-                    <keyframe android:fraction="0.64" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.88" />
-                    <keyframe android:fraction="0.72" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/linear" android:value="1" />
-                </propertyValuesHolder>
-            </objectAnimator>
+            <objectAnimator android:duration="600" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="scaleY" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="0.6" android:valueTo="0.9" android:valueType="floatType" />
         </aapt:attr>
     </target>
-    <target android:name="note_4">
+    <target android:name="eq_5">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="1600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
-                <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="0" />
-                    <keyframe android:fraction="0.358" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
-                    <keyframe android:fraction="0.36" android:interpolator="@android:interpolator/linear" android:value="0" />
-                    <keyframe android:fraction="0.44" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.25" />
-                    <keyframe android:fraction="0.56" android:interpolator="@android:interpolator/decelerate_quad" android:value="-2.2" />
-                    <keyframe android:fraction="0.7" android:interpolator="@android:interpolator/accelerate_quad" android:value="0" />
-                    <keyframe android:fraction="0.76" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.2" />
-                    <keyframe android:fraction="0.82" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/linear" android:value="0" />
-                </propertyValuesHolder>
-                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="1" />
-                    <keyframe android:fraction="0.358" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
-                    <keyframe android:fraction="0.36" android:interpolator="@android:interpolator/linear" android:value="1" />
-                    <keyframe android:fraction="0.44" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.85" />
-                    <keyframe android:fraction="0.56" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1.1" />
-                    <keyframe android:fraction="0.7" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
-                    <keyframe android:fraction="0.76" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.88" />
-                    <keyframe android:fraction="0.84" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/linear" android:value="1" />
-                </propertyValuesHolder>
-            </objectAnimator>
+            <objectAnimator android:duration="450" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="scaleY" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="0.35" android:valueTo="1.05" android:valueType="floatType" />
         </aapt:attr>
     </target>
-    <target android:name="woofer">
+    <target android:name="eq_6">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="400" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+            <objectAnimator android:duration="600" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="scaleY" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="0.6" android:valueTo="0.9" android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+    <target android:name="headphones">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="900" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="1.12" />
-                    <keyframe android:fraction="0.35" android:interpolator="@android:interpolator/decelerate_quad" android:value="0.96" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_quad" android:value="1.12" />
-                </propertyValuesHolder>
-                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="1.12" />
-                    <keyframe android:fraction="0.35" android:interpolator="@android:interpolator/decelerate_quad" android:value="0.96" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_quad" android:value="1.12" />
-                </propertyValuesHolder>
-            </objectAnimator>
-        </aapt:attr>
-    </target>
-    <target android:name="sound">
-        <aapt:attr name="android:animation">
-            <objectAnimator android:duration="400" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
-                <propertyValuesHolder android:propertyName="strokeAlpha" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="1" />
-                    <keyframe android:fraction="0.6" android:interpolator="@android:interpolator/decelerate_quad" android:value="0.2" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_quad" android:value="1" />
+                    <keyframe android:fraction="0.35" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.07" />
+                    <keyframe android:fraction="0.7" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.98" />
+                    <keyframe android:fraction="1" android:value="1" />
                 </propertyValuesHolder>
-            </objectAnimator>
-        </aapt:attr>
-    </target>
-    <target android:name="bar_1">
-        <aapt:attr name="android:animation">
-            <objectAnimator android:duration="1600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
-                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="0.5" />
-                    <keyframe android:fraction="0.25" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
-                    <keyframe android:fraction="0.5" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.6" />
-                    <keyframe android:fraction="0.75" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.85" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.5" />
-                </propertyValuesHolder>
-            </objectAnimator>
-        </aapt:attr>
-    </target>
-    <target android:name="bar_2">
-        <aapt:attr name="android:animation">
-            <objectAnimator android:duration="1600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
-                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="0.9" />
-                    <keyframe android:fraction="0.25" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.45" />
-                    <keyframe android:fraction="0.5" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
-                    <keyframe android:fraction="0.75" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.55" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.9" />
-                </propertyValuesHolder>
-            </objectAnimator>
-        </aapt:attr>
-    </target>
-    <target android:name="bar_3">
-        <aapt:attr name="android:animation">
-            <objectAnimator android:duration="1600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
-                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="0.6" />
-                    <keyframe android:fraction="0.25" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.85" />
-                    <keyframe android:fraction="0.5" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.4" />
-                    <keyframe android:fraction="0.75" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.6" />
-                </propertyValuesHolder>
-            </objectAnimator>
-        </aapt:attr>
-    </target>
-    <target android:name="bar_4">
-        <aapt:attr name="android:animation">
-            <objectAnimator android:duration="1600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="1" />
-                    <keyframe android:fraction="0.25" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.55" />
-                    <keyframe android:fraction="0.5" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.8" />
-                    <keyframe android:fraction="0.75" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.4" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
+                    <keyframe android:fraction="0.35" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.07" />
+                    <keyframe android:fraction="0.7" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.98" />
+                    <keyframe android:fraction="1" android:value="1" />
                 </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>
     </target>
-    <target android:name="bar_5">
+    <target android:name="guitar">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="1600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
-                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="0.45" />
-                    <keyframe android:fraction="0.25" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.75" />
-                    <keyframe android:fraction="0.5" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.55" />
-                    <keyframe android:fraction="0.75" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.9" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.45" />
+            <objectAnimator android:duration="1800" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="-18" />
+                    <keyframe android:fraction="0.25" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-9" />
+                    <keyframe android:fraction="0.5" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-24.75" />
+                    <keyframe android:fraction="0.75" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-13.05" />
+                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-18" />
                 </propertyValuesHolder>
             </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="wave_1">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="1200" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0.75" />
+                    <keyframe android:fraction="0.7" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.2" />
+                    <keyframe android:fraction="1" android:value="0.75" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0.75" />
+                    <keyframe android:fraction="0.7" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.2" />
+                    <keyframe android:fraction="1" android:value="0.75" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="wave_2">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="1200" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0.65" />
+                    <keyframe android:fraction="0.85" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.2" />
+                    <keyframe android:fraction="1" android:value="0.65" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0.65" />
+                    <keyframe android:fraction="0.85" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.2" />
+                    <keyframe android:fraction="1" android:value="0.65" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="wave_1_art">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="600" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="strokeAlpha" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="1" android:valueTo="0.25" android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+    <target android:name="wave_2_art">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="600" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="strokeAlpha" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="0.3" android:valueTo="1" android:valueType="floatType" />
         </aapt:attr>
     </target>
 </animated-vector>

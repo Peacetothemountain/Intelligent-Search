@@ -215,7 +215,7 @@ class TabsGalleryWellbeingCoverageTest {
 
     @Test
     fun builtInLooksHaveUniqueValidIdsAndMetadata() {
-        assertEquals(40, BUILT_IN_LOOKS.size)
+        assertEquals(68, BUILT_IN_LOOKS.size)
         val ids = BUILT_IN_LOOKS.map { it.id }
         assertEquals("All built-in look IDs must be unique", ids.size, ids.toSet().size)
 

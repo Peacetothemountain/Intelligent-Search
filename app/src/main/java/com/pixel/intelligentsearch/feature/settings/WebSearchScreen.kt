@@ -230,7 +230,7 @@ fun WebSearchScreen(
                     var searchPreviousSearches by rememberSetting(SettingsManager.SEARCH_PREVIOUS_SEARCHES)
                     SettingsRowToggle(
                         title = "Search History",
-                        subtitle = "Keep Your Searches on This Phone and Show Recent Ones Before You Type.",
+                        subtitle = "Save recent searches on this device and show them before typing",
                         icon = Symbols.Outlined.History,
                         isChecked = searchPreviousSearches,
                         onCheckedChange = { searchPreviousSearches = it },
@@ -265,7 +265,7 @@ private fun ClearSearchHistoryRow(onClear: () -> Unit) {
     var confirming by remember { mutableStateOf(false) }
     SettingsRow(
         title = "Clear Search History",
-        subtitle = "Delete the Searches Kept on This Phone.",
+        subtitle = "Remove all saved searches and recent calculations from this device",
         icon = Symbols.Outlined.Delete,
         onClick = { confirming = true },
         showDivider = false,
@@ -301,7 +301,7 @@ private fun ClearSearchHistoryRow(onClear: () -> Unit) {
  * Suggestions is on (and never under Tor), so the services they use are named here.
  */
 internal const val WEB_SUGGESTIONS_SUBTITLE =
-    "Sends What You Type to Your Search Engine for Suggestions, and to dictionaryapi.dev, Open-Meteo, and en.wikipedia.org for Definitions, Weather, and Summaries."
+    "Send queries to your search engine for suggestions, and to dictionaryapi.dev, Open-Meteo, and Wikipedia for definitions, weather, and summaries"
 
 /** AI Answers' row: what it does, or why it can't ask right now; it opens the page where it is set up. */
 @Composable
@@ -335,10 +335,10 @@ private fun AiAnswersRow(onOpen: () -> Unit) {
         title = "AI Answers",
         subtitle = com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(web, searchEngine)
             ?.let(com.pixel.intelligentsearch.core.security.NetworkPolicy::blockSubtitle)
-            ?: if (aiOn && onPhone && phoneReady) "On. Questions Are Answered on This Phone."
-            else if (aiOn && !hasKey) "On, but Needs Your ${provider.displayName} API Key to Ask."
-            else if (aiOn) "On. A Question Is Sent Only When You Tap Ask."
-            else "Answer Questions with Claude, ChatGPT or Gemini Using Your Own Key.",
+            ?: if (aiOn && onPhone && phoneReady) "Active · Answering on this device"
+            else if (aiOn && !hasKey) "Active · Add your ${provider.displayName} API key to ask"
+            else if (aiOn) "Active · Questions are sent only when you tap Ask"
+            else "Answer questions with Claude, ChatGPT, or Gemini using your own API key",
         icon = Symbols.Outlined.AutoAwesome,
         onClick = onOpen,
         showDivider = true

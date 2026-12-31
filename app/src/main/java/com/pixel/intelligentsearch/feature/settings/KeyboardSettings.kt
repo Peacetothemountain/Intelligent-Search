@@ -22,7 +22,7 @@ internal fun KeyboardSettingsCard(part: SettingsPart = SettingsPart.ALL) {
                 var assistantVoice by rememberSetting(SettingsManager.ASSISTANT_STARTS_WITH_VOICE)
                 SettingsRowToggle(
                     title = "Start Assistant with Voice",
-                    subtitle = "The Assistant Gesture Opens Search with the Microphone On. Works When Intelligent Search Is Your Default Assistant.",
+                    subtitle = "Open search listening when triggered by the assistant gesture",
                     icon = Symbols.Outlined.Mic,
                     isChecked = assistantVoice,
                     onCheckedChange = { assistantVoice = it },
@@ -35,7 +35,7 @@ internal fun KeyboardSettingsCard(part: SettingsPart = SettingsPart.ALL) {
                 var showKeyboard by rememberSetting(SettingsManager.SHOW_KEYBOARD_ON_OPEN)
                 SettingsRowToggle(
                     title = "Show Keyboard When Search Opens",
-                    subtitle = "Open Search with the Keyboard Up. When Off, Tap the Search Bar to Show It.",
+                    subtitle = "Open the keyboard automatically; when off, tap the search bar to type",
                     icon = Symbols.Outlined.Keyboard,
                     isChecked = showKeyboard,
                     onCheckedChange = { showKeyboard = it },
@@ -49,7 +49,7 @@ internal fun KeyboardSettingsCard(part: SettingsPart = SettingsPart.ALL) {
                 var quickLaunch by rememberSetting(SettingsManager.APP_QUICK_LAUNCH)
                 SettingsRowToggle(
                     title = "Enter Opens the First App",
-                    subtitle = "When Nothing Is the Best Match, Enter Opens the First App in the Results Instead of Searching the Web.",
+                    subtitle = "Launch the top matching app on Enter when no single top match is highlighted",
                     icon = Symbols.AutoMirrored.Outlined.KeyboardReturn,
                     isChecked = quickLaunch,
                     onCheckedChange = { quickLaunch = it },

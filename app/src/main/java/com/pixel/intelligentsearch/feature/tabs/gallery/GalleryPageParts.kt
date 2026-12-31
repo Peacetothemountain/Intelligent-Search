@@ -85,12 +85,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pixel.intelligentsearch.core.ui.expressive.MatteGrain
 import com.pixel.intelligentsearch.core.ui.pageGlowTones
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols as CoreSymbols
 import com.pixel.intelligentsearch.feature.tabs.ui.ButtonKind
 import com.pixel.intelligentsearch.feature.tabs.ui.PreviewButton
 import com.pixel.intelligentsearch.feature.tabs.ui.PreviewIconButton
 import com.pixel.intelligentsearch.feature.tabs.ui.Springs
 import com.pixel.intelligentsearch.feature.tabs.ui.Symbols
 import com.pixel.intelligentsearch.feature.tabs.ui.bouncyClickable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.TextStyle
@@ -432,13 +435,16 @@ private fun Modifier.bleed(bleed: Dp): Modifier = layout { measurable, constrain
 internal fun SeasonSection(
     season: Season, looks: List<Look>, state: GalleryState, phoneDark: Boolean,
     register: (String, LayoutCoordinates) -> Unit, registerBar: (String, LayoutCoordinates) -> Unit,
-    onOpen: (Look) -> Unit, onApply: (Look) -> Unit, onCustomize: () -> Unit
+    onOpen: (Look) -> Unit, onApply: (Look) -> Unit, onCustomize: () -> Unit,
+    onShuffle: (() -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.dark
     val container = if (dark) androidx.compose.ui.graphics.lerp(scheme.surfaceContainerLow, scheme.tertiary, 0.16f) else scheme.tertiaryContainer
     val fg = if (dark) scheme.onSurface else scheme.onTertiaryContainer
     val fgSub = if (dark) scheme.onSurfaceVariant else fg.copy(alpha = 0.85f)
+    val shuffleScope = rememberCoroutineScope()
+    val shuffleSpin = remember { Animatable(0f) }
     Column(
         Modifier
             .padding(top = 28.dp)
@@ -449,11 +455,44 @@ internal fun SeasonSection(
             .padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             ShapeBadge(PolarShape.Burst, 44.dp, scheme.tertiary) { Icon(Symbols.EcoFilled, null, tint = scheme.onTertiary, modifier = Modifier.size(22.dp)) }
-            Column(Modifier.padding(start = 12.dp)) {
+            Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
                 Text("${season.title} Looks", color = fg, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium), modifier = Modifier.semantics { heading() })
-                Text(if (season == Season.FALL) "Made for sweater weather" else "In season now", color = fgSub, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold))
+                Text("Fresh picks every 3 days", color = fgSub, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold))
+            }
+            if (onShuffle != null) {
+                val pillBg = if (dark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest.copy(alpha = 0.85f)
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .bouncyClickable(CircleShape, role = Role.Button, onClickLabel = "Shuffle suggested looks") {
+                            onShuffle()
+                            shuffleScope.launch {
+                                val next = shuffleSpin.targetValue + 180f
+                                shuffleSpin.animateTo(next, Springs.spatial())
+                            }
+                        }
+                        .semantics { contentDescription = "Shuffle suggested looks" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(pillBg, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            CoreSymbols.Outlined.Shuffle,
+                            contentDescription = null,
+                            tint = fg,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer { rotationZ = shuffleSpin.value % 360f }
+                        )
+                    }
+                }
             }
         }
         val posture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()

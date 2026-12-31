@@ -64,7 +64,10 @@ internal fun HardwareSecurityPage(
     val animationsEnabled by rememberAnimationsEnabled()
     val powerSave by rememberPowerSaveMode()
     val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
-    var isResumed by remember { mutableStateOf(false) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    var isResumed by remember(lifecycle) {
+        mutableStateOf(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+    }
     LifecycleResumeEffect(Unit) {
         isResumed = true
         onPauseOrDispose { isResumed = false }

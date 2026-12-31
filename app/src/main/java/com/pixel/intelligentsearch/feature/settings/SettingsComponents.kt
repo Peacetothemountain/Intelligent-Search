@@ -145,7 +145,7 @@ internal fun PausedSourceBanner(
             SettingsRowToggle(
                 title = "$sourceName Search Is Off",
                 // One line for every source: "$sourceName" is singular ("Contact", "File") and read wrong after "Show".
-                subtitle = "Its Results Stay Out of Search Until You Turn It On. You Can Still Change Settings Here.",
+                subtitle = "Results are hidden until enabled. You can still configure options below.",
                 icon = Symbols.Outlined.Info,
                 isChecked = false,
                 onCheckedChange = onCheckedChange,

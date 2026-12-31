@@ -5,9 +5,9 @@ import com.pixel.intelligentsearch.core.data.FileItem
 import java.util.Locale
 
 /**
- * Stand-in data for the debug menu's Mock Large Dataset and Mock Trending Queries switches. Contacts use the
- * 555-0101 to 555-0150 numbers reserved for fiction, so tapping one only opens the dialer; the files point at
- * an address no app serves, which the file opener already handles.
+ * Stand-in data for the debug menu's Mock Large Dataset switch. Contacts use the 555-0101 to 555-0150 numbers reserved
+ * for fiction, so tapping one only opens the dialer; the files point at an address no app serves, which the file
+ * opener already handles.
  */
 internal object DebugMocks {
 
@@ -30,13 +30,4 @@ internal object DebugMocks {
             uri = String.format(Locale.ROOT, "content://com.pixel.intelligentsearch.mock/file/%02d", i)
         )
     }
-
-    val trendingQueries: List<String> = listOf(
-        "Weather this weekend",
-        "Northern lights tonight",
-        "Easy weeknight dinners",
-        "Pixel camera tips",
-        "Best hiking trails near me",
-        "How to make cold brew"
-    )
 }

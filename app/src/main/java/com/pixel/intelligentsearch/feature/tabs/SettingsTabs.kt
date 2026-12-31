@@ -197,7 +197,7 @@ fun SettingsTabs(
 
     val blocked = hidePill || covered[current] == true
     val hidden = blocked || (scrolledAway && !touchExplorationOn && !pillHasFocus)
-    val hide = remember { Animatable(0f) }
+    val hide = remember { Animatable(if (hidden) 1f else 0f) }
     LaunchedEffect(hidden) { hide.animateTo(if (hidden) 1f else 0f, Springs.spatial()) }
     // Far enough that the pill and its shadow are out of sight.
     val hideDistance = with(density) { (PILL_HEIGHT + PILL_BOTTOM_GAP + 32.dp).toPx() + navigationBottom.toPx() }

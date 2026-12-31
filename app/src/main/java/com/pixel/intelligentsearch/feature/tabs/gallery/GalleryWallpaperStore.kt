@@ -786,7 +786,7 @@ internal class WallpaperStore(
         private const val MAX_EXPORTED_PNGS = 4
         /** A strip's picture: the whole wallpaper at this share of the screen's resolution (a strip is about a third of its width). */
         const val STRIP_SHARE = 0.36f
-        private val fanLookIds: Set<String> by lazy { FAN_ORDER.toHashSet() }
+        private val fanLookIds: Set<String> by lazy { ALL_CATALOG_ORDER.toHashSet() }
 
         /** Tests draw on the calling thread, so a screenshot never waits on a background one. */
         @Volatile var inline = false

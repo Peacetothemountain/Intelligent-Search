@@ -36,8 +36,7 @@ import com.pixel.intelligentsearch.feature.launch.NotificationShortcut
 
 /** The Notification Shortcut's subtitle: what it offers ([lens] when Google Lens is installed) and what a swipe does. */
 internal fun notificationShortcutSubtitle(lens: Boolean): String =
-    "Search from Your Notifications, with Voice${if (lens) " and Lens" else ""}. " +
-        "Swiped Away, It Returns the Next Time the App Starts."
+    "Launch search, voice${if (lens) ", and Lens" else ""} from the notification shade"
 
 /**
  * Launch Portal's "Always Within Reach" options: the Notification Shortcut and the floating search button. Each is
@@ -145,7 +144,7 @@ fun AlwaysWithinReachSection() {
         item {
             SettingsRowToggle(
                 title = "Floating Search Button",
-                subtitle = "A Bubble over Other Apps That Opens Search. Drag to Move, Hold to Hide Until You Unlock.",
+                subtitle = "Draggable shortcut over other apps · Long-press to hide until unlock",
                 icon = Symbols.Outlined.BubbleChart,
                 isChecked = button && canDraw,
                 onCheckedChange = { on ->

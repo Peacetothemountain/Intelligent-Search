@@ -69,9 +69,6 @@ fun MainSettingsScreen(
     LaunchedEffect(isSearching) {
         latestOnSearchingChanged.value(isSearching)
     }
-    DisposableEffect(Unit) {
-        onDispose { latestOnSearchingChanged.value(false) }
-    }
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
         isResumed = true
         if (resumedOnce[0]) resumeTick++ else resumedOnce[0] = true
@@ -295,7 +292,7 @@ fun MainSettingsScreen(
                     SettingsCard {
                         SettingsRow(
                             title = "Finish Setting Up",
-                            subtitle = "$setupDone of $setupTotal Done. Let Search Find Your Contacts and Files.",
+                            subtitle = "$setupDone of $setupTotal complete · Enable contacts, files, and quick access",
                             icon = Symbols.Outlined.Checklist,
                             onClick = { onNavigate(Route.Setup) },
                             showDivider = false
@@ -315,7 +312,7 @@ fun MainSettingsScreen(
                     item {
                         SettingsRow(
                             title = "Appearance",
-                            subtitle = "Theme, Temperature, Icons, Vibration and Wallpaper.",
+                            subtitle = "Theme, temperature units, icons, haptics, and wallpaper",
                             icon = Symbols.Outlined.Palette,
                             onClick = { onNavigate(Route.Appearance) },
                             showDivider = false,
@@ -324,7 +321,7 @@ fun MainSettingsScreen(
                     item {
                         SettingsRow(
                             title = "Search Sources",
-                            subtitle = "Apps, Web, Contacts, Files and Calculator.",
+                            subtitle = "Apps, web, contacts, files, and calculator",
                             icon = Symbols.Outlined.SavedSearch,
                             onClick = { onNavigate(Route.SearchSources) },
                             showDivider = false,
@@ -333,7 +330,7 @@ fun MainSettingsScreen(
                     item {
                         SettingsRow(
                             title = "Search Behavior",
-                            subtitle = "Layout, Overlay, Discover, Keyboard, Voice and At a Glance.",
+                            subtitle = "Layout, Discover, keyboard, voice, and At a Glance",
                             icon = Symbols.Outlined.Tune,
                             onClick = { onNavigate(Route.SearchBehavior) },
                             showDivider = false,
@@ -342,7 +339,7 @@ fun MainSettingsScreen(
                     item {
                         SettingsRow(
                             title = "Widget Customization",
-                            subtitle = "Colors, Icons, Shortcuts and Profiles for the Search Bar Widget.",
+                            subtitle = "Colors, icons, shortcuts, and profiles for the search bar widget",
                             icon = Symbols.Outlined.Widgets,
                             onClick = { onNavigate(Route.WidgetCustomization) },
                             showDivider = false,
@@ -351,7 +348,7 @@ fun MainSettingsScreen(
                     item {
                         SettingsRow(
                             title = "Launch Portal",
-                            subtitle = "Search Tile, Home Screen Shortcut, Notification Shortcut and Floating Search Button.",
+                            subtitle = "Quick Settings tile, home shortcut, notification bar, and floating button",
                             icon = Symbols.Outlined.RocketLaunch,
                             onClick = { onNavigate(Route.LaunchPortal) },
                             showDivider = false,
@@ -365,7 +362,7 @@ fun MainSettingsScreen(
                     item {
                         SettingsRow(
                             title = "Encrypted Backup",
-                            subtitle = if (autoBackupFailing) "Automatic Backup Needs Attention." else "Export Your Settings, Restore Them and Back Up Weekly.",
+                            subtitle = if (autoBackupFailing) "Automatic backup needs attention" else "Export, restore, and schedule weekly encrypted backups",
                             icon = Symbols.Outlined.Security,
                             onClick = { onNavigate(Route.BackupRestore) },
                             showDivider = false
@@ -374,7 +371,7 @@ fun MainSettingsScreen(
                     item {
                         SettingsRow(
                             title = "Device Health and Security",
-                            subtitle = "Battery Diagnostics, Memory Pressure and Hardware Security.",
+                            subtitle = "Battery, memory, storage diagnostics, and security posture",
                             icon = Symbols.Outlined.VerifiedUser,
                             onClick = { onNavigate(Route.DeviceHealth()) },
                             showDivider = false
@@ -384,7 +381,7 @@ fun MainSettingsScreen(
                         item {
                             SettingsRow(
                                 title = "Google Activity",
-                                subtitle = "View and Manage Your Google Activity.",
+                                subtitle = "View and manage your Google activity",
                                 icon = Symbols.Outlined.History,
                                 onClick = {
                                     try {
@@ -403,7 +400,7 @@ fun MainSettingsScreen(
                     item {
                         SettingsRow(
                             title = "Browser History",
-                            subtitle = historyDestination?.subtitle ?: "View Your Search History.",
+                            subtitle = historyDestination?.subtitle ?: "View your search history",
                             icon = Symbols.Outlined.TravelExplore,
                             onClick = {
                                 val resolver = com.pixel.intelligentsearch.core.search.BrowserHistoryResolver
@@ -432,7 +429,7 @@ fun MainSettingsScreen(
                         item {
                             SettingsRow(
                                 title = "Debug",
-                                subtitle = "Developer Tools and Experiments.",
+                                subtitle = "Developer diagnostics, caches, and previews",
                                 icon = Symbols.Outlined.BugReport,
                                 onClick = { onNavigate(Route.Debug) },
                                 showDivider = false
@@ -446,7 +443,7 @@ fun MainSettingsScreen(
                     item {
                         SettingsRow(
                             title = "Rate Intelligent Search",
-                            subtitle = "Rate on Google Play.",
+                            subtitle = "Leave a rating on Google Play",
                             icon = Symbols.Outlined.Star,
                             onClick = { com.pixel.intelligentsearch.feature.search.RatingAsk.rate(context) },
                             showDivider = false
@@ -455,7 +452,7 @@ fun MainSettingsScreen(
                     item {
                         SettingsRow(
                             title = "Send Feedback",
-                            subtitle = "Email the Developer.",
+                            subtitle = "Report an issue or suggest a feature",
                             icon = Symbols.Filled.Email,
                             onClick = { com.pixel.intelligentsearch.feature.search.RatingAsk.feedback(context) },
                             showDivider = false

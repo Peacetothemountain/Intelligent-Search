@@ -634,27 +634,35 @@ internal fun ConfettiHost(content: @Composable BoxScope.() -> Unit) {
 /** Isolated confetti overlay so burst state and frame ticks never recompose the host's content. */
 @Composable
 private fun ConfettiLayer(pieces: SnapshotStateList<Piece>) {
-    var now by remember { mutableLongStateOf(0L) }
+    val frameTick = remember { mutableLongStateOf(0L) }
     val active = pieces.isNotEmpty()
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
         while (pieces.isNotEmpty()) {
             withFrameNanos { frame ->
-                now = frame
-                pieces.removeAll { (frame - it.born) / 1e9f > 1.3f }
+                frameTick.longValue = frame
+                var idx = pieces.size - 1
+                while (idx >= 0) {
+                    if ((frame - pieces[idx].born) / 1e9f > 1.3f) {
+                        pieces.removeAt(idx)
+                    }
+                    idx--
+                }
             }
         }
     }
     if (!active) return
     Canvas(Modifier.fillMaxSize()) {
+        val now = frameTick.longValue
         val size7 = Size(7.dp.toPx(), 11.dp.toPx())
-        for (p in pieces) {
+        for (i in 0 until pieces.size) {
+            val p = pieces[i]
             val age = ((now - p.born) / 1e9f).coerceAtLeast(0f)
             val x = p.x + p.vx * age
             val y = p.y + p.vy * age + 1600f * age * age
             val alpha = (1f - age / 1.3f).coerceIn(0f, 1f)
             rotate(p.spin * age, pivot = Offset(x, y)) {
-                drawRect(p.color.copy(alpha = alpha), topLeft = Offset(x - size7.width / 2, y - size7.height / 2), size = size7)
+                drawRect(p.color, topLeft = Offset(x - size7.width / 2, y - size7.height / 2), size = size7, alpha = alpha)
             }
         }
     }

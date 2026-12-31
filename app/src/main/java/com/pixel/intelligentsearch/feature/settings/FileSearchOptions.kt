@@ -88,7 +88,7 @@ internal fun OpenFilesWithRow(showDivider: Boolean) {
     var open by remember { mutableStateOf(false) }
     SettingsRow(
         title = "Open Files With",
-        subtitle = "Choose the App Each Type of File Opens In.",
+        subtitle = "Choose the default app for each file type",
         icon = Symbols.AutoMirrored.Outlined.OpenInNew,
         onClick = { open = true },
         showDivider = showDivider

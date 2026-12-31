@@ -117,7 +117,7 @@ internal fun FanCounter(engine: FanEngine, rootCoords: () -> LayoutCoordinates?,
     val digits = remember(layouts, density) { with(density) { (layouts.lastOrNull()?.size?.width ?: 0).toDp() } }
     val on = scheme.onPrimaryContainer
     val pill = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    val at = lookOfStrip(engine.top) + 1
+    val at = engine.lookOfStrip(engine.top) + 1
     Box(
         Modifier
             .padding(start = 2.dp)
@@ -187,9 +187,11 @@ internal fun NumberPicker(pick: Pop.Picker, phoneDark: Boolean, onClose: () -> U
     val density = LocalDensity.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    val n = FAN_ORDER.size
-    val wheel = remember { Animatable(pick.start.toFloat()) }
-    var chosen by remember { mutableIntStateOf(pick.start) }
+    val ids = pick.deckIds
+    val n = ids.size
+    val initial = pick.start.coerceIn(0, (n - 1).coerceAtLeast(0))
+    val wheel = remember(pick) { Animatable(initial.toFloat()) }
+    var chosen by remember(pick) { mutableIntStateOf(initial) }
     // A tick as each number passes the middle.
     LaunchedEffect(wheel) {
         snapshotFlow { wheel.value.roundToInt().coerceIn(0, n - 1) }.drop(1).collect {
@@ -244,7 +246,7 @@ internal fun NumberPicker(pick: Pop.Picker, phoneDark: Boolean, onClose: () -> U
             val bold = plain.copy(fontWeight = FontWeight.Bold)
             val plainLayouts = remember(measurer, plain, n) { Array(n) { i -> measurer.measure("${i + 1}", plain) } }
             val boldLayouts = remember(measurer, bold, n) { Array(n) { i -> measurer.measure("${i + 1}", bold) } }
-            val look = fanLook(FAN_ORDER[chosen])
+            val look = fanLook(ids[chosen.coerceIn(0, (n - 1).coerceAtLeast(0))])
             Box(
                 Modifier
                     .size(78.dp, 200.dp)

@@ -965,7 +965,7 @@ internal class StorageOrbScene {
         if (still) {
             still = false
             lastNanos = nanos
-            // Staggered west-to-east anticipation->release reveal on first animated visit.
+            // Immediate west-to-east reveal starting on frame 1 so the orb never stalls blank.
             revealClock = 0f
             time = 0f
             for (i in 0 until MAX_USED) {
@@ -973,9 +973,10 @@ internal class StorageOrbScene {
                 revealVel[i] = 0f
             }
             seedReading(reading)
+            step(1f / 60f, reading)
             return
         }
-        val dt = if (lastNanos == 0L) 0f else ((nanos - lastNanos) / 1e9f).coerceIn(0f, 0.05f)
+        val dt = if (lastNanos == 0L) 1f / 60f else ((nanos - lastNanos) / 1e9f).coerceIn(0f, 0.05f)
         lastNanos = nanos
         if (dt <= 0f) return
 
@@ -1005,10 +1006,10 @@ internal class StorageOrbScene {
         time = (time + dt) % IDLE_CLOCK_WRAP_S
         revealClock += dt
 
-        // Critically damped staggered hill reveal (zero overshoot jank)
+        // Critically damped immediate staggered hill reveal (starts at t=0, zero dead pause)
         for (i in 0 until MAX_USED) {
-            val target = if (revealClock >= 0.08f + i * 0.085f) 1f else 0f
-            val a = 125f * (target - revealSpring[i]) - 22.4f * revealVel[i]
+            val target = if (revealClock >= i * 0.025f) 1f else 0f
+            val a = 220f * (target - revealSpring[i]) - 29.6f * revealVel[i]
             revealVel[i] += a * dt
             revealSpring[i] = (revealSpring[i] + revealVel[i] * dt).coerceAtLeast(0f)
         }

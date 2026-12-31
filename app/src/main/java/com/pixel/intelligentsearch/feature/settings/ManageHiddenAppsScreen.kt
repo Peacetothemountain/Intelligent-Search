@@ -91,7 +91,7 @@ fun ManageHiddenAppsScreen(
 
     val isAuthenticated = rememberProtectedPageUnlock(
         title = "Unlock Hidden Apps",
-        subtitle = "Confirm It's You to See Your Hidden Apps.",
+        subtitle = "Verify your identity to view and manage hidden apps.",
         onBack = onBack
     )
 
@@ -258,7 +258,7 @@ fun ManageHiddenAppsScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "Use Fingerprint, Face Unlock or Your Screen Lock to See and Change Which Apps Are Hidden.",
+                        "Use fingerprint, face unlock, or your screen lock to manage hidden apps.",
                         style = MaterialTheme.typography.bodyMedium,
                         fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

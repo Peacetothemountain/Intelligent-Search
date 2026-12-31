@@ -18,6 +18,5 @@ class DebugMocksTest {
         // The overlay keys contacts by name and number when there is no lookup URI, and files by URI.
         assertEquals(50, DebugMocks.contacts.map { "${it.name}_${it.phoneNumber}" }.toSet().size)
         assertEquals(50, DebugMocks.files.map { it.uri }.toSet().size)
-        assertEquals(DebugMocks.trendingQueries.size, DebugMocks.trendingQueries.toSet().size)
     }
 }

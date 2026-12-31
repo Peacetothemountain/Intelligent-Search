@@ -78,6 +78,6 @@ class FileSearchScreenTest {
         val note = compose.onNodeWithText(FILE_SEARCH_SCOPE_NOTE).getUnclippedBoundsInRoot()
         assertTrue("the icon comes before the note", icon.right <= note.left)
         assertTrue("and sits at its top, not its middle", icon.top <= note.top + 4.dp)
-        assertTrue(FILE_SEARCH_SCOPE_NOTE.startsWith("Intelligent Search Only Searches the Folders and Photos You Choose Here."))
+        assertTrue(FILE_SEARCH_SCOPE_NOTE.startsWith("Intelligent Search only searches the folders and media you choose here"))
     }
 }

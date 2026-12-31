@@ -97,9 +97,9 @@ object NetworkPolicy {
 
     /** What a settings subtitle says about [block] in place of (or ahead of) the feature's own description. */
     fun blockSubtitle(block: Block): String = when (block) {
-        Block.TOR -> "Off While Tor Is Your Search Engine."
-        Block.WEB_OFF -> "Needs Web On in Search Sources."
-        Block.WEB_SUGGESTIONS_OFF -> "Needs Web Suggestions On."
+        Block.TOR -> "Unavailable while Tor is your search engine."
+        Block.WEB_OFF -> "Requires Web Search to be enabled in Search Sources."
+        Block.WEB_SUGGESTIONS_OFF -> "Requires Web Suggestions to be enabled."
     }
 
     /**

@@ -60,7 +60,10 @@ import kotlin.math.sqrt
  */
 @Stable
 internal class FanHint(private val prefs: SharedPreferences) {
-    var on by mutableStateOf(prefs[SettingsManager.GALLERY_HINTS])
+    private fun isEnabled(sp: SharedPreferences): Boolean =
+        sp[SettingsManager.GALLERY_HINTS] && sp[SettingsManager.GALLERY_HINT_TURNS] < FanDims.HINT_TURNS
+
+    var on by mutableStateOf(isEnabled(prefs))
     /** Its size: 1 shown, 0 gone (it shrinks away; it never fades). */
     val size = Animatable(if (on) 1f else 0f)
     /** The small turn it gives the fan, in strips. */
@@ -76,13 +79,18 @@ internal class FanHint(private val prefs: SharedPreferences) {
     private val tailF = Follower(F0)
     private val lightF = Follower(0f)
 
+    internal fun refresh(sp: SharedPreferences = prefs) {
+        on = isEnabled(sp)
+    }
+
     /** The fan came to rest on another look: one of the three turns that put the hint away. */
     fun turned() {
         if (!on) return
-        val turns = prefs[SettingsManager.GALLERY_HINT_TURNS] + 1
+        val turns = (prefs[SettingsManager.GALLERY_HINT_TURNS] + 1).coerceAtMost(FanDims.HINT_TURNS)
+        val susanDone = prefs.getInt(SUSAN_HINT_TURNS_KEY, 0) >= SUSAN_HINT_TURNS
         prefs.edit {
-            put(SettingsManager.GALLERY_HINT_TURNS, turns.coerceAtMost(FanDims.HINT_TURNS))
-            if (turns >= FanDims.HINT_TURNS) put(SettingsManager.GALLERY_HINTS, false)
+            put(SettingsManager.GALLERY_HINT_TURNS, turns)
+            if (turns >= FanDims.HINT_TURNS && susanDone) put(SettingsManager.GALLERY_HINTS, false)
         }
         if (turns >= FanDims.HINT_TURNS) on = false
     }
@@ -119,7 +127,7 @@ internal class FanHint(private val prefs: SharedPreferences) {
 }
 
 /** A value that follows its target on a critically damped spring (stiffness [k]), integrated at 480 Hz. */
-private class Follower(var x: Float) {
+internal class Follower(var x: Float) {
     var v = 0f
 
     fun at(to: Float) {
@@ -144,7 +152,7 @@ private class Follower(var x: Float) {
 private val hintSpring = spring<Float>(dampingRatio = 0.9f, stiffness = 300f)
 
 /** Away slowly, and slowly in to the head. */
-private fun glideEase(t: Float): Float {
+internal fun glideEase(t: Float): Float {
     val u = t.coerceIn(0f, 1f)
     return if (u < 0.5f) 4f * u * u * u else 1f - (-2f * u + 2f).pow(3) / 2f
 }
@@ -191,10 +199,12 @@ internal fun rememberFanHint(engine: FanEngine): FanHint {
     DisposableEffect(hint) {
         val prefs = GalleryLive.prefs(context.applicationContext)
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { sp, k ->
-            if (k == null || k in SettingsManager.GALLERY_HINTS.allNames) hint.on = sp[SettingsManager.GALLERY_HINTS]
+            if (k == null || k in SettingsManager.GALLERY_HINTS.allNames || k in SettingsManager.GALLERY_HINT_TURNS.allNames) {
+                hint.refresh(sp)
+            }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
-        hint.on = prefs[SettingsManager.GALLERY_HINTS]
+        hint.refresh(prefs)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     LaunchedEffect(hint) { snapshotFlow { hint.on }.collect { hint.size.animateTo(if (it) 1f else 0f, spring(dampingRatio = 0.82f, stiffness = 600f)) } }

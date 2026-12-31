@@ -54,6 +54,27 @@ class PinWidgetReceiver : BroadcastReceiver() {
 
         private const val REQUEST_CODE_SYSTEM = 1001
         private const val REQUEST_CODE_MATERIAL = 1002
+        private const val PREVIEW_CACHE_TTL_MS = 15_000L
+
+        @Volatile
+        private var cachedPreview: Triple<Boolean, Long, RemoteViews>? = null
+
+        /** Pre-renders the pin preview off-main (e.g., when opening Widget Customization's menu) so tapping Add to Home Screen is instant. */
+        suspend fun prewarmPinPreview(context: Context, isMaterial: Boolean) {
+            val appCtx = context.applicationContext ?: context
+            withContext(Dispatchers.Default) {
+                runCatching {
+                    SearchWidgetProvider.buildPinPreview(appCtx, isMaterialYou = isMaterial)
+                }.getOrNull()?.let { views ->
+                    cachedPreview = Triple(isMaterial, android.os.SystemClock.elapsedRealtime(), views)
+                }
+            }
+        }
+
+        /** Clears any cached pin preview after widget settings are saved so the next pin reflects the latest design. */
+        fun invalidatePinPreviewCache() {
+            cachedPreview = null
+        }
 
         /**
          * Requests the system launcher to pin an Intelligent Search widget to the home screen. The launcher's
@@ -70,10 +91,10 @@ class PinWidgetReceiver : BroadcastReceiver() {
             request: (AppWidgetManager, ComponentName, Bundle?, PendingIntent) -> Boolean = { manager, provider, extras, callback ->
                 manager.requestPinAppWidget(provider, extras, callback)
             }
-        ): Boolean {
-            val appWidgetManager = AppWidgetManager.getInstance(context) ?: return false
+        ): Boolean = withContext(Dispatchers.Default) {
+            val appWidgetManager = AppWidgetManager.getInstance(context) ?: return@withContext false
             if (!appWidgetManager.isRequestPinAppWidgetSupported) {
-                return false
+                return@withContext false
             }
 
             val targetClass = if (isMaterial) {
@@ -98,19 +119,19 @@ class PinWidgetReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
             )
 
-            // Drawing the preview draws bitmaps, so it's kept off the main thread. Without one the launcher shows the
-            // widget's default look, and pinning still works.
-            val preview = withContext(Dispatchers.Default) {
-                try {
-                    SearchWidgetProvider.buildPinPreview(context.applicationContext, isMaterialYou = isMaterial)
-                } catch (e: Throwable) {
-                    Log.w(TAG, "Couldn't draw the pin preview from the saved design", e)
-                    null
-                }
+            // Reuse a freshly prewarmed preview when available, otherwise draw off the main thread.
+            val now = android.os.SystemClock.elapsedRealtime()
+            val warm = cachedPreview?.takeIf { it.first == isMaterial && (now - it.second) in 0L..PREVIEW_CACHE_TTL_MS }?.third
+            val preview = warm ?: try {
+                SearchWidgetProvider.buildPinPreview(context.applicationContext, isMaterialYou = isMaterial)
+            } catch (e: Throwable) {
+                Log.w(TAG, "Couldn't draw the pin preview from the saved design", e)
+                null
             }
+            cachedPreview = null
 
             val extras = pinRequestExtras(preview)
-            return try {
+            try {
                 request(appWidgetManager, provider, extras, successIntent)
             } catch (e: TransactionTooLargeException) {
                 Log.w(TAG, "Pin preview exceeded Binder limit, retrying without preview", e)

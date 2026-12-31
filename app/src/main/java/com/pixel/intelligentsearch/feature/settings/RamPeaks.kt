@@ -218,14 +218,32 @@ internal class RamScene {
         layout()
     }
 
+    /** Resets frame delta tracking when resuming after pause or off-screen scroll. */
+    fun resetClock() {
+        lastNanos = 0L
+    }
+
     /** Moves the scene on to the display frame at [nanos]. Nothing moves until the graph has a size. */
     fun frame(nanos: Long, reading: RamReading) {
-        val dt = if (lastNanos == 0L) 0f else ((nanos - lastNanos) / 1e9f).coerceIn(0f, 0.1f)
+        val dt = if (lastNanos == 0L) 1f / 60f else ((nanos - lastNanos) / 1e9f).coerceIn(0f, 0.1f)
         lastNanos = nanos
         if (w > 0f && h > 0f) advance(dt, reading)
     }
 
     fun advance(dt: Float, reading: RamReading) {
+        if (dt <= MAX_SUBSTEP_DT) {
+            step(dt, reading)
+            return
+        }
+        var remaining = dt
+        while (remaining > 1e-6f) {
+            val s = min(remaining, MAX_SUBSTEP_DT)
+            step(s, reading)
+            remaining -= s
+        }
+    }
+
+    private fun step(dt: Float, reading: RamReading) {
         val n = reading.count
         if (still || n != count) {
             still = false
@@ -248,7 +266,7 @@ internal class RamScene {
         // The scale is simply there on opening; after that it glides when it has to step.
         ceiling = if (ceiling < 0f) ceilingStep.toFloat() else ceiling + (ceilingStep - ceiling) * min(1f, dt * 3.5f)
 
-        val barEase = easeOut((opened - 0.1f) / 0.5f)
+        val barEase = easeOut(opened / 0.30f)
         var usedShare = 0f
         for (i in 0 until n) {
             val want = reading.partsMb[i]
@@ -261,8 +279,8 @@ internal class RamScene {
                 seen[i] = want
                 ring(i)
             }
-            val rising = if (opened > 0.12f + i * 0.14f) 1f else 0f
-            growSpeed[i] += (130f * (rising - grow[i]) - 13f * growSpeed[i]) * dt
+            val rising = if (opened >= i * 0.05f) 1f else 0f
+            growSpeed[i] += (220f * (rising - grow[i]) - 18f * growSpeed[i]) * dt
             grow[i] += growSpeed[i] * dt
             shownSpeed[i] += (75f * (want - shown[i]) - 9.5f * shownSpeed[i]) * dt
             shown[i] += shownSpeed[i] * dt
@@ -508,6 +526,7 @@ internal class RamScene {
         const val RIPPLE_SECONDS = 1.3f
         const val LABEL_SECONDS = 1.9f
         const val TAP_REACH = 18f
+        private const val MAX_SUBSTEP_DT = 1f / 60f
 
         /** A reading has to move by this share of the scale before its peak rings. */
         const val RING_SHARE = 0.035f
@@ -742,6 +761,7 @@ internal fun rememberRamPeaks(parts: List<ProcessRamEntry>, availableMb: Float, 
         }
         if (!shouldTick) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            state.scene.resetClock()
             while (true) withInfiniteAnimationFrameNanos { now ->
                 state.scene.frame(now, state.reading.value)
                 if (state.picked.intValue != state.scene.picked) state.picked.intValue = state.scene.picked

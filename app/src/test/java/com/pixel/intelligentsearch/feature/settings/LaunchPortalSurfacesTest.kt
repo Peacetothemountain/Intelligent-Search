@@ -78,8 +78,8 @@ class LaunchPortalSurfacesTest {
     fun theSubtitlesSayWhatEachDoes() {
         showPortal()
         compose.onNodeWithText(notificationShortcutSubtitle(lens = false)).assertExists()
-        compose.onNodeWithText("Hold to Hide Until You Unlock", substring = true).assertExists()
-        assertTrue(notificationShortcutSubtitle(lens = true).contains("Voice and Lens"))
+        compose.onNodeWithText("Long-press to hide until unlock", substring = true).assertExists()
+        assertTrue(notificationShortcutSubtitle(lens = true).contains("voice, and Lens"))
     }
 
     @Test

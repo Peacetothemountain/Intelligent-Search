@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,11 +92,20 @@ internal val LocalGalleryOpenPreview = androidx.compose.runtime.staticCompositio
  */
 @Composable
 fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
-    val today = LocalGalleryToday.current ?: remember { LocalDate.now() }
+    val pinnedToday = LocalGalleryToday.current
+    val initialToday = pinnedToday ?: remember { LocalDate.now() }
     // Kept above the tabs (TabsSession): a tab switch or a recreated screen finds Gallery as it was left.
-    val session = rememberTabsSession().gallery(today)
+    val session = rememberTabsSession().gallery(initialToday)
     val state = session.state
     val pv = session.pv
+    SideEffect {
+        if (pinnedToday != null) {
+            state.syncPinnedDate(pinnedToday)
+        } else {
+            state.pinToday = false
+        }
+    }
+    val today = pinnedToday ?: state.today
     val appContext = LocalContext.current.applicationContext
     // The looks are kept on the phone: loaded once off the main thread, written back as they change.
     val justAttached = remember(session, appContext) { state.attach(appContext, session.scope) }
@@ -120,7 +130,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
             if (pv.open && !pv.closing) {
                 val shown = pv.look
                 val fresh = when {
-                    pv.context == "shared" || pv.context == "grid" || shown == null -> pv.list.map { state.find(it.id) ?: it }
+                    pv.context == "shared" || pv.context == "grid" || pv.context == "rack" || shown == null -> pv.list.map { state.find(it.id) ?: it }
                     else -> state.previewList(pv.context, state.find(shown.id) ?: shown)
                 }
                 val at = fresh.indexOfFirst { it.id == shown?.id }
@@ -460,7 +470,9 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
 
     // The page's item order, so the preview can scroll a card back into view before shrinking into it.
     val season = Season.of(today)
-    val inSeason = remember(today) { rack("seasonal", today).filter { it.season == season } }
+    val inSeason = remember(today, session.suggestionOffset, state.hero.id) {
+        suggestedLooks(today, offset = session.suggestionOffset, excludeIds = setOf(state.hero.id))
+    }
     val rackLooks = remember(today) { fullRack(today) }
     val activeWallpaperIds = remember(rackLooks, phoneDark) {
         rackLooks.mapNotNull { wallpaperOf(it, it.appDark(phoneDark))?.id }.distinct()
@@ -498,7 +510,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
         }
     }
     val liveNow = GalleryLive.now
-    val catalogLooks = remember(liveNow) { FAN_ORDER.map { fanLook(it) } }
+    val catalogLooks = remember(liveNow) { ALL_CATALOG_ORDER.map { fanLook(it) } }
     val filteredLooks = remember(catalogLooks, filterState) { filterState.filterLooks(catalogLooks) }
     val showGrid = browseMode == GalleryBrowseMode.Grid || filterState.isActive
     val posture = com.pixel.intelligentsearch.core.ui.rememberEffectiveFoldablePosture()
@@ -526,7 +538,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     // only while a window that actually clears through to it is visible on screen: always outside LookWallpaper
     // mode; in LookWallpaper mode only while a visible popup, active preview look/compare/transition, or visible
     // Hero/Yours/Grid row holds a look without its own wallpaper. Never when the mesh stands in behind.
-    val hasClearHoles by remember(backdrop, state, pv, listState, gridRows) {
+    val hasClearHoles by remember(backdrop, state, pv, listState, gridRows, inSeason) {
         derivedStateOf {
             if (backdrop != Backdrop.LookWallpaper) return@derivedStateOf true
             val currentPop = pop
@@ -555,6 +567,8 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                         state.saved.any { wallpaperOf(it) == null }
                     )
             ) return@derivedStateOf true
+            val seasonVisible = visibleItems.any { it.key == "season" }
+            if (seasonVisible && inSeason.any { wallpaperOf(it) == null }) return@derivedStateOf true
             for (info in visibleItems) {
                 val itemKey = info.key as? String ?: continue
                 if (itemKey.startsWith("gridRow:")) {
@@ -598,13 +612,35 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
         }
     }
 
-    // All Looks: the swatch fan and the clock its strips turn on. Its place is kept in the session, so a tab switch or a
-    // recreated screen finds it where it was; the selected chip is the kind of the look it stands on (or turns to).
+    // All Looks: three curated swatch decks on an invisible lazy Susan, plus the fan and its frame clock.
+    // The active deck and upright strip persist in the session across tab switches and screen recreations.
+    val decks = remember(today) { fanDecks(today) }
+    val susan = rememberLazySusanController(initialDeck = session.activeDeck.coerceIn(0, decks.lastIndex))
     val clock = remember { MotionClock() }
-    val fan = remember { FanEngine(clock, stripOfLook(session.fanAt)) }
+    val fan = remember {
+        val startDeck = decks[session.activeDeck.coerceIn(0, decks.lastIndex)]
+        val startLook = session.fanAt.coerceIn(0, startDeck.ids.lastIndex)
+        FanEngine(clock, start = startDeck.ids.size - 1 - startLook, initialIds = startDeck.ids)
+    }
+    SideEffect {
+        susan.onSwapDeck = { deckIdx, startLookIdx ->
+            val targetDeck = decks[deckIdx.coerceIn(0, decks.lastIndex)]
+            fan.setDeck(targetDeck.ids, startLookIdx)
+        }
+    }
+    LaunchedEffect(decks) {
+        val curDeck = decks[susan.activeDeck.coerceIn(0, decks.lastIndex)]
+        if (fan.deckIds != curDeck.ids) {
+            val curId = fan.lookIdOfStrip(fan.top)
+            val keepIdx = curDeck.ids.indexOf(curId).coerceAtLeast(0)
+            fan.setDeck(curDeck.ids, keepIdx)
+        }
+    }
     LaunchedEffect(fan) { clock.run { fan.layout() } }
-    LaunchedEffect(fan) { snapshotFlow { fan.dest }.collect { session.fanAt = lookOfStrip(it) } }
-    val chip by remember(fan) { derivedStateOf { fanGroupOf(stripLookId(fan.dest)).f } }
+    LaunchedEffect(fan) { snapshotFlow { fan.deckVersion to fan.dest }.collect { (_, d) -> session.fanAt = fan.lookOfStrip(d) } }
+    LaunchedEffect(susan) { snapshotFlow { susan.activeDeck }.collect { session.activeDeck = it } }
+    val activeDeckObj = decks[susan.activeDeck.coerceIn(0, decks.lastIndex)]
+    val chip by remember(fan) { derivedStateOf { fanGroupOf(fan.lookIdOfStrip(fan.dest)).f } }
     // Where a strip's picture and bar lie on the page (set by the fan).
     val fanRects = remember { arrayOfNulls<(Int) -> Pair<Rect, Rect?>?>(1) }
     // Once the preview has closed, the strip it came out of drops back into its slot.
@@ -612,10 +648,15 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     // The same actions for as long as the fan is here: new ones each time the page composed (a preview opening or
     // closing) had every strip of the fan paint its picture again, a hitch of tens of milliseconds.
     val fanOpen by rememberUpdatedState<(Look, Rect, Rect?) -> Unit> { look, pic, bar ->
-        val i = FAN_ORDER.indexOf(look.id).let { if (it >= 0) stripOfLook(it) else -1 }
+        val i = fan.stripOfLookId(look.id)
         if (!pv.open && i >= 0) {
+            susan.ghostAngle = 0f
             fan.raise(true, i)
-            openPreview(look, "rack", "rack:${look.id}", fromRect = pic, fromBarRect = bar)
+            openPreview(
+                look, "rack", "rack:${look.id}",
+                fromRect = pic, fromBarRect = bar,
+                customList = fan.deckIds.map { fanLook(it) }
+            )
         }
     }
     val fanActions = remember(fan, pv) {
@@ -670,10 +711,20 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
             "shared" -> "paste"
             else -> "rack:${look.id}"
         }
-        // Closing on a look of the fan goes home to its own strip: the fan is turned to it first, and the strip is
-        // held raised out of the deck until the preview has come down onto it.
+        // Closing on a look of the fan goes home to its own strip: if the look belongs to another lazy-Susan deck,
+        // snap cleanly to that deck while the preview still covers the page, then hold the strip raised for shrink-back.
         if (key.startsWith("rack:")) {
-            val i = FAN_ORDER.indexOf(look.id).let { if (it >= 0) stripOfLook(it) else -1 }
+            var i = fan.stripOfLookId(look.id)
+            if (i < 0) {
+                val targetDeckIdx = deckIndexOf(decks, look.id, preferred = susan.activeDeck)
+                if (targetDeckIdx in decks.indices) {
+                    val targetDeck = decks[targetDeckIdx]
+                    val lookIdx = targetDeck.ids.indexOf(look.id).coerceAtLeast(0)
+                    susan.snapTo(targetDeckIdx)
+                    fan.setDeck(targetDeck.ids, lookIdx)
+                    i = fan.stripOfLook(lookIdx)
+                }
+            }
             if (i >= 0) {
                 fan.toFront(i)
                 fan.raise(true, i, now = true)
@@ -844,16 +895,17 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                                     season, inSeason, state, phoneDark,
                                     register = { k, c -> scenes[k] = c }, registerBar = { k, c -> bars[k] = c },
                                     onOpen = { look -> openPreview(look, "season", "season:${look.id}") },
-                                    onApply = { look -> applyLook(look) }, onCustomize = ::customize
+                                    onApply = { look -> applyLook(look) }, onCustomize = ::customize,
+                                    onShuffle = { session.suggestionOffset++ }
                                 )
-                                // The counter says where the fan is in the deck; the toggle switches between Fan and Grid views.
+                                // The counter says where the fan is in the active set; the toggle switches between Fan and Grid views.
                                 "allHead" -> SectionTitle(
                                     title = "All Looks",
                                     count = if (showGrid) filteredLooks.size else null,
                                     badge = if (showGrid) null else ({
                                         FanCounter(fan, { rootCoords }) { anchor ->
-                                            pop = Pop.Picker(anchor, lookOfStrip(fan.dest)) { k ->
-                                                fan.show(stripOfLook(k))
+                                            pop = Pop.Picker(anchor, fan.lookOfStrip(fan.dest), fan.deckIds) { k ->
+                                                fan.show(fan.stripOfLook(k))
                                                 scope.launch { listState.animateScrollToItem(keys.indexOf("allHead")) }
                                             }
                                         }
@@ -876,7 +928,22 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                                         if (showGrid) {
                                             updateFilter(filterState.copy(category = if (filterState.category == f) null else f))
                                         } else {
-                                            fan.show(stripOfLook(FAN_ORDER.indexOf(FAN_GROUPS.first { it.f == f }.ids[0])))
+                                            val localGroup = activeDeckObj.groups.firstOrNull { it.f == f }
+                                            if (localGroup != null && localGroup.ids.isNotEmpty()) {
+                                                val targetStrip = fan.stripOfLookId(localGroup.ids[0])
+                                                if (targetStrip >= 0) fan.show(targetStrip)
+                                            } else {
+                                                val curIdx = susan.activeDeck
+                                                val targetDeckIdx = (1..decks.size)
+                                                    .map { (curIdx + it) % decks.size }
+                                                    .firstOrNull { idx -> decks[idx].groups.any { it.f == f && it.ids.isNotEmpty() } }
+                                                if (targetDeckIdx != null) {
+                                                    val targetDeck = decks[targetDeckIdx]
+                                                    val firstId = targetDeck.groups.first { it.f == f }.ids[0]
+                                                    val startLookIdx = targetDeck.ids.indexOf(firstId).coerceAtLeast(0)
+                                                    susan.spinTo(targetDeckIdx, direction = +1, startLookIndex = startLookIdx, byHand = false)
+                                                }
+                                            }
                                             scope.launch { listState.animateScrollToItem(keys.indexOf("allHead")) }
                                         }
                                     }
@@ -888,16 +955,33 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                                     onChange = ::updateFilter
                                 )
                                 "gridEmpty" -> GalleryEmptyGrid(onClear = { updateFilter(filterState.clear()) })
-                                "fan" -> Box(Modifier.tutorialSpot(TutorialManager.GALLERY_STEP)) { SwatchFan(
-                                    fan, phoneDark, GalleryGutter, wallColors,
-                                    fanActions,
-                                    rootCoords = { rootCoords },
-                                    // What the list shows under the top bar, above the navigation bar (the floating pill
-                                    // moves out of the way as the page scrolls down to the fan).
-                                    room = if (listHeight > 0) {
-                                        with(density) { listHeight.toDp() } - (bottomPad - com.pixel.intelligentsearch.feature.tabs.PILL_HEIGHT - com.pixel.intelligentsearch.feature.tabs.PILL_BOTTOM_GAP) - 16.dp
+                                "fan" -> Column(
+                                    modifier = Modifier.fillMaxWidth().tutorialSpot(TutorialManager.GALLERY_STEP),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    val fanRoom = if (listHeight > 0) {
+                                        val avail = with(density) { listHeight.toDp() } -
+                                            (bottomPad - com.pixel.intelligentsearch.feature.tabs.PILL_HEIGHT - com.pixel.intelligentsearch.feature.tabs.PILL_BOTTOM_GAP) - 112.dp
+                                        if (avail > 0.dp) avail else Dp.Unspecified
                                     } else Dp.Unspecified
-                                ) }
+                                    Box(Modifier.fillMaxWidth().lazySusanStage(susan)) {
+                                        SwatchFan(
+                                            fan, phoneDark, GalleryGutter, wallColors,
+                                            fanActions,
+                                            rootCoords = { rootCoords },
+                                            room = fanRoom,
+                                            deckLabel = activeDeckObj.name,
+                                            onNextDeck = { susan.stepDeck(+1, byHand = true) },
+                                            onPrevDeck = { susan.stepDeck(-1, byHand = true) }
+                                        )
+                                    }
+                                    LazySusanHandle(
+                                        controller = susan,
+                                        decks = decks,
+                                        engine = fan,
+                                        hintPaused = pv.open || pop != null
+                                    )
+                                }
                                 "foot" -> Footer()
                                 else -> if (key.startsWith("gridRow:")) {
                                     val rowIndex = key.removePrefix("gridRow:").toIntOrNull()

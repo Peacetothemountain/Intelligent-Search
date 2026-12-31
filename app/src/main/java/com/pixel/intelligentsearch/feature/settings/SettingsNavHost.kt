@@ -798,7 +798,7 @@ fun SettingsScreensHub(
                         }
                         when (route) {
                             Route.Main -> {
-                                var settingsSearching by remember { mutableStateOf(false) }
+                                var settingsSearching by rememberSaveable { mutableStateOf(false) }
                                 LaunchedEffect(mainTab.value) {
                                     if (mainTab.value != com.pixel.intelligentsearch.feature.tabs.SettingsTab.Settings) {
                                         settingsSearching = false

@@ -105,6 +105,6 @@ class NetworkPolicyTest {
             val subtitle = NetworkPolicy.blockSubtitle(block)
             assertTrue(subtitle, subtitle.endsWith("."))
         }
-        assertEquals("Needs Web On in Search Sources.", NetworkPolicy.blockSubtitle(Block.WEB_OFF))
+        assertEquals("Requires Web Search to be enabled in Search Sources.", NetworkPolicy.blockSubtitle(Block.WEB_OFF))
     }
 }

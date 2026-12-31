@@ -32,7 +32,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "appearance_root",
             title = "Appearance",
-            subtitle = "Theme, Temperature, Icons, Vibration and Wallpaper.",
+            subtitle = "Theme, temperature units, icons, haptics, and wallpaper",
             section = "Appearance",
             route = Route.Appearance,
             icon = Symbols.Outlined.Palette,
@@ -41,7 +41,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "app_theme",
             title = "App Theme",
-            subtitle = "Choose System, Light, Dark, Material You or Seasonal Themes.",
+            subtitle = "Choose System, Light, Dark, Material You, or seasonal themes",
             section = "Appearance",
             route = Route.Appearance,
             icon = Symbols.Outlined.Palette,
@@ -50,7 +50,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "custom_icons",
             title = "Custom Icons",
-            subtitle = "Use an Icon Pack or Themed Icons for App Results.",
+            subtitle = "Apply an icon pack or themed icons to app results",
             section = "Appearance",
             route = Route.CustomIcons,
             icon = Symbols.Outlined.Apps,
@@ -59,7 +59,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "temperature_unit",
             title = "Temperature",
-            subtitle = "Switch Weather Display Between Fahrenheit and Celsius.",
+            subtitle = "Display weather temperatures in Fahrenheit or Celsius",
             section = "Appearance",
             route = Route.Appearance,
             icon = Symbols.Outlined.Thermostat,
@@ -68,7 +68,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "system_vibration",
             title = "System Vibration",
-            subtitle = "Enable Haptic Feedback Across Taps, Sliders and Searches.",
+            subtitle = "Subtle haptic feedback for taps, sliders, and gestures",
             section = "Appearance",
             route = Route.Appearance,
             icon = Symbols.Outlined.Vibration,
@@ -77,7 +77,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "show_mic",
             title = "Show Microphone in Search Bar",
-            subtitle = "Display the Voice Search Microphone Inside the Overlay Bar.",
+            subtitle = "Start voice search directly from the search bar",
             section = "Appearance",
             route = Route.Appearance,
             icon = Symbols.Outlined.Mic,
@@ -86,7 +86,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "drifting_stars",
             title = "Drifting Stars",
-            subtitle = "Subtle Ambient Starfield Animation Behind Search Results.",
+            subtitle = "Subtle animated starfield behind search results",
             section = "Appearance",
             route = Route.Appearance,
             icon = Symbols.Outlined.AutoAwesome,
@@ -96,7 +96,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "material_morph",
             title = "Material Morph",
-            subtitle = "Choose the Background Shape Morphing Animation Behind the Overlay.",
+            subtitle = "Animated geometric shapes on settings screens",
             section = "Appearance",
             route = Route.Appearance,
             icon = Symbols.Outlined.Animation,
@@ -106,7 +106,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "show_wallpaper",
             title = "Show Wallpaper",
-            subtitle = "Let Your Home Screen Wallpaper Show Behind the Search Page.",
+            subtitle = "Display your wallpaper behind the search screen",
             section = "Appearance",
             route = Route.Appearance,
             icon = Symbols.Outlined.Wallpaper,
@@ -115,7 +115,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "background_blur",
             title = "Background Blur and Opacity",
-            subtitle = "Adjust Wallpaper Blur Strength, Overlay Dim and Pill Opacity.",
+            subtitle = "Adjust wallpaper blur strength, overlay dim, and pill opacity",
             section = "Appearance",
             route = Route.Appearance,
             icon = Symbols.Outlined.BlurOn,
@@ -127,7 +127,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "search_sources_root",
             title = "Search Sources",
-            subtitle = "Choose Which Sources Appear in Search Results.",
+            subtitle = "Choose which sources appear in search results",
             section = "Search Sources",
             route = Route.SearchSources,
             icon = Symbols.Outlined.SavedSearch,
@@ -136,7 +136,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "calculator",
             title = "Calculator and Unit Conversions",
-            subtitle = "Evaluate Math Expressions, Currency and Unit Conversions Inline.",
+            subtitle = "Evaluate math expressions, currency, and unit conversions inline",
             section = "Search Sources",
             route = Route.SearchSources,
             icon = Symbols.Outlined.Calculate,
@@ -148,7 +148,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "app_search",
             title = "App Search",
-            subtitle = "Quick App Panel, Search Pills, Hidden Apps and Priority.",
+            subtitle = "Quick App Panel, hidden apps, fuzzy matching, and priority",
             section = "Search Sources › Apps",
             route = Route.AppSearch,
             icon = Symbols.Outlined.Apps,
@@ -157,7 +157,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "quick_app_panel",
             title = "Quick App Panel",
-            subtitle = "Your Chosen Apps Shown Before You Type.",
+            subtitle = "Pinned apps shown before you start typing",
             section = "Search Sources › Apps",
             route = Route.AppSearch,
             icon = Symbols.Outlined.Apps,
@@ -166,7 +166,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "context_aware_quick_apps",
             title = "Context-Aware Quick Apps",
-            subtitle = "Fill the Quick App Panel with Your Most Recently Used Apps.",
+            subtitle = "Automatically show your most relevant recent apps instead of pinned ones",
             section = "Search Sources › Apps",
             route = Route.AppSearch,
             icon = Symbols.Outlined.Insights,
@@ -175,7 +175,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "max_quick_panel_apps",
             title = "Max Quick Panel Apps",
-            subtitle = "Choose How Many Apps Appear in the Quick App Panel.",
+            subtitle = "Choose how many apps appear in the Quick App Panel",
             section = "Search Sources › Apps",
             route = Route.AppSearch,
             icon = Symbols.Outlined.Tune,
@@ -184,7 +184,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "hidden_apps",
             title = "Manage Hidden Apps",
-            subtitle = "Hide Selected Apps from Search Results Behind Screen Lock.",
+            subtitle = "Hide selected apps from search behind screen lock",
             section = "Search Sources › Apps",
             route = Route.ManageHiddenApps,
             icon = Symbols.Outlined.VisibilityOff,
@@ -193,7 +193,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "fuzzy_search",
             title = "Fuzzy Search",
-            subtitle = "Match Close Typo Spellings When Searching Your Apps.",
+            subtitle = "Match app names even with minor typos",
             section = "Search Sources › Apps",
             route = Route.AppSearch,
             icon = Symbols.Outlined.Spellcheck,
@@ -203,7 +203,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "search_pills",
             title = "Search Pills",
-            subtitle = "Choose Apps and Profiles Shown in Your Quick App Panel.",
+            subtitle = "Select and reorder apps in your Quick App Panel profiles",
             section = "Search Sources › Apps",
             route = Route.SearchPills,
             icon = Symbols.Outlined.AppShortcut,
@@ -214,7 +214,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "web_search",
             title = "Web Search",
-            subtitle = "Search Engine, Suggestions, History and Quick Shortcuts.",
+            subtitle = "Search engine, live suggestions, history, and quick shortcuts",
             section = "Search Sources › Web",
             route = Route.WebSearch,
             icon = Symbols.Outlined.TravelExplore,
@@ -223,7 +223,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "search_engine",
             title = "Search Engine",
-            subtitle = "Pick Google, DuckDuckGo, Bing, Tor or a Custom Search URL.",
+            subtitle = "Choose Google, DuckDuckGo, Bing, Tor, or a custom search URL",
             section = "Search Sources › Web",
             route = Route.WebSearch,
             icon = Symbols.Outlined.TravelExplore,
@@ -232,7 +232,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "web_suggestions",
             title = "Web Suggestions and History",
-            subtitle = "Show Live Web Suggestions, Recent Searches and Browser History.",
+            subtitle = "Show live search suggestions, recent searches, and browser history",
             section = "Search Sources › Web",
             route = Route.WebSearch,
             icon = Symbols.Outlined.History,
@@ -242,7 +242,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "clear_search_history",
             title = "Clear Search History",
-            subtitle = "Delete the Searches Kept on This Phone.",
+            subtitle = "Remove all saved searches and recent calculations from this device",
             section = "Search Sources › Web",
             route = Route.WebSearch,
             icon = Symbols.Outlined.Delete,
@@ -252,7 +252,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "quick_web_shortcuts",
             title = "Quick Web Shortcuts",
-            subtitle = "Type Bang Prefixes Like !w or !yt to Search Sites Directly.",
+            subtitle = "Type prefixes like !w or !yt to search sites or apps directly",
             section = "Search Sources › Web",
             route = Route.WebSearch,
             icon = Symbols.Filled.Bolt,
@@ -262,7 +262,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "ai_answers",
             title = "AI Answers",
-            subtitle = "Use Your Own Claude, OpenAI or Gemini API Key, or Phone AI if Available.",
+            subtitle = "Answer questions with your Claude, OpenAI, or Gemini key, or on-device AI",
             section = "Search Sources › Web",
             route = Route.AiAnswers,
             icon = Symbols.Outlined.AutoAwesome,
@@ -273,7 +273,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "contact_search",
             title = "Contact Search",
-            subtitle = "Search Phone Contacts, Direct Call and Priority.",
+            subtitle = "Search phone contacts, direct call, and ranking priority",
             section = "Search Sources › Contacts",
             route = Route.ContactSearch,
             icon = Symbols.Outlined.Contacts,
@@ -282,7 +282,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "contact_share_with_assistants",
             title = "Share Contacts with Assistants",
-            subtitle = "Let Digital Assistants Search Your Contacts Through App Functions.",
+            subtitle = "Allow digital assistants on this device to search your contacts",
             section = "Search Sources › Contacts",
             route = Route.ContactSearch,
             icon = Symbols.Outlined.Contacts,
@@ -292,7 +292,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "file_search",
             title = "File Search",
-            subtitle = "Search Folders, Documents, Photos, Videos and Excluded Subfolders.",
+            subtitle = "Search chosen folders, documents, photos, videos, and skipped subfolders",
             section = "Search Sources › Files",
             route = Route.FileSearch,
             icon = Symbols.Outlined.Folder,
@@ -301,7 +301,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "file_image_text",
             title = "Search Text in Images",
-            subtitle = "Find Screenshots and Photos by the Words in Them.",
+            subtitle = "Find screenshots and photos by the text inside them",
             section = "Search Sources › Files",
             route = Route.FileSearch,
             icon = Symbols.Filled.ImageSearch,
@@ -310,7 +310,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "file_share_with_assistants",
             title = "Share Files with Assistants",
-            subtitle = "Let Digital Assistants Search Your Chosen Folders Through App Functions.",
+            subtitle = "Allow digital assistants on this device to search your indexed folders",
             section = "Search Sources › Files",
             route = Route.FileSearch,
             icon = Symbols.Outlined.Folder,
@@ -322,7 +322,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "search_behavior_root",
             title = "Search Behavior",
-            subtitle = "Layout, Overlay, Discover, Keyboard, Voice and At a Glance.",
+            subtitle = "Layout, overlay, Discover, keyboard, voice, and At a Glance",
             section = "Search Behavior",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Tune,
@@ -331,7 +331,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "bottom_search_bar",
             title = "Bottom Search Bar",
-            subtitle = "Move the Search Bar and Results to the Bottom for One-Handed Reach.",
+            subtitle = "Move the search bar and results to the bottom for one-handed reach",
             section = "Search Behavior",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.VerticalAlignBottom,
@@ -340,7 +340,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "bottom_search_results",
             title = "Bottom Search Results",
-            subtitle = "Order Matching Results Closest to the Bottom Search Bar.",
+            subtitle = "Order top matches closest to the bottom search bar",
             section = "Search Behavior",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.AlignVerticalBottom,
@@ -349,7 +349,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "keyboard_settings",
             title = "Show Keyboard When Search Opens",
-            subtitle = "Raise the Keyboard Immediately When Opening Search.",
+            subtitle = "Open the keyboard automatically whenever search launches",
             section = "Search Behavior",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Keyboard,
@@ -359,7 +359,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "smart_clipboard",
             title = "Smart Clipboard Suggestions",
-            subtitle = "Suggest Actions for Copied Links, Numbers, Math, Colors or Images.",
+            subtitle = "Offer quick actions for copied links, numbers, math, colors, and images",
             section = "Search Behavior",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.ContentPaste,
@@ -369,7 +369,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "recall_dismissed_notifications",
             title = "Recall Dismissed Notifications",
-            subtitle = "Keep Dismissed Notifications Searchable in Memory for 24 Hours.",
+            subtitle = "Keep dismissed notifications searchable for 24 hours",
             section = "Search Behavior",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.History,
@@ -379,7 +379,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "at_a_glance",
             title = "At a Glance",
-            subtitle = "Calendar, Alarms, Timer, Media and Clock on the Search Page.",
+            subtitle = "Calendar events, alarms, timers, media controls, and clock above search",
             section = "Search Behavior",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Today,
@@ -388,7 +388,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "enable_search_overlay",
             title = "Enable Search Overlay Page",
-            subtitle = "Open the In-App Search Page When Launching Search.",
+            subtitle = "Show the in-app search overlay when launching search",
             section = "Search Behavior › Overlay",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Layers,
@@ -397,7 +397,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "back_swipe_overlay",
             title = "Back Swipe to Enter Search Overlay Page",
-            subtitle = "Return to the Search Overlay When Swiping Back from Settings.",
+            subtitle = "Open the search overlay when swiping back from Settings",
             section = "Search Behavior › Overlay",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Layers,
@@ -406,7 +406,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "discover_overlay",
             title = "Discover Overlay",
-            subtitle = "Open Discover for Weather, Calendar, Quick Controls and Custom Cards.",
+            subtitle = "Daily overview with weather, schedule, quick controls, and custom cards",
             section = "Search Behavior › Discover",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Today,
@@ -416,7 +416,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "assistant_voice",
             title = "Start Assistant with Voice",
-            subtitle = "The Assistant Gesture Opens Search with the Microphone On.",
+            subtitle = "Open search with voice input active when triggered via the assistant gesture",
             section = "Search Behavior › Voice",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Keyboard,
@@ -426,7 +426,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "enter_first_app",
             title = "Enter Opens the First App",
-            subtitle = "With No Best Match, Open the First App Instead of the Web.",
+            subtitle = "Launch the top matching app on Enter when no instant answer is shown",
             section = "Search Behavior › Keyboard",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Keyboard,
@@ -436,7 +436,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "glance_timers",
             title = "Timers and Stopwatches",
-            subtitle = "Show Running Timers and Stopwatches.",
+            subtitle = "Display active timers and stopwatches",
             section = "Search Behavior › At a Glance",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Today,
@@ -446,7 +446,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "glance_alarm",
             title = "Next Alarm",
-            subtitle = "Show Your Next Alarm Within 12 Hours.",
+            subtitle = "Display upcoming alarms within the next 12 hours",
             section = "Search Behavior › At a Glance",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Today,
@@ -456,7 +456,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "glance_media",
             title = "Media Controls",
-            subtitle = "Play, Pause and Skip What's Playing.",
+            subtitle = "Control active playback directly from At a Glance",
             section = "Search Behavior › At a Glance",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Today,
@@ -466,7 +466,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "glance_calendar",
             title = "Calendar Events",
-            subtitle = "Show Your Calendar Events for the Next 24 Hours.",
+            subtitle = "Display upcoming calendar events for the next 24 hours",
             section = "Search Behavior › At a Glance",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Today,
@@ -476,7 +476,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "glance_birthdays",
             title = "Birthdays",
-            subtitle = "Show Contacts' Birthdays This Week.",
+            subtitle = "Show upcoming contact birthdays this week",
             section = "Search Behavior › At a Glance",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Today,
@@ -486,7 +486,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "glance_clock",
             title = "Show Clock",
-            subtitle = "Show a Clock in the Corner of At a Glance.",
+            subtitle = "Display a clock beside At a Glance",
             section = "Search Behavior › At a Glance",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Today,
@@ -498,7 +498,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "widget_customization",
             title = "Widget Customization",
-            subtitle = "Colors, Transparency, Icons, Doodles, Shortcuts and Profiles.",
+            subtitle = "Colors, transparency, icons, doodles, shortcuts, and profiles",
             section = "Widget",
             route = Route.WidgetCustomization,
             icon = Symbols.Outlined.Widgets,
@@ -507,7 +507,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "widget_doodles",
             title = "Widget Doodles and Action Icon",
-            subtitle = "Show Seasonal Doodles and Pick the Circle Action Icon on Your Widget.",
+            subtitle = "Show seasonal doodles and choose the circle action icon on your widget",
             section = "Widget",
             route = Route.WidgetCustomization,
             icon = Symbols.Outlined.AutoAwesome,
@@ -519,7 +519,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "launch_portal",
             title = "Launch Portal",
-            subtitle = "Quick Settings Tile, Home Shortcut, Notification and Floating Button.",
+            subtitle = "Quick Settings tile, home shortcut, notification bar, and floating button",
             section = "Launch Portal",
             route = Route.LaunchPortal,
             icon = Symbols.Outlined.RocketLaunch,
@@ -530,7 +530,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "encrypted_backup",
             title = "Encrypted Backup",
-            subtitle = "Export, Restore, Passkey Protection and Weekly Automatic Backups.",
+            subtitle = "Export, restore, passkey encryption, and weekly automatic backups",
             section = "Backup and Security",
             route = Route.BackupRestore,
             icon = Symbols.Outlined.Security,
@@ -539,7 +539,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "device_health_diagnostics",
             title = "Device Health and Diagnostics",
-            subtitle = "Battery Telemetry, Charging Rate, RAM Usage and Internal Storage.",
+            subtitle = "Battery health, charging power, memory usage, and internal storage",
             section = "Device Health and Security",
             route = Route.DeviceHealth(initialTab = 0),
             icon = Symbols.Outlined.Memory,
@@ -548,7 +548,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "hardware_security",
             title = "Hardware Security and Attestation",
-            subtitle = "StrongBox / Titan M Key Attestation, Security Posture and Patch Level.",
+            subtitle = "Hardware key verification, security posture score, and patch status",
             section = "Device Health and Security",
             route = Route.DeviceHealth(initialTab = 1),
             icon = Symbols.Outlined.VerifiedUser,
@@ -559,7 +559,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "setup_checklist",
             title = "Finish Setting Up",
-            subtitle = "Search Bar Widget, Contacts, Notifications, Files and Home Screen Search Bar.",
+            subtitle = "Search bar widget, contacts, notifications, files, and home screen search",
             section = "Setup",
             route = Route.Setup,
             icon = Symbols.Outlined.Checklist,
@@ -570,11 +570,11 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "debug_menu",
             title = "Debug Tools",
-            subtitle = "Tutorial Flags, Holiday Doodles, Latency Simulation and Performance HUD.",
+            subtitle = "Index rebuild, widget refresh, cache controls, 2027 doodles, and performance HUD",
             section = "Developer",
             route = Route.Debug,
             icon = Symbols.Outlined.BugReport,
-            synonyms = listOf("debug", "developer", "hud", "fps", "doodle preview", "holiday", "fault injection", "latency"),
+            synonyms = listOf("debug", "developer", "hud", "fps", "doodle preview", "holiday", "diagnostics", "cache", "reindex", "widgets"),
             requiresDebug = true
         )
     )

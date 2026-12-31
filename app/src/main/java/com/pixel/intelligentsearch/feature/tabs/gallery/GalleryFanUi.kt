@@ -187,7 +187,10 @@ internal class FanActions(
 @Composable
 internal fun SwatchFan(
     engine: FanEngine, phoneDark: Boolean, bleed: Dp, wallColors: List<Color>, actions: FanActions, rootCoords: () -> LayoutCoordinates?,
-    room: Dp = Dp.Unspecified
+    room: Dp = Dp.Unspecified,
+    deckLabel: String? = null,
+    onNextDeck: (() -> Unit)? = null,
+    onPrevDeck: (() -> Unit)? = null
 ) {
     val density = LocalDensity.current
     val view = LocalView.current
@@ -245,13 +248,14 @@ internal fun SwatchFan(
     val wallRatio = store?.size?.let { it.height.toFloat() / it.width } ?: (997f / 448f)
 
     fun rectsOf(i: Int): Pair<Rect, Rect?>? {
+        if (i !in engine.out.indices) return null
         val root = rootCoords() ?: return null
         val fc = fanCoords[0] ?: return null
         if (!fc.isAttached) return null
         val origin = root.localPositionOf(fc, Offset.Zero)
         val pb = engine.pictureBox(i)
         val pic = Rect(origin.x + pb.left * unit, origin.y + pb.top * unit, origin.x + pb.right * unit, origin.y + pb.bottom * unit)
-        val look = fanLook(stripLookId(i))
+        val look = fanLook(engine.lookIdOfStrip(i))
         val wp = wallpaperOf(look, look.appDark(phoneDark))
         val focus = wp?.focus ?: 0.5f
         val place = stripPicture(wallRatio, focus)
@@ -264,8 +268,9 @@ internal fun SwatchFan(
         return pic to bar
     }
     fun openStrip(i: Int) {
+        if (i !in engine.out.indices) return
         val r = rectsOf(i) ?: return
-        actions.onOpen(fanLook(stripLookId(i)), r.first, r.second)
+        actions.onOpen(fanLook(engine.lookIdOfStrip(i)), r.first, r.second)
     }
     opener[0] = ::openStrip
     actions.rects[0] = ::rectsOf
@@ -282,21 +287,24 @@ internal fun SwatchFan(
             .fillMaxWidth()
             .height((FanDims.FAN_H * k).dp)
             .onGloballyPositioned { fanCoords[0] = it }
-            // One node for TalkBack: the look upright, and actions to turn the fan and open the look (the strips' own
-            // printed names stay out of it).
+            // One node for TalkBack: the look upright, and actions to turn the fan, switch swatch sets, and open the look.
             .clearAndSetSemantics {
-                val id = stripLookId(engine.top)
+                val id = engine.lookIdOfStrip(engine.top)
                 val topLook = fanLook(id)
                 val descText = topLook.desc.trim().removeSuffix(".")
                 contentDescription = "All looks, a fan of swatch cards"
                 stateDescription = buildString {
+                    if (!deckLabel.isNullOrBlank()) {
+                        append(deckLabel)
+                        append(" set, ")
+                    }
                     append(topLook.name)
                     if (descText.isNotBlank()) {
                         append(". ")
                         append(descText)
                     }
                     append(", ")
-                    append(lookOfStrip(engine.top) + 1)
+                    append(engine.lookOfStrip(engine.top) + 1)
                     append(" of ")
                     append(engine.n)
                     append(", ")
@@ -310,7 +318,9 @@ internal fun SwatchFan(
                     },
                     if (engine.dest >= engine.n - 1) null else CustomAccessibilityAction("Previous look") {
                         if (engine.dest >= engine.n - 1) false else { engine.turnTo(engine.dest + 1); true }
-                    }
+                    },
+                    onNextDeck?.let { next -> CustomAccessibilityAction("Next swatch set") { next(); true } },
+                    onPrevDeck?.let { prev -> CustomAccessibilityAction("Previous swatch set") { prev(); true } }
                 )
             }
             // A mouse wheel or trackpad turns it a look at a time, down for the next; past either end the page scrolls.
@@ -444,7 +454,7 @@ internal fun SwatchFan(
                     val shadowDy = 1f * u
                     onDrawBehind {
                         engine.frame.intValue
-                        val m = engine.out[engine.n - 1].m
+                        val m = engine.out.lastOrNull()?.m ?: return@onDrawBehind
                         val (rx, ry) = M3.ap(m, FanDims.OX, FanDims.OY)
                         val cx = rx * u
                         val cy = ry * u
@@ -473,9 +483,10 @@ internal fun SwatchFan(
 @Composable
 private fun FanCaption(engine: FanEngine, ts: Float, large: Boolean, measurer: TextMeasurer, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val id = stripLookId(engine.top)
+    val id = engine.lookIdOfStrip(engine.top)
     val look = fanLook(id)
     val g = fanGroupOf(id)
+    val badgeLabel = if (look.season != null) "${g.name} · ${look.season.title}" else g.name
     Column(
         modifier
             .fillMaxWidth()
@@ -490,7 +501,7 @@ private fun FanCaption(engine: FanEngine, ts: Float, large: Boolean, measurer: T
         ) {
             Icon(g.icon, null, tint = scheme.onSecondaryContainer, modifier = Modifier.size((15f * ts).dp))
             Text(
-                g.name, color = scheme.onSecondaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 5.dp),
+                badgeLabel, color = scheme.onSecondaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 5.dp),
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = max(11.5f, 11.5f * ts).sp, fontWeight = FontWeight.SemiBold)
             )
         }
@@ -508,9 +519,10 @@ private fun FanCaption(engine: FanEngine, ts: Float, large: Boolean, measurer: T
         )
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val wpx = constraints.maxWidth
-            val lines = remember(wpx, descStyle) {
-                if (wpx <= 0 || wpx == Constraints.Infinity) 2
-                else FAN_ORDER.maxOf { measurer.measure(fanLook(it).desc, descStyle, constraints = Constraints(maxWidth = wpx)).lineCount }.coerceIn(1, 3)
+            val deckIds = engine.deckIds
+            val lines = remember(engine.deckVersion, wpx, descStyle) {
+                if (wpx <= 0 || wpx == Constraints.Infinity || deckIds.isEmpty()) 2
+                else deckIds.maxOf { measurer.measure(fanLook(it).desc, descStyle, constraints = Constraints(maxWidth = wpx)).lineCount }.coerceIn(1, 3)
             }
             Text(look.desc, color = scheme.onSurfaceVariant, minLines = lines, maxLines = 3, overflow = TextOverflow.Ellipsis, style = descStyle)
         }
@@ -553,15 +565,16 @@ private fun FanStripDeck(
     measurer: TextMeasurer
 ) {
     val edgeShadows = remember(unit, c.cardShadow) { createEdgeShadowBrushes(unit, c.cardShadow) }
+    val version = engine.deckVersion
     val near = engine.near
     val last = engine.n - 1
     val raised = engine.raised
     for (i in 0 until engine.n) {
         if (i in near || i == last || i == raised) {
-            key(i) {
+            key(version, i) {
                 val hidden = remember(actions, i) { { actions.isRaisedHidden(i) } }
                 StripSlot(engine, i, unit, c, edgeShadows, hidden = hidden) { rec ->
-                    StripFace(engine, i, fanLook(stripLookId(i)), phoneDark, k, c, wallRatio, wallColors, rec, measurer, hidden = hidden)
+                    StripFace(engine, i, fanLook(engine.lookIdOfStrip(i)), phoneDark, k, c, wallRatio, wallColors, rec, measurer, hidden = hidden)
                 }
             }
         }
@@ -582,7 +595,7 @@ private fun StripSlot(
     hidden: () -> Boolean,
     content: @Composable (GraphicsLayer) -> Unit
 ) {
-    val o = engine.out[i]
+    if (i !in engine.out.indices) return
     // The picture's outline on the strip, for the shade of the spread turned away, which falls on the picture only.
     val picture = remember(unit) {
         Path().apply {
@@ -605,6 +618,7 @@ private fun StripSlot(
             .fillMaxSize()
             .drawWithContent {
                 engine.frame.intValue
+                val o = engine.out.getOrNull(i) ?: return@drawWithContent
                 if (!o.seen) return@drawWithContent
                 // In px: the matrix works in the mockup's px.
                 val m = o.m
@@ -664,7 +678,7 @@ private fun StripFace(
     val store = LocalWallpaperStore.current
     val wp = if (store != null) wallpaperOf(look, look.appDark(phoneDark)) else null
     // Its full picture is kept while the strip may be in sight, and always for the last strip, which always is.
-    val keep by remember(engine, i) { derivedStateOf { i in engine.near || i == engine.n - 1 } }
+    val keep by remember(engine, engine.deckVersion, i) { derivedStateOf { i in engine.near || i == engine.n - 1 } }
     if (store != null && wp != null && keep) KeepWallpaper(store, wp, "strip")
     // Read through a derived state: a picture arriving for another strip then doesn't redraw this one (each redraw
     // renders the strip's picture again, and all of them at once was the hitch in a long riffle).
@@ -777,7 +791,7 @@ private fun StripFace(
                     .requiredWidth((96f * k).dp)
                     .graphicsLayer {
                         rotationZ = -90f
-                        alpha = engine.nameAlpha[i].floatValue
+                        alpha = engine.nameAlpha.getOrNull(i)?.floatValue ?: 0f
                     }
             )
         }

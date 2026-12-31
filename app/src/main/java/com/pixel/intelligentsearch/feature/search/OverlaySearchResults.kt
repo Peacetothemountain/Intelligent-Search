@@ -237,9 +237,6 @@ private fun ResultRows(s: OverlayScope) {
     val distinctRecents = s.distinctRecents
     var hasStartedTyping by s.ui::hasStartedTyping
     var textFieldValue by s.ui::textFieldValue
-    val mockTrendingUnlocked by rememberSetting(SettingsManager.DEBUG_UNLOCKED)
-    val mockTrendingSwitch by rememberSetting(SettingsManager.DEBUG_MOCK_TRENDING)
-    val mockTrendingOn = mockTrendingUnlocked && mockTrendingSwitch
     var showHistoryClearedSnackbar by s.ui::showHistoryClearedSnackbar
     val context = LocalContext.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
@@ -614,44 +611,6 @@ private fun ResultRows(s: OverlayScope) {
         // What the user pinned, on the empty overlay; on expanded screens it lives in the Detail Pane alongside At a Glance.
         if (uiState.query.isEmpty() && !isListDetail && uiState.pinned.isNotEmpty()) {
             resultRow(key = ResultListKeys.PINNED, contentType = "pinned_results") { OverlayPinnedRow(s) }
-        }
-
-        // Debug menu: Mock Trending Queries fills the empty search state with stand-in topics.
-        if (mockTrendingOn && uiState.query.isEmpty()) {
-            resultRow(key = "header_trending", contentType = "recent_label") {
-                OverlaySectionLabel("Trending")
-            }
-            resultRows(DebugMocks.trendingQueries, key = { topic -> "trending_$topic" }, contentType = { "recent_query" }) { topic ->
-                val pillShape = RoundedCornerShape(28.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 5.dp)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.70f), pillShape)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f), pillShape)
-                        .clip(pillShape)
-                        .bouncyClickable { launchWebSearch(topic) }
-                        .padding(horizontal = 16.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Symbols.AutoMirrored.Filled.TrendingUp,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Text(
-                        text = topic,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 15.sp,
-                        fontFamily = GoogleSansFlex,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
         }
 
         if (settingsState.searchPreviousSearches && uiState.query.isEmpty() && distinctRecents.isNotEmpty()) {

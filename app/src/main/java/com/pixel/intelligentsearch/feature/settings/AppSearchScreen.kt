@@ -75,7 +75,7 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
                 item {
                     SettingsRow(
                         title = "Choose Quick Panel Apps",
-                        subtitle = "Choose the Apps in the Quick App Panel.",
+                        subtitle = "Select and reorder apps in the Quick App Panel",
                         icon = Symbols.Outlined.ViewCarousel,
                         onClick = { onNavigate(Route.SearchPills) },
                         showDivider = false
@@ -84,7 +84,7 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
                 item {
                     SettingsRow(
                         title = "Manage Hidden Apps",
-                        subtitle = "Choose Apps That Never Show in Search.",
+                        subtitle = "Hide specific apps from search results",
                         icon = Symbols.Outlined.VisibilityOff,
                         onClick = { onNavigate(Route.ManageHiddenApps) },
                         showDivider = false
@@ -94,7 +94,7 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
                     var fuzzySearch by rememberSetting(SettingsManager.APP_FUZZY_SEARCH)
                     SettingsRowToggle(
                         title = "Fuzzy Search",
-                        subtitle = "Allow Typos When Searching for Apps.",
+                        subtitle = "Match app names even with minor typos",
                         icon = Symbols.Outlined.Spellcheck,
                         isChecked = fuzzySearch,
                         onCheckedChange = { fuzzySearch = it },
@@ -197,7 +197,7 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
                         var contextAwareApps by rememberSetting(SettingsManager.CONTEXT_AWARE_QUICK_APPS)
                         SettingsRowToggle(
                             title = "Context-Aware Quick Apps",
-                            subtitle = "Fills the Quick App Panel with the Apps You Used Most Recently Instead of the Ones You Chose.",
+                            subtitle = "Automatically show your most relevant recent apps instead of pinned ones",
                             icon = Symbols.Outlined.Insights,
                             isChecked = contextAwareApps,
                             onCheckedChange = { contextAwareApps = it },
@@ -270,7 +270,7 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
 
 /** What the Quick App Panel switch does: its apps are the ones chosen under Application Search. */
 internal const val QUICK_APP_PANEL_SUBTITLE =
-    "The Apps You Chose for the Quick App Panel. Open Your Favorites Without Searching."
+    "Show a quick-launch row of favorite apps before typing"
 
 /** An installed app's name, or its package name when it isn't installed. */
 private fun appLabel(context: android.content.Context, packageName: String): String = runCatching {

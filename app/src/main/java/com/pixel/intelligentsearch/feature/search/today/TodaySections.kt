@@ -288,25 +288,48 @@ internal fun DeliveryTile(delivery: TodayDelivery, modifier: Modifier) {
         val off = scheme.surfaceContainerHighest
         // One dot per label below it: Shipped (step 1), Today (2), Here (3).
         val current = delivery.step - 1
-        Canvas(Modifier.fillMaxWidth().height(14.dp)) {
-            val r = 5.dp.toPx()
-            val y = size.height / 2f
-            val span = (size.width - 2f * r) / 2f
-            val x0 = r
-            val x1 = r + span
-            val x2 = r + 2f * span
-            val beat = if (pulse != null) pulse() else 0f
-            val lineWidth = 3.dp.toPx()
-            drawLine(if (0 < current) on else off, Offset(x0, y), Offset(x1, y), strokeWidth = lineWidth)
-            drawLine(if (1 < current) on else off, Offset(x1, y), Offset(x2, y), strokeWidth = lineWidth)
-            val pulseRadius = r + 9.dp.toPx() * beat
-            if (current == 0 && beat > 0f) drawCircle(on.copy(alpha = 0.5f * (1f - beat)), pulseRadius, Offset(x0, y))
-            drawCircle(if (0 <= current) on else off, r, Offset(x0, y))
-            if (current == 1 && beat > 0f) drawCircle(on.copy(alpha = 0.5f * (1f - beat)), pulseRadius, Offset(x1, y))
-            drawCircle(if (1 <= current) on else off, r, Offset(x1, y))
-            if (current == 2 && beat > 0f) drawCircle(on.copy(alpha = 0.5f * (1f - beat)), pulseRadius, Offset(x2, y))
-            drawCircle(if (2 <= current) on else off, r, Offset(x2, y))
-        }
+        Spacer(
+            Modifier
+                .fillMaxWidth()
+                .height(14.dp)
+                .drawWithCache {
+                    val r = 5.dp.toPx()
+                    val y = size.height / 2f
+                    val span = (size.width - 2f * r) / 2f
+                    val p0 = Offset(r, y)
+                    val p1 = Offset(r + span, y)
+                    val p2 = Offset(r + 2f * span, y)
+                    val lineWidth = 3.dp.toPx()
+                    val pulseSpan = 9.dp.toPx()
+                    val line0Color = if (0 < current) on else off
+                    val line1Color = if (1 < current) on else off
+                    val dot0Color = if (0 <= current) on else off
+                    val dot1Color = if (1 <= current) on else off
+                    val dot2Color = if (2 <= current) on else off
+                    val activeCenter = when (current) {
+                        0 -> p0
+                        1 -> p1
+                        2 -> p2
+                        else -> null
+                    }
+                    onDrawBehind {
+                        val beat = if (pulse != null) pulse() else 0f
+                        drawLine(line0Color, p0, p1, strokeWidth = lineWidth)
+                        drawLine(line1Color, p1, p2, strokeWidth = lineWidth)
+                        if (activeCenter != null && beat > 0f) {
+                            drawCircle(
+                                color = on,
+                                radius = r + pulseSpan * beat,
+                                center = activeCenter,
+                                alpha = 0.5f * (1f - beat)
+                            )
+                        }
+                        drawCircle(dot0Color, r, p0)
+                        drawCircle(dot1Color, r, p1)
+                        drawCircle(dot2Color, r, p2)
+                    }
+                }
+        )
         // The headline already names the step; read here, the three names would sound like three steps done.
         Box(Modifier.fillMaxWidth().padding(top = 4.dp).clearAndSetSemantics {}) {
             Text("Shipped", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterStart))
@@ -642,6 +665,22 @@ internal fun WeatherAhead(report: WeatherReport) {
                     val fill = Brush.verticalGradient(listOf(warm.copy(alpha = 0.32f), Color.Transparent), startY = top, endY = bottom + 12.dp.toPx())
                     val stroke = Stroke(3.dp.toPx(), cap = StrokeCap.Round)
                     val guideColor = scheme.primary.copy(alpha = 0.35f)
+                    val rainFill = rain.copy(alpha = 0.75f)
+                    val warmHalo = warm.copy(alpha = 0.25f)
+                    val rainHalfWidth = 5.dp.toPx()
+                    val rainBarWidth = 10.dp.toPx()
+                    val rainCorner = CornerRadius(3.dp.toPx())
+                    val rainTop = bottom + 10.dp.toPx()
+                    val rainBottom = size.height - 18.dp.toPx()
+                    val guideStroke = 1.5.dp.toPx()
+                    val guideTop = top - 6.dp.toPx()
+                    val activeHaloR = 10.dp.toPx()
+                    val activeOuterR = 5.2.dp.toPx()
+                    val activeInnerR = 2.5.dp.toPx()
+                    val dotOuterR = 3.6.dp.toPx()
+                    val dotInnerR = 2.dp.toPx()
+                    val tempGap = 8.dp.toPx()
+                    val areaBottom = bottom + 12.dp.toPx()
                     onDrawBehind {
                         val shown = drawIn()
                         val filled = fillIn()
@@ -667,31 +706,29 @@ internal fun WeatherAhead(report: WeatherReport) {
                             }
                             area.rewind()
                             area.addPath(line)
-                            area.lineTo(xs[last], bottom + 12.dp.toPx())
-                            area.lineTo(xs[0], bottom + 12.dp.toPx())
+                            area.lineTo(xs[last], areaBottom)
+                            area.lineTo(xs[0], areaBottom)
                             area.close()
                             drawPath(area, fill, alpha = filled)
                             clipRect(right = size.width * shown) {
                                 drawPath(line, warm, style = stroke)
                             }
                         }
-                        val rainTop = bottom + 10.dp.toPx()
-                        val rainBottom = size.height - 18.dp.toPx()
                         for (i in hours.indices) {
                             val chance = hours[i].precipitation ?: continue
                             if (chance <= 0) continue
                             val grow = popIn((shown * (xs.size + RAIN_LAG) - i - RAIN_LAG).coerceIn(0f, 1f))
                             val h = (rainBottom - rainTop) * chance / 100f * grow
                             drawRoundRect(
-                                rain.copy(alpha = 0.75f),
-                                topLeft = Offset(xs[i] - 5.dp.toPx(), rainBottom - h),
-                                size = Size(10.dp.toPx(), h),
-                                cornerRadius = CornerRadius(3.dp.toPx())
+                                rainFill,
+                                topLeft = Offset(xs[i] - rainHalfWidth, rainBottom - h),
+                                size = Size(rainBarWidth, h),
+                                cornerRadius = rainCorner
                             )
                         }
                         if (activeIdx in xs.indices) {
                             val sx = xs[activeIdx]
-                            drawLine(guideColor, Offset(sx, top - 6.dp.toPx()), Offset(sx, rainBottom), strokeWidth = 1.5.dp.toPx())
+                            drawLine(guideColor, Offset(sx, guideTop), Offset(sx, rainBottom), strokeWidth = guideStroke)
                         }
                         var lastDrawnLabelX = Float.NEGATIVE_INFINITY
                         for (i in xs.indices) {
@@ -701,12 +738,12 @@ internal fun WeatherAhead(report: WeatherReport) {
                             val pop = popIn(visible)
                             val isActive = i == activeIdx
                             if (isActive) {
-                                drawCircle(warm.copy(alpha = 0.25f), 10.dp.toPx(), p)
-                                drawCircle(warm, 5.2.dp.toPx(), p)
-                                drawCircle(scheme.surfaceContainer, 2.5.dp.toPx(), p)
+                                drawCircle(warmHalo, activeHaloR, p)
+                                drawCircle(warm, activeOuterR, p)
+                                drawCircle(scheme.surfaceContainer, activeInnerR, p)
                             } else {
-                                drawCircle(warm, 3.6.dp.toPx() * pop, p)
-                                drawCircle(scheme.surfaceContainer, 2.dp.toPx() * pop, p)
+                                drawCircle(warm, dotOuterR * pop, p)
+                                drawCircle(scheme.surfaceContainer, dotInnerR * pop, p)
                             }
                             val wantsLabel = isActive || (i % stride == 0 && (i == 0 || xs[i] - lastDrawnLabelX >= minSpacingPx))
                             val fitsNearActive = activeIdx < 0 || isActive || kotlin.math.abs(xs[i] - xs[activeIdx]) >= minSpacingPx
@@ -714,7 +751,7 @@ internal fun WeatherAhead(report: WeatherReport) {
                                 lastDrawnLabelX = xs[i]
                                 val temp = tempTexts[i]
                                 val tx = (p.x - temp.size.width / 2f).coerceIn(0f, (size.width - temp.size.width).coerceAtLeast(0f))
-                                drawText(temp, topLeft = Offset(tx, (p.y - 8.dp.toPx() - temp.size.height).coerceAtLeast(0f)), alpha = visible)
+                                drawText(temp, topLeft = Offset(tx, (p.y - tempGap - temp.size.height).coerceAtLeast(0f)), alpha = visible)
                                 val hour = hourTexts[i]
                                 val hx = (p.x - hour.size.width / 2f).coerceIn(0f, (size.width - hour.size.width).coerceAtLeast(0f))
                                 drawText(hour, topLeft = Offset(hx, size.height - hour.size.height), alpha = visible)

@@ -221,12 +221,8 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
          */
         val SHOW_KEYBOARD_ON_OPEN = BooleanSetting("show_keyboard_on_open", true)
         val DEBUG_UNLOCKED = BooleanSetting("debug_unlocked", false)
-        val DEBUG_VERBOSE_LOGGING = BooleanSetting("debug.verbose_logging", false)
         val DEBUG_SHOW_PERF_STATS = BooleanSetting("debug.show_perf_stats", false)
-        val DEBUG_FORCE_SEARCH_ERROR = BooleanSetting("debug.force_search_error", false)
-        val DEBUG_SIMULATE_LATENCY = BooleanSetting("debug.simulate_latency", false)
         val DEBUG_MOCK_LARGE_DATASET = BooleanSetting("debug.mock_large_dataset", false)
-        val DEBUG_MOCK_TRENDING = BooleanSetting("debug.mock_zero_state", false)
         /** Developer override keeping holiday App Theme options selectable outside the seasonal window. */
         val DEBUG_INCLUDE_HOLIDAY_THEMES = BooleanSetting("debug.include_holiday_themes", false)
         /** The user's consent to let on-device assistants search contacts (AppFunctions); off by default. */
@@ -366,10 +362,10 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
             WEB_SHORTCUT_TRIGGER_SYMBOL, SEARCH_QUICK_SHORTCUTS, SHOW_AVAILABLE_DIRECT_SHORTCUTS,
             DIAGNOSTICS_OVERLAY_ENABLED, MATRIX_ANIMATION_ENABLED,
             QUICK_PANEL_TRIM_WARNING_DISMISSED, HIDDEN_APPS_UNSAVED_WARNING_DISMISSED, SETUP_CHECKLIST_DISMISSED,
-            BACK_TO_SEARCH_OVERLAY, DISABLED_WEB_SHORTCUTS, VIBRATION, OVERLAY_SHOW_MIC, DEBUG_UNLOCKED, DEBUG_VERBOSE_LOGGING,
+            BACK_TO_SEARCH_OVERLAY, DISABLED_WEB_SHORTCUTS, VIBRATION, OVERLAY_SHOW_MIC, DEBUG_UNLOCKED,
             SHOW_KEYBOARD_ON_OPEN,
-            DEBUG_SHOW_PERF_STATS, DEBUG_FORCE_SEARCH_ERROR, DEBUG_SIMULATE_LATENCY, DEBUG_MOCK_LARGE_DATASET,
-            DEBUG_MOCK_TRENDING, DEBUG_INCLUDE_HOLIDAY_THEMES, APP_FUNCTIONS_SHARE_CONTACTS, APP_FUNCTIONS_SHARE_FILES,
+            DEBUG_SHOW_PERF_STATS, DEBUG_MOCK_LARGE_DATASET,
+            DEBUG_INCLUDE_HOLIDAY_THEMES, APP_FUNCTIONS_SHARE_CONTACTS, APP_FUNCTIONS_SHARE_FILES,
             GLANCE_ENABLED, GLANCE_ALARM,
             GLANCE_TIMERS, GLANCE_MEDIA, GLANCE_CALENDAR, GLANCE_BIRTHDAYS, GLANCE_CLOCK, GLANCE_CLOCK_STYLE,
             TODAY_BUTTON, TODAY_UP_NEXT, TODAY_WEATHER, TODAY_CATCH_UP, TODAY_CONTROLS, TODAY_PHONE, TODAY_LEFT_OFF,
@@ -454,7 +450,9 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
             // The countdown widget, removed, and the dates each placed one counted to.
             "countdown_widget_events",
             // Speak Answers After Voice Search, removed: answers stay on screen, unspoken.
-            "speak_answers"
+            "speak_answers",
+            // Retired debug toggles removed during the Developer Settings overhaul.
+            "debug.verbose_logging", "debug.force_search_error", "debug.simulate_latency", "debug.mock_zero_state"
         )
 
         /**

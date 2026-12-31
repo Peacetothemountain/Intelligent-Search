@@ -516,19 +516,34 @@ class App : Application() {
         if (!isMainProcess) return
         // A new wallpaper's colors or a display-size (density) change reaches this process as a configuration change
         // once in effect. Neither Day/Night themes (native day/night RemoteViews) nor fixed Dark/Light themes need a
-        // widget redraw on a system dark-mode flip.
-        val drawn = widgetPalette
-        val palette = DynamicThemeDetector.paletteFingerprint(this)
+        // widget redraw on a system dark-mode flip. Evaluate palette fingerprint off the main thread so routine
+        // orientation, split-screen, or keyboard config changes never do synchronous resource lookups on UI frames.
         val densityNow = newConfig.densityDpi
-        val paletteChanged = drawn != null && palette != drawn
         val densityChanged = widgetDensityDpi != 0 && densityNow != widgetDensityDpi
-        if (drawn == null) {
-            widgetPalette = palette
-        }
-        if (paletteChanged || densityChanged) {
-            widgetPalette = palette
+        if (densityChanged) {
             widgetDensityDpi = densityNow
-            redrawWidgetsForConfigChange(palette)
+            redrawWidgetsForConfigChange(newPalette = null)
+        }
+        if (::appScope.isInitialized) {
+            appScope.get().launch(kotlinx.coroutines.Dispatchers.Default) {
+                val drawn = widgetPalette
+                val palette = DynamicThemeDetector.paletteFingerprint(this@App)
+                if (drawn == null) {
+                    widgetPalette = palette
+                } else if (palette != drawn) {
+                    widgetPalette = palette
+                    redrawWidgetsForConfigChange(palette)
+                }
+            }
+        } else {
+            val drawn = widgetPalette
+            val palette = DynamicThemeDetector.paletteFingerprint(this)
+            if (drawn == null) {
+                widgetPalette = palette
+            } else if (palette != drawn) {
+                widgetPalette = palette
+                redrawWidgetsForConfigChange(palette)
+            }
         }
     }
 

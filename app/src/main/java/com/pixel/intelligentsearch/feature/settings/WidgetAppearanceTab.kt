@@ -87,7 +87,7 @@ internal fun WidgetAppearanceTab(
         item {
             SettingsRowToggle(
                 title = "Display G Icon",
-                subtitle = "Show Google Logo on Search Bar Widget.",
+                subtitle = "Show the Google logo on the search bar widget",
                 icon = null,
                 customIcon = {
                     Image(
@@ -105,7 +105,7 @@ internal fun WidgetAppearanceTab(
             item {
                 SettingsRowToggle(
                     title = "Doodles",
-                    subtitle = "Show Mini Doodles Around the G Icon for Holidays and Special Events.",
+                    subtitle = "Show seasonal animated doodles around the G icon for holidays and events",
                     icon = DoodleBrushIcon,
                     isChecked = localShowDoodles,
                     onCheckedChange = {
@@ -264,8 +264,8 @@ private fun WidgetBarShapeSection(fields: WidgetDraftFields, isMaterialDesign: B
 
 /** The subtext under each of the Material design's subtheme pills. */
 internal fun subthemeSubtext(option: String): String? = when (option) {
-    "Material" -> "Your Wallpaper's Colors"
-    "Custom" -> "Your Own Colors"
+    "Material" -> "Matches your wallpaper"
+    "Custom" -> "Pick your own colors"
     else -> null
 }
 

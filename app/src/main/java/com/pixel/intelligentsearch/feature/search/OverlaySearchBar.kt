@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.data.*
 import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
@@ -232,16 +233,51 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
         ) {
             val perfState = s.uiState
             val totalResults = perfState.filteredApps.size + perfState.contacts.size + perfState.files.size + perfState.webSuggestions.size
+            var hudFps by remember { mutableIntStateOf(0) }
+            var hudP95Ms by remember { mutableIntStateOf(0) }
+            var hudHeapMb by remember { mutableIntStateOf(0) }
+            val hudLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+            LaunchedEffect(showPerfStats, isPaused, hudLifecycle) {
+                if (!showPerfStats || isPaused) return@LaunchedEffect
+                hudLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                    val frameDeltasMs = FloatArray(60)
+                    var count = 0
+                    var writeIdx = 0
+                    var lastNanos = 0L
+                    var lastPublishNanos = 0L
+                    while (true) {
+                        androidx.compose.runtime.withFrameNanos { now ->
+                            if (lastNanos != 0L) {
+                                val dtMs = ((now - lastNanos) / 1_000_000f).coerceIn(1f, 250f)
+                                frameDeltasMs[writeIdx] = dtMs
+                                writeIdx = (writeIdx + 1) % frameDeltasMs.size
+                                if (count < frameDeltasMs.size) count++
+                            }
+                            lastNanos = now
+                            if (now - lastPublishNanos >= 500_000_000L && count > 0) {
+                                lastPublishNanos = now
+                                val copy = frameDeltasMs.copyOf(count)
+                                copy.sort()
+                                val avgMs = copy.average().toFloat().coerceAtLeast(1f)
+                                hudFps = (1000f / avgMs).toInt().coerceAtMost(240)
+                                hudP95Ms = copy[((count - 1) * 0.95f).toInt()].toInt()
+                                val rt = Runtime.getRuntime()
+                                hudHeapMb = ((rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L)).toInt()
+                            }
+                        }
+                    }
+                }
+            }
             Surface(
                 shape = RoundedCornerShape(percent = 50),
-                color = MaterialTheme.colorScheme.errorContainer,
+                color = MaterialTheme.colorScheme.secondaryContainer,
                 modifier = Modifier.padding(bottom = 0.dp)
             ) {
                 Text(
-                    text = "Latency: ${perfState.lastQueryLatency}ms | Results: $totalResults",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    text = "${hudFps}fps · p95 ${hudP95Ms}ms · ${hudHeapMb}MB · Q ${perfState.lastQueryLatency}ms ($totalResults)",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                 )
             }

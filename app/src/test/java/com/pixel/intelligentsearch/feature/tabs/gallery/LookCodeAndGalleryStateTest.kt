@@ -258,12 +258,12 @@ class LookCodeAndGalleryStateTest {
 
     @Test
     fun lookOfTheWeekAlwaysResolvesToActiveCatalogLookAndRejectsOrphanClassic() = runBlocking {
-        val catalog = FAN_ORDER.toHashSet()
+        val catalog = ALL_CATALOG_ORDER.toHashSet()
         // Check every day across a full year (all 52/53 ISO weeks), including weeks where week % pool == 0.
         var d = LocalDate.of(2026, 1, 1)
         repeat(370) {
             val pick = lookOfTheWeek(d, currentId = "")
-            assertTrue("Look of the Week '${pick.id}' on $d must be in FAN_ORDER", pick.id in catalog)
+            assertTrue("Look of the Week '${pick.id}' on $d must be in ALL_CATALOG_ORDER", pick.id in catalog)
             assertTrue("Look of the Week must never be orphan 'classic'", pick.id != "classic")
             val skipped = lookOfTheWeek(d, currentId = pick.id)
             assertTrue(skipped.id in catalog)

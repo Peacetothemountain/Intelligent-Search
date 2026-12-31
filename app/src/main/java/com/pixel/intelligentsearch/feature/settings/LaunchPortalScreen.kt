@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -32,6 +34,9 @@ import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.MainActivity
 import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.feature.widget.SearchTileService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val ADD_TILE_YOURSELF = "You can add it yourself: open Quick Settings, tap the pencil and drag Intelligent Search in."
 
@@ -54,23 +59,26 @@ internal fun tileRequestMessage(result: Int): String? = when (result) {
     else -> "Android couldn't add the tile. $ADD_TILE_YOURSELF"
 }
 
+internal fun buildSearchShortcutInfo(context: Context): ShortcutInfo =
+    ShortcutInfo.Builder(context, "intelligent_search_main")
+        .setShortLabel("Search")
+        .setIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
+        .setIntent(
+            Intent(context, MainActivity::class.java).apply {
+                action = Intent.ACTION_MAIN
+            }
+        )
+        .build()
+
 /**
  * Asks the launcher to pin the Search shortcut to the home screen; false when it can't pin shortcuts. The launcher
  * shows its own dialog, so no result is asked for: a result broadcast nothing receives would only reach other apps.
  */
-internal fun requestSearchShortcut(context: Context): Boolean {
+internal fun requestSearchShortcut(context: Context, prebuiltInfo: ShortcutInfo? = null): Boolean {
     val shortcutManager = context.getSystemService(ShortcutManager::class.java)
     if (shortcutManager == null || !shortcutManager.isRequestPinShortcutSupported) return false
     return try {
-        val pinShortcutInfo = ShortcutInfo.Builder(context, "intelligent_search_main")
-            .setShortLabel("Search")
-            .setIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
-            .setIntent(
-                Intent(context, MainActivity::class.java).apply {
-                    action = Intent.ACTION_MAIN
-                }
-            )
-            .build()
+        val pinShortcutInfo = prebuiltInfo ?: buildSearchShortcutInfo(context)
         shortcutManager.requestPinShortcut(pinShortcutInfo, null)
     } catch (e: Exception) {
         Log.w("IntelligentSearch", "Unexpected error", e)
@@ -81,6 +89,8 @@ internal fun requestSearchShortcut(context: Context): Boolean {
 @Composable
 fun LaunchPortalScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prebuiltShortcutInfo = remember(context) { buildSearchShortcutInfo(context.applicationContext ?: context) }
     Box(modifier = Modifier.fillMaxSize()) {
         val morphAnimationEnabled by rememberSetting(SettingsManager.MORPH_ANIMATION_ENABLED) {}
         Scaffold(
@@ -112,7 +122,7 @@ fun LaunchPortalScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         item {
                             SettingsRow(
                                 title = "Search Tile",
-                                subtitle = "Add a Search Tile to Quick Settings.",
+                                subtitle = "Add an Intelligent Search tile to Quick Settings",
                                 icon = Symbols.Outlined.ViewAgenda,
                                 onClick = {
                                     if (Build.VERSION.SDK_INT >= 33) {
@@ -143,11 +153,16 @@ fun LaunchPortalScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         item {
                             SettingsRow(
                                 title = "Home Screen Shortcut",
-                                subtitle = "Add a Search Shortcut to Your Home Screen.",
+                                subtitle = "Pin a direct search shortcut to your home screen",
                                 icon = Symbols.Outlined.AddHome,
                                 onClick = {
-                                    if (!requestSearchShortcut(context)) {
-                                        Toast.makeText(context, "Your home screen can't add shortcuts from apps.", Toast.LENGTH_SHORT).show()
+                                    scope.launch {
+                                        val pinned = withContext(Dispatchers.IO) {
+                                            requestSearchShortcut(context, prebuiltShortcutInfo)
+                                        }
+                                        if (!pinned) {
+                                            Toast.makeText(context, "Your home screen can't add shortcuts from apps.", Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 },
                                 showDivider = false

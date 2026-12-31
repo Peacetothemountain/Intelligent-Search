@@ -242,7 +242,7 @@ class WidgetEditorAccessibilityTest {
 
         // Default shortcuts 2 and 3 are empty: tapping one picks a shortcut, so its icon says Add.
         compose.onAllNodesWithContentDescription("Add Shortcut", useUnmergedTree = true).assertCountEquals(2)
-        compose.onAllNodesWithText("Tap to Add a Shortcut", useUnmergedTree = true).assertCountEquals(2)
+        compose.onAllNodesWithText("Tap to add a shortcut", useUnmergedTree = true).assertCountEquals(2)
     }
 
     @OptIn(ExperimentalTestApi::class)

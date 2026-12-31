@@ -45,7 +45,7 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
             val visibleInLayout = kinds.any { it !in layout.hidden } || hasAlternateOnPage
             SettingsRowToggle(
                 title = "Up Next and Rest of Your Day",
-                subtitle = "Your Next Event, Directions to It and What Follows. Uses Calendar Access.",
+                subtitle = "Next event, directions, and remaining schedule (uses calendar access)",
                 icon = Symbols.Outlined.Event,
                 isChecked = upNext && calendarAllowed && visibleInLayout,
                 onCheckedChange = { on ->
@@ -68,7 +68,7 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
             var leaveBy by rememberSetting(SettingsManager.TODAY_LEAVE_BY)
             val locationAllowed = rememberPermissionState { com.pixel.intelligentsearch.core.answers.AndroidDeviceLocation(it).permitted() }
             val locationRequest = rememberTodayLocationRequest { leaveBy = true }
-            val baseSubtitle = "When to Leave for Your Next Event and About How Long It Takes. Uses Approximate Location and Web Search."
+            val baseSubtitle = "Departure alerts and travel estimates for upcoming events (uses approximate location and web search)"
             SettingsRowToggle(
                 title = "Leave-By Time",
                 subtitle = if (leaveByBlock != null) {
@@ -104,7 +104,7 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
                 if (weatherBlock != null) {
                     com.pixel.intelligentsearch.core.security.NetworkPolicy.blockSubtitle(weatherBlock)
                 } else {
-                    "Weather Now, the Next Hours and Tomorrow. Needs Web Suggestions On."
+                    "Current conditions, hourly forecast, and tomorrow's outlook (requires Web Suggestions)"
                 },
                 Symbols.Filled.WbSunny,
                 kinds = setOf(CardKind.WEATHER),
@@ -130,7 +130,7 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
             NotificationAccessDialog(notificationsRequest)
             SettingsRowToggle(
                 title = "Catch Up",
-                subtitle = "Missed Calls, Messages, Emails and Packages on Their Way. Uses Notification Access.",
+                subtitle = "Missed calls, messages, emails, and active deliveries (uses notification access)",
                 icon = Symbols.Outlined.Notifications,
                 isChecked = catchUp && notificationsAllowed && CardKind.CATCH_UP !in layout.hidden,
                 onCheckedChange = { on ->
@@ -150,7 +150,7 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
             PartRow(
                 SettingsManager.TODAY_CONTROLS,
                 "Quick Controls",
-                "The Switches You Choose, from Do Not Disturb and Internet to Auto-Rotate.",
+                "Customizable device toggles including Do Not Disturb, Internet, and Auto-Rotate",
                 Symbols.Outlined.Tune,
                 kinds = setOf(CardKind.CONTROLS),
                 last = true
@@ -160,7 +160,7 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
             PartRow(
                 SettingsManager.TODAY_PHONE,
                 "Your Phone Today",
-                "Battery and Screen Time.",
+                "Battery status and daily screen time summary",
                 Symbols.Outlined.Speed,
                 kinds = setOf(CardKind.PHONE),
                 last = true
@@ -170,7 +170,7 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
             PartRow(
                 SettingsManager.TODAY_LEFT_OFF,
                 "Pick Up Where You Left Off",
-                "Your Last Searches, One Tap to Search Again.",
+                "Recent searches ready to rerun in one tap",
                 Symbols.Outlined.History,
                 kinds = setOf(CardKind.LEFT_OFF),
                 last = true
@@ -180,7 +180,7 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
             PartRow(
                 SettingsManager.TODAY_EXTRAS,
                 "Word of the Day and Countdown",
-                "A New Word Each Day and the Days Until the Next Holiday.",
+                "Daily vocabulary highlight and countdown to the next holiday",
                 Symbols.Outlined.Spellcheck,
                 kinds = setOf(CardKind.WORD, CardKind.YEAR),
                 last = true
@@ -199,7 +199,7 @@ internal fun DiscoverOverlaySwitchRow(showDivider: Boolean) {
     val scheme = MaterialTheme.colorScheme
     SettingsRowToggle(
         title = "Discover Overlay",
-        subtitle = "Adds a Button to the Search Bar That Opens Your Day.",
+        subtitle = "Show a shortcut in the search bar to open your daily overview",
         customIcon = {
             // A still afternoon sun: the row names the button, it needn't tell the time.
             TodayIcon(hour = 14.5f, color = scheme.onSurfaceVariant, modifier = Modifier.size(24.dp))

@@ -98,7 +98,7 @@ fun PrioritySetting(key: SettingKey<Int>, label: String) {
                 }
             }
             Text(
-                text = "How High $label Results Rank Among the Others.",
+                text = "Adjust how high ${label.lowercase()} results rank relative to other sources",
                 style = MaterialTheme.typography.bodyMedium,
                 fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

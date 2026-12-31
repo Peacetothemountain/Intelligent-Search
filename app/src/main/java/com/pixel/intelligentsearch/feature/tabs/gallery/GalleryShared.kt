@@ -249,7 +249,7 @@ internal fun LookChips(look: Look, phoneDark: Boolean, today: LocalDate, bg: Col
             else -> FactChip("Keeps Your G", bg, fg) { Icon(painterResource(R.drawable.ic_g_logo), null, tint = fg, modifier = Modifier.size(14.dp)) }
         }
         look.note?.let { FactChip(it, bg, fg) { Icon(Symbols.Contrast, null, tint = accent, modifier = Modifier.size(15.dp)) } }
-        look.season?.let { s -> if (s != Season.of(today)) FactChip(s.months, bg, fg) { Icon(Symbols.CalendarMonth, null, tint = accent, modifier = Modifier.size(15.dp)) } }
+        look.season?.let { s -> if (s != Season.of(today)) FactChip(s.months(), bg, fg) { Icon(Symbols.CalendarMonth, null, tint = accent, modifier = Modifier.size(15.dp)) } }
     }
 }
 

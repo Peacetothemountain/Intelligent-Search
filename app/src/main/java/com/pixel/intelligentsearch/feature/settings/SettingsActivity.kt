@@ -181,7 +181,7 @@ class SettingsActivity : ComponentActivity() {
             val appCtx = applicationContext
             val openingDiagnostics = initialRoute is Route.DeviceHealth
             lifecycleScope.launch(Dispatchers.Default) {
-                if (!openingDiagnostics) kotlinx.coroutines.delay(600L)
+                if (!openingDiagnostics) kotlinx.coroutines.delay(120L)
                 prewarmStorageSphereShader()
                 kotlinx.coroutines.withContext(Dispatchers.IO) {
                     prewarmDiagnosticsStorage(appCtx)

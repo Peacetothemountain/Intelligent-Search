@@ -140,8 +140,8 @@ internal sealed interface Pop {
     ) : Pop
     class Share(val look: Look) : Pop
 
-    /** The number picker, grown out of the fan's counter at [anchor] (page px) on look [start]; [onGo] turns the fan to a look. */
-    class Picker(val anchor: Rect, val start: Int, val onGo: (Int) -> Unit) : Pop
+    /** The number picker, grown out of the fan's counter at [anchor] (page px) on look [start] in [deckIds]; [onGo] turns the fan to a look. */
+    class Picker(val anchor: Rect, val start: Int, val deckIds: List<String> = FAN_ORDER, val onGo: (Int) -> Unit) : Pop
 
     /**
      * How Looks Work, from the top bar's info icon: how to use the swatch cards and the Gesture Hints switch, then the
@@ -414,11 +414,16 @@ private fun ColumnScope.InfoSheet(info: Pop.Info, onClose: () -> Unit) {
                 SheetText("A look is a new style for your search bar.")
             }
         }
-        // The three lines and the switch, each in a tile of its own, stacked as one group.
+        // The four lines and the switch, each in a tile of its own, stacked as one group.
         val lines = listOf(
-            Triple(Symbols.Swipe, "Swipe the Swatch Cards to see more.", "You can also push a card up or down."),
-            Triple(Symbols.TouchApp, "Tap a Swatch Card to try out a New Look.", "Your search bar stays the same until you tap Apply."),
-            Triple(Symbols.PinFilled, "Tap the number to jump to any look.", "Scroll to a number from 1 to ${FAN_ORDER.size}, then tap Go to Look.")
+            Triple(Symbols.Swipe, "Swipe the swatch cards to see more.", "You can also push a card up or down."),
+            Triple(
+                com.pixel.intelligentsearch.core.ui.symbols.Symbols.Outlined.Refresh,
+                "Spin the handle below to switch swatch sets.",
+                "Drag or tap underneath the cards for Fresh Picks and Seasonal Vault."
+            ),
+            Triple(Symbols.TouchApp, "Tap a swatch card to try out a new look.", "Your search bar stays the same until you tap Apply."),
+            Triple(Symbols.PinFilled, "Tap the number to jump to any look.", "Scroll to any number in the set, then tap Go to Look.")
         )
         Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             lines.forEachIndexed { i, (icon, title, text) ->
@@ -510,7 +515,10 @@ private fun HintSwitchLine(shape: Shape) {
             runCatching { com.pixel.intelligentsearch.core.haptics.TactileSonicEngine.get(context).toggle(view) }
         }
         prefs.edit {
-            if (next) put(SettingsManager.GALLERY_HINT_TURNS, 0)
+            if (next) {
+                put(SettingsManager.GALLERY_HINT_TURNS, 0)
+                putInt(SUSAN_HINT_TURNS_KEY, 0)
+            }
             put(SettingsManager.GALLERY_HINTS, next)
         }
         on = next
@@ -529,7 +537,7 @@ private fun HintSwitchLine(shape: Shape) {
         Icon(Symbols.Gesture, null, tint = scheme.primary, modifier = Modifier.size(22.dp))
         Column(Modifier.weight(1f)) {
             Text("Gesture Hints", style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
-            Text("Show the arrow that teaches the swipe.", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+            Text("Show the arrows that teach swiping and spinning.", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
         }
         // The row is the switch for TalkBack; GoogleMessagesSwitch plays its own toggle haptic on tap/drag.
         Box(Modifier.clearAndSetSemantics { }) {

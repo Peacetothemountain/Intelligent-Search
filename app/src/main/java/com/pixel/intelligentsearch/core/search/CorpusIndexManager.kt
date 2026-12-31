@@ -31,6 +31,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -345,6 +346,37 @@ class CorpusIndexManager @Inject constructor(
     fun reindexFilesIfStale() {
         scope.launch(ioDispatcher) {
             reindexFilesInternal(onlyIfOlderThanMs = FILES_REFRESH_INTERVAL_MS)
+        }
+    }
+
+    /** Snapshot of current in-memory corpus counts for Developer Settings inspection and diagnostics reports. */
+    data class IndexCounts(
+        val apps: Int,
+        val contacts: Int,
+        val files: Int,
+        val shortcuts: Int,
+        val calendarEvents: Int
+    )
+
+    fun diagnosticsCounts(): IndexCounts = IndexCounts(
+        apps = indexedApps?.size ?: 0,
+        contacts = cachedContacts.size,
+        files = cachedFiles.size,
+        shortcuts = cachedAppShortcuts.size,
+        calendarEvents = cachedCalendarEvents.size
+    )
+
+    /** Forces a full refresh of all in-memory search corpora (Apps, Contacts, Files, Calendar, Shortcuts). */
+    suspend fun forceReindexAll() = withContext(ioDispatcher) {
+        coroutineScope {
+            val jobs = listOf(
+                async { reindexAppsInternal(forceRefresh = true) },
+                async { reindexContactsInternal(onlyIfOlderThanMs = null, skipIfWatermarkUnchanged = false) },
+                async { reindexFilesInternal(onlyIfOlderThanMs = null) },
+                async { reindexCalendarInternal(onlyIfOlderThanMs = null) },
+                async { reindexShortcutsInternal(onlyIfOlderThanMs = null) }
+            )
+            jobs.awaitAll()
         }
     }
 

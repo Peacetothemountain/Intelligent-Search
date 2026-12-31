@@ -156,7 +156,7 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
         if (part.everyday) item {
             SettingsRowToggle(
                 title = "At a Glance",
-                subtitle = "Show Timely Cards Above the Empty Search.",
+                subtitle = "Show timely updates and live status cards above search",
                 icon = Symbols.Outlined.Today,
                 isChecked = enabled,
                 onCheckedChange = { enabled = it },
@@ -167,7 +167,7 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
             item {
                 SettingsRowToggle(
                     title = "Timers and Stopwatches",
-                    subtitle = "Show Running Timers and Stopwatches. Uses Notification Access.",
+                    subtitle = "Display active timers and stopwatches (uses notification access)",
                     icon = Symbols.Outlined.Timer,
                     isChecked = timers && ready.timers,
                     onCheckedChange = { on ->
@@ -184,7 +184,7 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
                 var alarm by rememberSetting(SettingsManager.GLANCE_ALARM)
                 SettingsRowToggle(
                     title = "Next Alarm",
-                    subtitle = "Show Your Next Alarm Within 12 Hours.",
+                    subtitle = "Display upcoming alarms within the next 12 hours",
                     icon = Symbols.Outlined.Alarm,
                     isChecked = alarm,
                     onCheckedChange = { alarm = it },
@@ -194,7 +194,7 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
             item {
                 SettingsRowToggle(
                     title = "Media Controls",
-                    subtitle = "Play, Pause and Skip What's Playing. Uses Notification Access.",
+                    subtitle = "Control active playback directly (uses notification access)",
                     icon = Symbols.Outlined.LibraryMusic,
                     isChecked = media && ready.media,
                     onCheckedChange = { on ->
@@ -217,7 +217,7 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
                 }
                 SettingsRowToggle(
                     title = "Calendar Events",
-                    subtitle = "Show Your Calendar Events for the Next 24 Hours.",
+                    subtitle = "Display upcoming calendar events for the next 24 hours",
                     icon = Symbols.Outlined.CalendarMonth,
                     isChecked = calendar && ready.calendar,
                     onCheckedChange = { on ->
@@ -239,7 +239,7 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
                         title = { Text("Turn On Contact Search First") },
                         text = {
                             Text(
-                                "Birthdays uses your contacts from Contact Search. Turn on Contacts in Settings \u2192 Search Sources first to show birthdays in At a Glance."
+                                "Birthdays reads dates from Contact Search. Enable Contacts in Search Sources to display upcoming birthdays."
                             )
                         },
                         confirmButton = {
@@ -249,7 +249,7 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
                 }
                 SettingsRowToggle(
                     title = "Birthdays",
-                    subtitle = "Show Contacts' Birthdays This Week. Uses Contact Search.",
+                    subtitle = "Show upcoming birthdays this week (uses Contact Search)",
                     icon = Symbols.Outlined.Cake,
                     isChecked = birthdays && ready.birthdays,
                     onCheckedChange = { on ->
@@ -265,7 +265,7 @@ internal fun AtAGlanceSettingsCard(part: SettingsPart = SettingsPart.ALL) {
             item {
                 SettingsRowToggle(
                     title = "Show Clock",
-                    subtitle = "Show a Clock in the Corner of At a Glance.",
+                    subtitle = "Display a clock beside At a Glance",
                     icon = Symbols.Outlined.Schedule,
                     isChecked = showClock,
                     onCheckedChange = { showClock = it },

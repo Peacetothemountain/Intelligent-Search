@@ -51,7 +51,7 @@ internal data class GalleryFilterState(
 
     fun matches(look: Look): Boolean {
         if (category != null) {
-            val group = FAN_GROUPS.firstOrNull { it.f == category }
+            val group = ALL_FAN_GROUPS.firstOrNull { it.f == category }
             val inCategory = if (group != null) look.id in group.ids || look.matches(category) else look.matches(category)
             if (!inCategory) return false
         }
@@ -116,7 +116,7 @@ internal data class GalleryFilterState(
                 append(it.months.lowercase())
                 append(' ')
             }
-            if (look.id in FAN_ORDER) {
+            if (look.id in ALL_CATALOG_ORDER) {
                 append(fanGroupOf(look.id).name.lowercase())
                 append(' ')
             }

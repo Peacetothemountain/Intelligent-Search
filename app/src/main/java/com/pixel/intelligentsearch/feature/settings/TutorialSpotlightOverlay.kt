@@ -475,7 +475,8 @@ fun TutorialSpotlightOverlay(
                     squigglePath.moveTo(startPoint.x, startPoint.y)
 
                     val currentSlither = slitherPhase.value
-                    val numPoints = 100
+                    // 44 segments keeps the sine wave visually indistinguishable at <half the per-frame trig cost.
+                    val numPoints = 44
                     for (i in 1..numPoints) {
                         val t = i / numPoints.toFloat()
                         val x = t * length

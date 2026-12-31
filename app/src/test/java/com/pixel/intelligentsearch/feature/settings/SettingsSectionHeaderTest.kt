@@ -151,9 +151,10 @@ class SettingsSectionHeaderTest {
     @Test
     fun developerSettingsHeaderIsTitleCaseInTheSharedStyle() {
         show { DebugScreen(prefs, {}, {}) }
-        assertSectionHeader("Tutorial and Cache")
-        assertSectionHeader("Seasonal Themes and Doodle Previews")
-        assertSectionHeader("Search Fault Injection and HUD")
+        assertSectionHeader("Tutorial")
+        assertSectionHeader("Seasonal Themes and 2027 Doodles")
+        assertSectionHeader("Index, Widgets, and Caches")
+        assertSectionHeader("Diagnostics and Stress Testing")
         compose.onAllNodesWithText("SECRET DEBUG MENU").fetchSemanticsNodes().let { assertEquals(0, it.size) }
     }
 

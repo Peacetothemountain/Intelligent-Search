@@ -199,9 +199,9 @@ internal fun AutoBackupCard(
         BackupCardTitle("Automatic Backup")
         BackupCardDescription(
             if (passkeySetUp) {
-                "Weekly to a Folder You Choose, Encrypted with Your Passkey (and Passphrase, If Given). Keeps the Latest ${AutoBackup.KEEP}."
+                "Weekly to your chosen folder, encrypted with your passkey (or passphrase). Keeps the latest ${AutoBackup.KEEP}."
             } else {
-                "Weekly to a Folder You Choose, Encrypted with Your Passphrase. Keeps the Latest ${AutoBackup.KEEP}."
+                "Weekly to your chosen folder, encrypted with your passphrase. Keeps the latest ${AutoBackup.KEEP}."
             }
         )
         cardNotice?.let { notice ->
@@ -224,7 +224,7 @@ internal fun AutoBackupCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Enter a Passphrase (at Least ${AutoBackup.MIN_PASSPHRASE_LENGTH} Characters) to Encrypt Weekly Backups.",
+                        text = "Enter a passphrase (at least ${AutoBackup.MIN_PASSPHRASE_LENGTH} characters) to encrypt weekly backups.",
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = GoogleSansFlex,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

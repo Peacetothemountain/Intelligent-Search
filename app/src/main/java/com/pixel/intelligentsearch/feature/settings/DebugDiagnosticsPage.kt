@@ -71,6 +71,10 @@ private var cachedStorageSystemStats: CachedStorageSystemStats? = null
 @Volatile
 private var cachedStorageBreakdown: CachedStorageBreakdown? = null
 
+/** Process-wide latest full diagnostics sample keyed by app context so reopening or switching tabs renders real data on frame 0. */
+@Volatile
+private var cachedDiagnosticsSample: Pair<java.lang.ref.WeakReference<Context>, DiagnosticsSample>? = null
+
 /** Process-wide latest storage reading keyed by app context so Device Health renders Internal Storage on frame 0. */
 @Volatile
 private var cachedStorageSnapshot: Pair<java.lang.ref.WeakReference<Context>, StorageSnapshot>? = null
@@ -107,6 +111,11 @@ internal fun prewarmDiagnosticsStorage(context: Context) {
 
     val sampler = DeviceDiagnosticsSampler(appContext)
     sampler.readFastStorageSnapshot(appContext, nowMs)
+    // Also warm one battery+memory+fast-storage sample so Battery & RAM gauges render with real readings on frame 0.
+    runCatching {
+        val warmSample = sampler.sample()
+        cachedDiagnosticsSample = java.lang.ref.WeakReference(appContext) to warmSample
+    }
     sampler.runStorageEnrichment(appContext, onReady = null)
 }
 
@@ -743,41 +752,44 @@ internal fun BatteryAndMemoryDiagnosticsPage(
     newSampler: ((Context) -> DiagnosticsSampler)? = null,
     powerEvents: (Context) -> kotlinx.coroutines.flow.Flow<Unit> = ::powerChangeEvents
 ) {
-    var batteryLevel by remember { mutableIntStateOf(0) }
-    var batteryTemp by remember { mutableFloatStateOf(0f) }
-    var batteryVolt by remember { mutableFloatStateOf(0f) }
-    var batteryWatts by remember { mutableStateOf<Float?>(null) }
-    var batteryPowerIn by remember { mutableStateOf<Boolean?>(null) }
-    var batteryHealth by remember { mutableStateOf(BatteryReadings.HEALTH_NOT_REPORTED) }
-    var batteryHealthSeverity by remember { mutableStateOf(BatteryReadings.HealthSeverity.Ok) }
-    var batteryCycles by remember { mutableIntStateOf(-1) }
-    var batteryTechnology by remember { mutableStateOf("") }
-    var thermalStatus by remember { mutableStateOf("Normal") }
-    var isCharging by remember { mutableStateOf(false) }
-    var chargingRateStr by remember { mutableStateOf("Reading battery…") }
-    var timeEstimateStr by remember { mutableStateOf("Estimating…") }
-    var power by remember { mutableStateOf<ChargingStatus.Status?>(null) }
-
-    var totalRamGb by remember { mutableStateOf("0.0") }
-    var usedRamGb by remember { mutableStateOf("0.0") }
-    var usedRamPercent by remember { mutableIntStateOf(0) }
-    var hasSampled by remember { mutableStateOf(false) }
-    var availableRamGb by remember { mutableStateOf("0.0") }
-    var availableRamMb by remember { mutableFloatStateOf(0f) }
     val appContext = context.applicationContext ?: context
-    var physicalRamGb by remember(appContext) {
-        mutableIntStateOf(cachedPhysicalRamGb?.takeIf { it.first.get() === appContext }?.second ?: 0)
+    val initialSample = remember(appContext, newSampler) {
+        if (newSampler == null) cachedDiagnosticsSample?.takeIf { it.first.get() === appContext }?.second else null
     }
-    var zRamUsedGb by remember { mutableStateOf("0.0") }
-    var zRamTotalGb by remember { mutableStateOf("0.0") }
-    var cachedRamGb by remember { mutableStateOf("0.0") }
-    var memoryPressure by remember { mutableStateOf("Normal") }
-    var lmkThresholdMb by remember { mutableIntStateOf(0) }
-    var topProcesses by remember { mutableStateOf<List<ProcessRamEntry>>(emptyList()) }
-    var breakdownAvailable by remember { mutableStateOf(true) }
+    var batteryLevel by remember { mutableIntStateOf(initialSample?.battery?.level ?: 0) }
+    var batteryTemp by remember { mutableFloatStateOf(initialSample?.battery?.temp ?: 0f) }
+    var batteryVolt by remember { mutableFloatStateOf(initialSample?.battery?.volt ?: 0f) }
+    var batteryWatts by remember { mutableStateOf(initialSample?.battery?.watts) }
+    var batteryPowerIn by remember { mutableStateOf(initialSample?.battery?.powerIn) }
+    var batteryHealth by remember { mutableStateOf(initialSample?.battery?.health ?: BatteryReadings.HEALTH_NOT_REPORTED) }
+    var batteryHealthSeverity by remember { mutableStateOf(initialSample?.battery?.healthSeverity ?: BatteryReadings.HealthSeverity.Ok) }
+    var batteryCycles by remember { mutableIntStateOf(initialSample?.battery?.cycles ?: -1) }
+    var batteryTechnology by remember { mutableStateOf(initialSample?.battery?.technology ?: "") }
+    var thermalStatus by remember { mutableStateOf(initialSample?.battery?.thermalStatus ?: "Normal") }
+    var isCharging by remember { mutableStateOf(initialSample?.battery?.isCharging ?: false) }
+    var chargingRateStr by remember { mutableStateOf(initialSample?.battery?.chargingRateStr ?: "Reading battery…") }
+    var timeEstimateStr by remember { mutableStateOf(initialSample?.battery?.timeEstimateStr ?: "Estimating…") }
+    var power by remember { mutableStateOf(initialSample?.battery?.power) }
+
+    var totalRamGb by remember { mutableStateOf(initialSample?.memory?.let { String.format(java.util.Locale.US, "%.1f", it.totalGb) } ?: "0.0") }
+    var usedRamGb by remember { mutableStateOf(initialSample?.memory?.let { String.format(java.util.Locale.US, "%.1f", it.usedGb) } ?: "0.0") }
+    var usedRamPercent by remember { mutableIntStateOf(initialSample?.memory?.pct ?: 0) }
+    var hasSampled by remember { mutableStateOf(initialSample != null) }
+    var availableRamGb by remember { mutableStateOf(initialSample?.memory?.let { String.format(java.util.Locale.US, "%.1f", it.availGb) } ?: "0.0") }
+    var availableRamMb by remember { mutableFloatStateOf(initialSample?.memory?.let { (it.availGb * 1000.0).toFloat() } ?: 0f) }
+    var physicalRamGb by remember(appContext) {
+        mutableIntStateOf(initialSample?.memory?.physicalGb ?: cachedPhysicalRamGb?.takeIf { it.first.get() === appContext }?.second ?: 0)
+    }
+    var zRamUsedGb by remember { mutableStateOf(initialSample?.memory?.let { String.format(java.util.Locale.US, "%.1f", it.zRamUsedGb) } ?: "0.0") }
+    var zRamTotalGb by remember { mutableStateOf(initialSample?.memory?.let { String.format(java.util.Locale.US, "%.1f", it.zRamTotalGb) } ?: "0.0") }
+    var cachedRamGb by remember { mutableStateOf(initialSample?.memory?.let { String.format(java.util.Locale.US, "%.1f", it.cachedGb) } ?: "0.0") }
+    var memoryPressure by remember { mutableStateOf(initialSample?.memory?.memPressure ?: "Normal") }
+    var lmkThresholdMb by remember { mutableIntStateOf(initialSample?.memory?.thresholdMb ?: 0) }
+    var topProcesses by remember { mutableStateOf(initialSample?.memory?.processes ?: emptyList()) }
+    var breakdownAvailable by remember { mutableStateOf(initialSample?.memory?.breakdownAvailable ?: true) }
     var storageSnap by remember(appContext, newSampler) {
         mutableStateOf(
-            if (newSampler == null) cachedStorageSnapshot?.takeIf { it.first.get() === appContext }?.second else null
+            if (newSampler == null) cachedStorageSnapshot?.takeIf { it.first.get() === appContext }?.second ?: initialSample?.storage else null
         )
     }
 
@@ -797,7 +809,11 @@ internal fun BatteryAndMemoryDiagnosticsPage(
             try {
                 while (true) {
                     try {
-                        val (bSnap, mSnap, sSnap) = withContext(Dispatchers.IO) { sampler.sample() }
+                        val sample = withContext(Dispatchers.IO) { sampler.sample() }
+                        val (bSnap, mSnap, sSnap) = sample
+                        if (customSampler == null) {
+                            cachedDiagnosticsSample = java.lang.ref.WeakReference(appContext) to sample
+                        }
 
                         // Update Compose state on Main thread
                         batteryLevel = bSnap.level

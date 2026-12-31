@@ -124,7 +124,7 @@ class AtAGlanceCalendarSettingTest {
     @Test
     fun calendarEventsSitsDirectlyAboveBirthdays() {
         show()
-        compose.onNodeWithText("Show Your Calendar Events for the Next 24 Hours.").assertExists()
+        compose.onNodeWithText("Display upcoming calendar events for the next 24 hours").assertExists()
         val switches = compose.onAllNodes(isToggleable()).fetchSemanticsNodes()
             .sortedBy { it.boundsInRoot.top }
             .map { node -> node.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() }.joinToString() }

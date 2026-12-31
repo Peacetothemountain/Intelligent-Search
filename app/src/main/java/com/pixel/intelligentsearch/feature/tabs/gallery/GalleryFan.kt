@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.tabs.gallery
 
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -9,6 +10,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.pixel.intelligentsearch.feature.tabs.ui.Symbols
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.math.E
 import kotlin.math.PI
 import kotlin.math.abs
@@ -57,8 +60,100 @@ internal val FAN_GROUPS: List<FanGroup> by lazy {
     )
 }
 
-/** The looks in the fan's order, from the top of the deck down (the full preview steps through them in it). */
+/** The looks in Deck 0 (Signature) in order from the top of the deck down. */
 internal val FAN_ORDER: List<String> by lazy { FAN_GROUPS.flatMap { it.ids } }
+
+/** The fourteen brand-new non-seasonal editorial look IDs featured in Fresh Picks and Suggested Looks spotlights. */
+internal val FRESH_EDITORIAL_IDS: List<String> = listOf(
+    "prism", "opal",
+    "alabaster", "matcha", "quartz",
+    "obsidian", "velvet", "indigo",
+    "jade", "cinder",
+    "saffron", "coral",
+    "terracotta", "slate"
+)
+internal val FRESH_EDITORIAL_ID_SET: Set<String> by lazy { FRESH_EDITORIAL_IDS.toHashSet() }
+
+/** Deck 1 ("Fresh Picks"): Yours Now + the fourteen brand-new editorial looks across every non-seasonal category. */
+internal val FRESH_FAN_GROUPS: List<FanGroup> by lazy {
+    listOf(
+        FanGroup("colors", "Your Colors", Symbols.PaletteFilled, listOf(GalleryLive.NOW_ID, "prism", "opal")),
+        FanGroup("light", "Light", Symbols.LightModeFilled, listOf("alabaster", "matcha", "quartz")),
+        FanGroup("dark", "Dark", Symbols.DarkModeFilled, listOf("obsidian", "velvet", "indigo")),
+        FanGroup("glass", "Glass", Symbols.BlurOn, listOf("jade", "cinder")),
+        FanGroup("bold", "Bold", Symbols.Contrast, listOf("saffron", "coral")),
+        FanGroup("quiet", "Quiet", Symbols.SelfImprovement, listOf("terracotta", "slate")),
+    )
+}
+
+private val SEASON_CYCLE = listOf(Season.WINTER, Season.SPRING, Season.SUMMER, Season.FALL)
+
+/** Deck 2 ("Seasonal Vault"): Yours Now + all 21 seasonal looks ordered with the current season first. */
+internal fun seasonalFanGroups(today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<FanGroup> {
+    val now = Season.of(today, zone)
+    val start = SEASON_CYCLE.indexOf(now)
+    val orderedIds = buildList(21) {
+        for (step in 0 until 4) {
+            val s = SEASON_CYCLE[(start + step) % 4]
+            BUILT_IN_LOOKS.forEach { if (it.season == s) add(it.id) }
+        }
+    }
+    return listOf(
+        FanGroup("colors", "Your Colors", Symbols.PaletteFilled, listOf(GalleryLive.NOW_ID)),
+        FanGroup("seasonal", "Seasonal", Symbols.EcoFilled, orderedIds)
+    )
+}
+
+/** One curated swatch set on the invisible lazy Susan. */
+@androidx.compose.runtime.Immutable
+internal data class FanDeck(
+    val index: Int,
+    val id: String,
+    val name: String,
+    val subtitle: String,
+    val groups: List<FanGroup>
+) {
+    val ids: List<String> = groups.flatMap { it.ids }
+}
+
+/** Number of curated swatch decks on the invisible lazy Susan. */
+internal const val FAN_DECK_COUNT = 3
+
+/** Builds the three curated swatch decks on the invisible lazy Susan for [today] and [zone]. */
+internal fun fanDecks(today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<FanDeck> = listOf(
+    FanDeck(0, "signature", "Signature", "Original collection", FAN_GROUPS),
+    FanDeck(1, "fresh", "Fresh Picks", "New editorial styles", FRESH_FAN_GROUPS),
+    FanDeck(2, "seasonal", "Seasonal Vault", "All four seasons", seasonalFanGroups(today, zone))
+)
+
+/** Master category groups merging Signature, Fresh Picks, and all 21 seasonal looks (for chips, captions, and Grid search). */
+internal val ALL_FAN_GROUPS: List<FanGroup> by lazy {
+    val allSeasonalIds = BUILT_IN_LOOKS.filter { it.season != null }.map { it.id }
+    val freshByKey = FRESH_FAN_GROUPS.associateBy { it.f }
+    FAN_GROUPS.map { g ->
+        val extra = if (g.f == "seasonal") allSeasonalIds else freshByKey[g.f]?.ids.orEmpty()
+        val merged = (g.ids + extra).distinct()
+        FanGroup(g.f, g.name, g.icon, merged)
+    }
+}
+
+/** Every unique catalog look ID across all three swatch decks (Yours Now + all 67 active built-in looks; excludes legacy "classic"). */
+internal val ALL_CATALOG_ORDER: List<String> by lazy {
+    buildList {
+        val seen = HashSet<String>(72)
+        for (id in FAN_ORDER) if (seen.add(id)) add(id)
+        for (id in FRESH_EDITORIAL_IDS) if (seen.add(id)) add(id)
+        for (look in BUILT_IN_LOOKS) {
+            if (look.season != null && seen.add(look.id)) add(look.id)
+        }
+    }
+}
+
+/** Finds the first deck index in [decks] that contains [id], preferring [preferred] when it already holds [id]. */
+internal fun deckIndexOf(decks: List<FanDeck>, id: String, preferred: Int = 0): Int {
+    if (preferred in decks.indices && id in decks[preferred].ids) return preferred
+    return decks.indexOfFirst { id in it.ids }
+}
 
 internal fun fanLook(id: String): Look = if (id == GalleryLive.NOW_ID) GalleryLive.now else BUILT_IN_LOOKS.first { it.id == id }
 
@@ -68,9 +163,16 @@ internal fun stripOfLook(n: Int): Int = FAN_ORDER.size - 1 - n
 /** The place in [FAN_ORDER] of the look on strip [i]. */
 internal fun lookOfStrip(i: Int): Int = FAN_ORDER.size - 1 - i
 
-/** The look printed on strip [i]. */
+/** The look printed on strip [i] in Deck 0 ([FAN_ORDER]). */
 internal fun stripLookId(i: Int): String = FAN_ORDER[lookOfStrip(i)]
-internal fun fanGroupOf(id: String): FanGroup = FAN_GROUPS.first { id in it.ids }
+
+/** Category group for any catalog look [id] across all three swatch decks. */
+internal fun fanGroupOf(id: String): FanGroup =
+    ALL_FAN_GROUPS.firstOrNull { id in it.ids }
+        ?: BUILT_IN_LOOKS.firstOrNull { it.id == id }?.let { look ->
+            ALL_FAN_GROUPS.firstOrNull { it.f in look.tags }
+        }
+        ?: ALL_FAN_GROUPS.first()
 
 /** The fan's geometry and feel, as the mockup has them. */
 internal object FanDims {
@@ -279,11 +381,26 @@ private fun nameShown(d: Float): Float = ((1f - d) / 0.4f).coerceIn(0f, 1f).let 
  * preview.
  */
 @Stable
-internal class FanEngine(val clock: MotionClock, start: Int = 0) {
-    val n = FAN_ORDER.size
-    val out = List(n) { StripOut() }
+internal class FanEngine(
+    val clock: MotionClock,
+    start: Int = 0,
+    initialIds: List<String> = FAN_ORDER
+) {
+    /** Look IDs currently loaded in the fan, from top of deck (index 0) down. */
+    var deckIds by mutableStateOf(initialIds)
+        private set
+
+    /** Incremented each time [setDeck] replaces [deckIds] so strip slots cleanly remount for the new deck. */
+    var deckVersion by mutableIntStateOf(0)
+        private set
+
+    val n: Int get() = deckIds.size
+
+    var out: List<StripOut> = List(initialIds.size) { StripOut() }
+        private set
+
     val frame = mutableIntStateOf(0)
-    private val at0 = start.coerceIn(0, n - 1)
+    private val at0 = start.coerceIn(0, (initialIds.size - 1).coerceAtLeast(0))
     /** The upright strip, to the nearest whole one; the side text follows it. */
     var top by mutableIntStateOf(at0)
         private set
@@ -291,10 +408,11 @@ internal class FanEngine(val clock: MotionClock, start: Int = 0) {
     var dest by mutableIntStateOf(at0)
         private set
     /** The strips that may be in sight around [top] (their pictures are kept in memory). */
-    var near by mutableStateOf(max(0, at0 - FanDims.UNDER_SEEN)..min(n - 1, at0 + FanDims.OVER_SEEN))
+    var near by mutableStateOf(max(0, at0 - FanDims.UNDER_SEEN)..min((initialIds.size - 1).coerceAtLeast(0), at0 + FanDims.OVER_SEEN))
         private set
     /** How much of each strip's printed name shows (all of it upright and under, none on the spread), in quarter steps. */
-    val nameAlpha = List(n) { mutableFloatStateOf(nameShown((it - at0).toFloat())) }
+    var nameAlpha: List<MutableFloatState> = List(initialIds.size) { mutableFloatStateOf(nameShown((it - at0).toFloat())) }
+        private set
     /** Haptics, from the page's View. */
     var onTick: () -> Unit = {}
     /** The fan came to rest on another look; [byHand] when a finger's drag turned it there (not a chip or TalkBack). */
@@ -302,6 +420,18 @@ internal class FanEngine(val clock: MotionClock, start: Int = 0) {
     /** The turn under way was started by a finger's drag. */
     private var byHand = false
     var onGrab: () -> Unit = {}
+
+    /** Strip index for look index [lookIndex] in the active deck (index 0 is the top strip, `n - 1`). */
+    fun stripOfLook(lookIndex: Int): Int = (n - 1 - lookIndex).coerceIn(0, (n - 1).coerceAtLeast(0))
+
+    /** Look index in the active deck for strip index [stripIndex]. */
+    fun lookOfStrip(stripIndex: Int): Int = (n - 1 - stripIndex).coerceIn(0, (n - 1).coerceAtLeast(0))
+
+    /** Look ID printed on strip [stripIndex] of the active deck. */
+    fun lookIdOfStrip(stripIndex: Int): String = deckIds[lookOfStrip(stripIndex)]
+
+    /** Strip index of look [id] in the active deck, or -1 if absent. */
+    fun stripOfLookId(id: String): Int = deckIds.indexOf(id).let { if (it >= 0) stripOfLook(it) else -1 }
 
     private var quiet = true
     private var drawnP = at0.toFloat()
@@ -319,10 +449,10 @@ internal class FanEngine(val clock: MotionClock, start: Int = 0) {
      */
     private var heldTick = -1
     private var heldAt = 0L
-    private val th = FloatArray(n)
-    private val pa = FloatArray(n) { Float.NaN }
-    private val fx = FloatArray(n)
-    private val seenBefore = BooleanArray(n) { true }
+    private var th = FloatArray(initialIds.size)
+    private var pa = FloatArray(initialIds.size) { Float.NaN }
+    private var fx = FloatArray(initialIds.size)
+    private var seenBefore = BooleanArray(initialIds.size) { true }
 
     /* The lens, once for the whole deck: the deck seen from close by, a little from its left and from below. */
     private val viewPre = M4.chain(
@@ -447,7 +577,7 @@ internal class FanEngine(val clock: MotionClock, start: Int = 0) {
                 if (landing && e < 0.06f) {
                     // Within a degree of upright: it is down.
                     landing = false
-                    val T = t.roundToInt()
+                    val T = t.roundToInt().coerceIn(0, (n - 1).coerceAtLeast(0))
                     lastUp = T
                     if (T != restAt) {
                         restAt = T
@@ -672,16 +802,59 @@ internal class FanEngine(val clock: MotionClock, start: Int = 0) {
 
     /** Stands [i] upright at once, without a tick (closing the preview on another look comes home to its strip). */
     fun toFront(i: Int) {
+        val clamped = i.coerceIn(0, (n - 1).coerceAtLeast(0))
         quiet = true
-        lastUp = i
-        restAt = i
-        M.set(i.toFloat())
+        lastUp = clamped
+        restAt = clamped
+        M.set(clamped.toFloat())
+        layout()
+    }
+
+    /**
+     * Replaces the active swatch deck cleanly (called at the 90° midpoint of the invisible lazy Susan spin or on
+     * season refresh). Cancels active gestures/springs and reallocates all per-strip buffers before laying out the
+     * new deck starting at look index [startLookIndex] (0 = top strip of the new deck).
+     */
+    fun setDeck(ids: List<String>, startLookIndex: Int = 0) {
+        if (ids.isEmpty()) return
+        val size = ids.size
+        val startStrip = (size - 1 - startLookIndex.coerceIn(0, size - 1)).coerceIn(0, size - 1)
+        held = false
+        dragging = false
+        dead = false
+        pulling = false
+        caught = false
+        heldTick = -1
+        samples.clear()
+        qOn = false
+        qx = 0f
+        qv = 0f
+        raised = -1
+        dropping = false
+        Rz.set(0f)
+        ghost = 0f
+        deckIds = ids
+        out = List(size) { StripOut() }
+        nameAlpha = List(size) { mutableFloatStateOf(nameShown((it - startStrip).toFloat())) }
+        th = FloatArray(size)
+        pa = FloatArray(size) { Float.NaN }
+        fx = FloatArray(size)
+        seenBefore = BooleanArray(size) { true }
+        quiet = true
+        lastUp = startStrip
+        restAt = startStrip
+        drawnP = startStrip.toFloat()
+        top = startStrip
+        dest = startStrip
+        near = max(0, startStrip - FanDims.UNDER_SEEN)..min(size - 1, startStrip + FanDims.OVER_SEEN)
+        M.set(startStrip.toFloat())
+        deckVersion++
         layout()
     }
 
     /** The strip [i] lifts out of the deck (or at once, [now]) for the full preview, or drops back into its slot. */
     fun raise(on: Boolean, i: Int = raised, now: Boolean = false) {
-        if (i >= 0) raised = i
+        if (i in 0 until n) raised = i
         dropping = !on && !now && raised >= 0
         if (now) Rz.set(if (on) 1f else 0f)
         else if (on) Rz.to(1f, null, SP.spatial)
@@ -691,14 +864,14 @@ internal class FanEngine(val clock: MotionClock, start: Int = 0) {
 
     /** Where the upright strip's picture lies in the fan box (mockup px), as the corners' bounding box. */
     fun pictureBox(i: Int): Rect {
-        val m = out[i].m
+        val m = out.getOrNull(i)?.m ?: return Rect.Zero
         val pts = listOf(0f to 0f, FanDims.SW to 0f, 0f to FanDims.PIC_H, FanDims.SW to FanDims.PIC_H).map { M3.ap(m, it.first, it.second) }
         return Rect(pts.minOf { it.first }, pts.minOf { it.second }, pts.maxOf { it.first }, pts.maxOf { it.second })
     }
 
     /** The strip under the point (mockup px in the fan box), the topmost one there. */
     fun stripAt(x: Float, y: Float): Int {
-        for (i in n - 1 downTo 0) {
+        for (i in out.lastIndex downTo 0) {
             val o = out[i]
             if (!o.seen) continue
             val inv = M3.inv(o.m) ?: continue
@@ -879,7 +1052,7 @@ internal class FanEngine(val clock: MotionClock, start: Int = 0) {
 
     /** A tap on strip [i]: the upright one opens ([open]); one peeking out comes upright, the fan turning from its side. */
     fun tap(i: Int, open: (Int) -> Unit) {
-        if (i < 0) return
+        if (i !in 0 until n) return
         if (i == top && abs(M.x - i) < 0.05f) open(i)
         else if (i.toFloat() != end()) {
             tickEvery = 1

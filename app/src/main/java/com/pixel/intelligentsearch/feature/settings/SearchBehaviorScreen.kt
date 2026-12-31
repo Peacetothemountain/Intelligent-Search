@@ -12,9 +12,14 @@ import android.content.SharedPreferences
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,9 +76,6 @@ private val MORE_OPTIONS = setOf(
     "Timers and Stopwatches", "Next Alarm", "Media Controls", "Calendar Events", "Birthdays", "Show Clock"
 )
 
-/** The cards under More Options. */
-private const val MORE_CARDS = 4
-
 /** Search Behavior: the search bar, Discover, At a Glance and the keyboard, with the rest under More Options. */
 @Composable
 fun SearchBehaviorScreen(
@@ -88,6 +90,8 @@ internal fun SearchBehaviorScreen(
     onNavigate: (Route) -> Unit
 ) {
     val context = LocalContext.current
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
@@ -98,7 +102,7 @@ internal fun SearchBehaviorScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(16.dp),
             contentAlignment = androidx.compose.ui.Alignment.TopCenter
         ) {
@@ -161,7 +165,7 @@ internal fun SearchBehaviorScreen(
                 item {
                     SettingsRowToggle(
                         title = "Bottom Search Bar",
-                        subtitle = "Place the Search Bar at the Bottom of the Search Overlay Page.",
+                        subtitle = "Position the search bar at the bottom of the screen",
                         icon = Symbols.Outlined.VerticalAlignBottom,
                         isChecked = bottomSearch,
                         onCheckedChange = { bottomSearch = it },
@@ -173,7 +177,7 @@ internal fun SearchBehaviorScreen(
                         var bottomResult by rememberSetting(SettingsManager.BOTTOM_SEARCH_RESULT)
                         SettingsRowToggle(
                             title = "Bottom Search Results",
-                            subtitle = "With the Bottom Search Bar, List Results from the Bottom Up.",
+                            subtitle = "Order search results from bottom to top above the bar",
                             icon = Symbols.Outlined.AlignVerticalBottom,
                             isChecked = bottomResult,
                             onCheckedChange = { bottomResult = it },
@@ -195,18 +199,66 @@ internal fun SearchBehaviorScreen(
             // The rest wait under More Options. Settings search opens it when the setting it found is in there.
             val searchedFor = LocalHighlightedSetting.current
             var showMore by rememberSaveable { mutableStateOf(searchedFor in MORE_OPTIONS) }
+            var userExpandNonce by remember { mutableIntStateOf(0) }
+            var moreSectionTopPx by remember { mutableIntStateOf(0) }
             LaunchedEffect(searchedFor) { if (searchedFor in MORE_OPTIONS) showMore = true }
             val arrow = animateFloatAsState(if (showMore) 180f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "more_options")
             val animate by rememberAnimationsEnabled()
+            val topRevealMarginPx = with(density) { 8.dp.roundToPx() }
+            LaunchedEffect(userExpandNonce, showMore) {
+                if (userExpandNonce == 0 || !showMore) return@LaunchedEffect
+                // Wait one frame so AnimatedVisibility begins measuring the expanded block, then scroll in lockstep
+                // with expandVertically() so scrollState.maxValue grows continuously instead of clamping at frame 2.
+                withFrameNanos { }
+                val startY = scrollState.value.toFloat()
+                if (!animate) {
+                    withFrameNanos { }
+                    val target = (moreSectionTopPx - topRevealMarginPx).coerceIn(0, scrollState.maxValue)
+                    if (target > scrollState.value) scrollState.scrollTo(target)
+                    return@LaunchedEffect
+                }
+                val durationNanos = 440_000_000L
+                val settleCapNanos = 600_000_000L
+                scrollState.scroll {
+                    var startNanos = 0L
+                    var finished = false
+                    while (!finished) {
+                        withFrameNanos { now ->
+                            if (startNanos == 0L) startNanos = now
+                            val elapsed = now - startNanos
+                            val rawT = (elapsed.toFloat() / durationNanos.toFloat()).coerceIn(0f, 1f)
+                            val eased = FastOutSlowInEasing.transform(rawT)
+                            val goalY = (moreSectionTopPx - topRevealMarginPx).coerceAtLeast(0).toFloat()
+                            val desired = startY + (goalY - startY) * eased
+                            val maxReachable = scrollState.maxValue.toFloat()
+                            val target = desired.coerceAtMost(maxReachable)
+                            val delta = target - scrollState.value.toFloat()
+                            if (delta > 0.5f) {
+                                scrollBy(delta)
+                            }
+                            val reachedGoal = scrollState.value.toFloat() >= goalY - 1f
+                            finished = (rawT >= 1f && (reachedGoal || elapsed >= settleCapNanos)) || goalY <= startY
+                        }
+                    }
+                }
+            }
             // One item of the page, so the space above the rows opens and closes with them.
-            Column {
+            Column(
+                modifier = Modifier.onGloballyPositioned { coords ->
+                    moreSectionTopPx = coords.positionInParent().y.roundToInt()
+                }
+            ) {
                 SegmentedSettingsCard(Modifier.semantics { stateDescription = if (showMore) "Expanded" else "Collapsed" }) {
                     item {
                         SettingsRow(
                             title = "More Options",
-                            subtitle = "Clipboard, Quick App Panel, Navigation, Voice and At a Glance.",
+                            subtitle = "Clipboard, Quick App Panel, navigation, voice, and At a Glance",
                             icon = Symbols.Outlined.Tune,
-                            onClick = { showMore = !showMore },
+                            onClick = {
+                                val opening = !showMore
+                                showMore = opening
+                                if (opening) userExpandNonce++
+                            },
                             showDivider = false,
                             trailingIcon = Symbols.Filled.ExpandMore,
                             trailingIconTurn = { arrow.value }
@@ -218,21 +270,13 @@ internal fun SearchBehaviorScreen(
                     enter = ExpressiveMotionTokens.Reveal.blockEnter,
                     exit = ExpressiveMotionTokens.Reveal.blockExit
                 ) {
-                    // A card a frame, so opening never builds all of them in the frame of the tap.
-                    val built = remember { mutableIntStateOf(if (animate) 1 else MORE_CARDS) }
-                    LaunchedEffect(Unit) {
-                        while (built.intValue < MORE_CARDS) {
-                            withFrameNanos { }
-                            built.intValue++
-                        }
-                    }
                     Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         SettingsSectionHeader("Suggestions")
                         SegmentedSettingsCard {
                             item {
                                 SettingsRowToggle(
                                     title = "Smart Clipboard Suggestions",
-                                    subtitle = "Suggests Actions for What You Copy: Open a Link, Call a Number, Search Text or Search an Image with Lens.",
+                                    subtitle = "Offer quick actions for copied links, numbers, text, and images",
                                     icon = Symbols.Outlined.ContentPaste,
                                     isChecked = smartClipboard,
                                     onCheckedChange = {
@@ -248,7 +292,7 @@ internal fun SearchBehaviorScreen(
                             item {
                                 SettingsRow(
                                     title = "Quick App Panel",
-                                    subtitle = "Choose Its Apps, Let It Follow What You Use and Set How Many Show.",
+                                    subtitle = "Choose pinned apps, automatic suggestions, and panel size",
                                     icon = Symbols.Outlined.ViewCompact,
                                     onClick = { onNavigate(Route.AppSearch) },
                                     showDivider = false
@@ -263,7 +307,7 @@ internal fun SearchBehaviorScreen(
                                     }
                                     SettingsRowToggle(
                                         title = "Recall Dismissed Notifications",
-                                        subtitle = "Keep Dismissed Notifications Searchable in Memory for 24 Hours.",
+                                        subtitle = "Keep dismissed notifications searchable for 24 hours",
                                         icon = Symbols.Outlined.History,
                                         isChecked = recallDismissed,
                                         onCheckedChange = { recallDismissed = it },
@@ -273,41 +317,39 @@ internal fun SearchBehaviorScreen(
                             }
                         }
 
-                        if (built.intValue > 1) {
-                            SettingsSectionHeader("Overlay and Navigation")
-                            SegmentedSettingsCard {
-                                item {
-                                    var enableSearchOverlay by rememberSetting(SettingsManager.SEARCH_OVERLAY_ENABLED) {
-                                        updateWidgets(context)
-                                        if (!prefs[SettingsManager.SEARCH_OVERLAY_ENABLED]) {
-                                            com.pixel.intelligentsearch.core.system.OverlayDismissal.request()
-                                        }
+                        SettingsSectionHeader("Overlay and Navigation")
+                        SegmentedSettingsCard {
+                            item {
+                                var enableSearchOverlay by rememberSetting(SettingsManager.SEARCH_OVERLAY_ENABLED) {
+                                    updateWidgets(context)
+                                    if (!prefs[SettingsManager.SEARCH_OVERLAY_ENABLED]) {
+                                        com.pixel.intelligentsearch.core.system.OverlayDismissal.request()
                                     }
-                                    SettingsRowToggle(
-                                        title = "Enable Search Overlay Page",
-                                        subtitle = "When Off, the Search Bar Widget Opens the Google App's Search Instead.",
-                                        icon = Symbols.Outlined.Layers,
-                                        isChecked = enableSearchOverlay,
-                                        onCheckedChange = { enableSearchOverlay = it },
-                                        showDivider = false
-                                    )
                                 }
-                                item {
-                                    var settingsBackToSearchOverlay by rememberSetting(SettingsManager.BACK_TO_SEARCH_OVERLAY) {}
-                                    SettingsRowToggle(
-                                        title = "Back Swipe to Enter Search Overlay Page",
-                                        subtitle = "Swipe Back from Settings to Return to Search.",
-                                        icon = Symbols.AutoMirrored.Outlined.ArrowBack,
-                                        isChecked = settingsBackToSearchOverlay,
-                                        onCheckedChange = { settingsBackToSearchOverlay = it },
-                                        showDivider = false
-                                    )
-                                }
+                                SettingsRowToggle(
+                                    title = "Enable Search Overlay Page",
+                                    subtitle = "When off, tapping the search bar widget opens Google Search instead",
+                                    icon = Symbols.Outlined.Layers,
+                                    isChecked = enableSearchOverlay,
+                                    onCheckedChange = { enableSearchOverlay = it },
+                                    showDivider = false
+                                )
+                            }
+                            item {
+                                var settingsBackToSearchOverlay by rememberSetting(SettingsManager.BACK_TO_SEARCH_OVERLAY) {}
+                                SettingsRowToggle(
+                                    title = "Back Swipe to Enter Search Overlay Page",
+                                    subtitle = "Return to search when swiping back from Settings",
+                                    icon = Symbols.AutoMirrored.Outlined.ArrowBack,
+                                    isChecked = settingsBackToSearchOverlay,
+                                    onCheckedChange = { settingsBackToSearchOverlay = it },
+                                    showDivider = false
+                                )
                             }
                         }
 
-                        if (built.intValue > 2) KeyboardSettingsCard(SettingsPart.MORE)
-                        if (built.intValue > 3) AtAGlanceSettingsCard(SettingsPart.MORE)
+                        KeyboardSettingsCard(SettingsPart.MORE)
+                        AtAGlanceSettingsCard(SettingsPart.MORE)
                     }
                 }
             }

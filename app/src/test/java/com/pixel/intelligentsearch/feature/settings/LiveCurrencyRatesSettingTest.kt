@@ -78,7 +78,7 @@ class LiveCurrencyRatesSettingTest {
     fun theRowIsShownOnlyWhileTheCalculatorIsOn() {
         compose.setContent { IntelligentSearchTheme(darkTheme = false) { SearchSourcesScreen({}, {}) } }
         compose.onNodeWithText("Live Currency Rates").assertExists()
-        compose.onNodeWithText("Update Currency Rates Daily from the European Central Bank.").assertExists()
+        compose.onNodeWithText("Refresh exchange rates daily from the European Central Bank").assertExists()
 
         tap("Calculator")
         assertEquals(false, prefs[SettingsManager.SEARCH_CALCULATOR])

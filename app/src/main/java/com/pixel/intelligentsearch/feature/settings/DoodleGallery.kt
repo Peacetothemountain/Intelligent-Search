@@ -105,9 +105,9 @@ internal fun DoodleGalleryDialog(previewing: Occasion?, onPreview: (Occasion?) -
 }
 
 /**
- * Every doodle, each playing around the G as it does on the widget. The doodle picked plays large at the top, with
- * when it next shows and where; from there it can be shown on the widgets (whatever the date) or tapped as the
- * widget's would be. While the widgets are previewing, they follow whichever doodle is picked.
+ * Every 2027 holiday doodle, each playing around the G as it does on the widget. The doodle picked plays large at the
+ * top, with when it next shows and where; from there it can be shown on the widgets (whatever the date) or tapped as
+ * the widget's would be. While the widgets are previewing, they follow whichever doodle is picked.
  *
  * Doodles can be searched (by name, group or country), filtered by group or to the ones coming up here, stepped
  * through, shuffled, or found by date with the calendar, which picks the doodle that day gets on this phone.
@@ -197,7 +197,7 @@ internal fun DoodleGallery(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             SettingsTopBar(
-                "Doodle Gallery",
+                "2027 Doodle Gallery",
                 onBack = onClose,
                 backIcon = Symbols.Outlined.Close,
                 backDescription = "Close",
@@ -260,7 +260,7 @@ internal fun DoodleGallery(
                 state = queryState,
                 modifier = fieldModifier,
                 lineLimits = TextFieldLineLimits.SingleLine,
-                placeholder = { Text("Search Doodles, Groups or Countries") },
+                placeholder = { Text("Search 2027 Doodles, Groups or Countries") },
                 leadingIcon = { Icon(Symbols.Outlined.Search, contentDescription = null) },
                 trailingIcon = if (query.isNotEmpty()) {
                     { IconButton(onClick = { queryState.clearText() }) { Icon(Symbols.Outlined.Close, contentDescription = "Clear Search") } }

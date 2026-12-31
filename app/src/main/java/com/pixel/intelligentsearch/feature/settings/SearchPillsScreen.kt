@@ -392,8 +392,8 @@ fun SearchPillsScreen(
                             SettingsAppRow(
                                 title = appItem.label,
                                 subtitle = when {
-                                    isAlreadyAdded -> "Already Added."
-                                    com.pixel.intelligentsearch.core.bangs.AiAssistants.forPackage(packageName) != null -> "AI Assistant. Its Pill Asks It Your Search."
+                                    isAlreadyAdded -> "Already added"
+                                    com.pixel.intelligentsearch.core.bangs.AiAssistants.forPackage(packageName) != null -> "AI assistant — sends your search directly"
                                     // An app without a label of its own is already titled by its package name.
                                     appItem.label == packageName -> ""
                                     else -> packageName.breakableAtDots()
@@ -496,7 +496,7 @@ fun SearchPillsScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    "Tap + to Add Apps to Profile $activeProfile. Changes Apply Right Away.",
+                                    "Tap + to add apps to Profile $activeProfile. Changes apply immediately.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,

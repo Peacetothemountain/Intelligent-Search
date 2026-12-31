@@ -534,6 +534,337 @@ private val shore: Svg.() -> Unit = {
     fill(Svg.d("M296 806A36 22 0 0 1 364 806Z"), Svg.c(0xFF7A59))
 }
 
+/* ── Expanded Seasonal (14) ── */
+
+private val glacier: Svg.() -> Unit = {
+    val r = Svg.rng(101)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xC8E8FA), Svg.st(0.5f, 0xE6F6FF), Svg.st(1f, 0x8FC7EA)))
+    fill(Svg.circle(330f, 170f, 150f), Svg.radial(Svg.st(0f, 0xFFFFFF, 0.85f), Svg.st(1f, 0xFFFFFF, 0f)))
+    fill(Svg.circle(330f, 170f, 38f), Svg.c(0xFFFFFF))
+    fill(Svg.d("M-20 560L128 330L270 540L390 360L470 560L470 1010L-20 1010Z"), Svg.c(0xA9D6F2))
+    fill(Svg.d("M-20 620L128 330L170 620Z"), Svg.c(0xE8F8FF), opacity = 0.78f)
+    fill(Svg.d("M270 620L390 360L420 620Z"), Svg.c(0xF2FBFF), opacity = 0.72f)
+    fill(Svg.band(Svg.ridge(640f, 36f, 8, r, 70f, 0.38f)), Svg.c(0x7CBCE4))
+    fill(Svg.band(Svg.ridge(770f, 28f, 7, r)), Svg.c(0x5DA4D4))
+    fill(Svg.band(Svg.ridge(890f, 22f, 6, r)), Svg.c(0x4188BE))
+}
+
+private val hearth: Svg.() -> Unit = {
+    val r = Svg.rng(102)
+    val sh = Svg.shadow(-8f, 14f, 0.42f, 0x0A0302)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0x160906), Svg.st(0.55f, 0x3A160B), Svg.st(1f, 0x1A0B07)))
+    fill(Svg.circle(224f, 360f, 280f), Svg.radial(Svg.st(0f, 0xFF9F4A, 0.65f), Svg.st(0.5f, 0xD95922, 0.25f), Svg.st(1f, 0xD95922, 0f)))
+    fill(Svg.circle(224f, 360f, 88f), Svg.radial(Svg.st(0f, 0xFFF0C2), Svg.st(0.65f, 0xFF9D47), Svg.st(1f, 0xD4521E)))
+    fill(Svg.band(Svg.wave(520f, 36f, 160f, 0.8f, 24, 10f)), Svg.c(0x522010), shadow = sh)
+    fill(Svg.band(Svg.wave(660f, 30f, 190f, 2.3f, 24, 8f)), Svg.c(0x38150A), shadow = sh)
+    fill(Svg.band(Svg.wave(810f, 24f, 210f, 4.1f, 24, 6f)), Svg.c(0x240D07), shadow = sh)
+    stars(r, 34, 440f, 0xFFD99E)
+}
+
+private val solstice: Svg.() -> Unit = {
+    val r = Svg.rng(103)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0x070B22), Svg.st(0.55f, 0x15204D), Svg.st(1f, 0x0E1536)))
+    stars(r, 120, 620f, 0xDCE6FF)
+    fill(Svg.circle(224f, 230f, 170f), Svg.radial(Svg.st(0f, 0xA8BEFF, 0.36f), Svg.st(1f, 0xA8BEFF, 0f)))
+    fill(Svg.circle(224f, 230f, 52f), Svg.lin(Svg.st(0f, 0xFFFFFF), Svg.st(1f, 0xCBD8FF)))
+    fill(Svg.band(Svg.ridge(660f, 54f, 9, r, 110f, 0.72f)), Svg.c(0x233168))
+    fill(Svg.band(Svg.ridge(770f, 34f, 8, r, 60f, 0.28f)), Svg.c(0x182352))
+    fill(Svg.band(Svg.ridge(880f, 24f, 7, r)), Svg.c(0x0E163B))
+}
+
+private val evergreen: Svg.() -> Unit = {
+    val r = Svg.rng(104)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0x173A32), Svg.st(0.5f, 0x245649), Svg.st(1f, 0x0D241E)))
+    fill(Svg.circle(320f, 190f, 160f), Svg.radial(Svg.st(0f, 0xD8F5EA, 0.35f), Svg.st(1f, 0xD8F5EA, 0f)))
+    stars(r, 55, 760f, 0xE6FBF3)
+    fun pineRow(y: Float, n: Int, s: Float, col: Int) {
+        for (i in 0 until n) {
+            val x = -12f + (Svg.W + 24f) * (i + r() * 0.65f) / n
+            fill(Svg.pine(x, y + r() * 14f, s * (0.8f + r() * 0.4f)), Svg.c(col))
+        }
+    }
+    fill(Svg.band(Svg.ridge(540f, 34f, 8, r, 70f, 0.35f)), Svg.c(0x275B4D))
+    pineRow(640f, 9, 84f, 0x1B463A)
+    fill(Svg.band(Svg.ridge(710f, 22f, 7, r)), Svg.c(0x163A30))
+    pineRow(800f, 7, 118f, 0x102E26)
+    fill(Svg.band(Svg.ridge(870f, 18f, 6, r)), Svg.c(0x0C231D))
+    pineRow(950f, 5, 155f, 0x081914)
+}
+
+private val blossom: Svg.() -> Unit = {
+    val r = Svg.rng(105)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xFFE8F0), Svg.st(0.5f, 0xFBD0E0), Svg.st(1f, 0xF4B4CC)))
+    fill(Svg.circle(120f, 190f, 170f), Svg.radial(Svg.st(0f, 0xFFFDF8, 0.85f), Svg.st(1f, 0xFFFDF8, 0f)))
+    fill(Svg.circle(120f, 190f, 44f), Svg.c(0xFFFDF9))
+    fill(Svg.band(Svg.wave(560f, 38f, 170f, 0.4f, 24, 10f)), Svg.c(0xF5B5CB))
+    fill(Svg.band(Svg.wave(700f, 32f, 195f, 2.0f, 24, 8f)), Svg.c(0xEC99B8))
+    fill(Svg.band(Svg.wave(840f, 26f, 220f, 3.8f, 24, 6f)), Svg.c(0xDF7CA3))
+    repeat(28) {
+        val px = r() * Svg.W
+        val py = 120f + r() * 640f
+        val pr = 3.5f + r() * 5.5f
+        turned(r() * 180f, px, py) {
+            fill(Svg.rect(px - pr, py - pr * 0.55f, pr * 2f, pr * 1.1f, pr * 0.55f), Svg.c(if (it % 2 == 0) 0xFFFFFF else 0xFFE0EC), opacity = 0.82f)
+        }
+    }
+}
+
+private val dewdrop: Svg.() -> Unit = {
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xD2F4EA), Svg.st(0.5f, 0x9ADBC9), Svg.st(1f, 0x67BEA8)))
+    fill(Svg.circle(100f, 210f, 180f), Svg.c(0xF4FFF9), opacity = 0.65f, blur = 44f)
+    fill(Svg.circle(370f, 430f, 190f), Svg.c(0x5BD4B8), opacity = 0.55f, blur = 48f)
+    fill(Svg.circle(140f, 760f, 200f), Svg.c(0x88E8D8), opacity = 0.55f, blur = 48f)
+    fun drop(cx: Float, cy: Float, rad: Float) {
+        fill(Svg.circle(cx, cy, rad), Svg.radial(Svg.st(0f, 0xFFFFFF, 0.7f), Svg.st(0.75f, 0xB8F5E4, 0.28f), Svg.st(1f, 0xFFFFFF, 0.65f), cx = 0.35f, cy = 0.3f, r = 0.75f))
+        fill(Svg.circle(cx - rad * 0.3f, cy - rad * 0.32f, rad * 0.14f), Svg.c(0xFFFFFF), opacity = 0.85f)
+    }
+    drop(310f, 230f, 68f); drop(125f, 360f, 48f); drop(340f, 590f, 54f); drop(130f, 720f, 38f)
+    ribbons(470f, 0xFFFFFF, 26f, 0.26f, 1.1f, 36f, 180f, 12f, 5f)
+}
+
+private val clover: Svg.() -> Unit = {
+    val r = Svg.rng(107)
+    val sh = Svg.shadow(6f, 12f, 0.12f, 0x164A2B)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xDDF7DF), Svg.st(0.45f, 0xB8EBC0), Svg.st(1f, 0x76C988)))
+    fill(Svg.cloud(240f, 180f, 58f), Svg.c(0xFFFFFF), opacity = 0.92f, shadow = sh)
+    fill(Svg.cloud(50f, 310f, 48f), Svg.c(0xFFFFFF), opacity = 0.88f, shadow = sh)
+    fill(Svg.band(Svg.wave(500f, 44f, 180f, 0.3f, 24, 12f)), Svg.c(0x88D494))
+    fill(Svg.band(Svg.wave(630f, 36f, 200f, 2.1f, 24, 10f)), Svg.c(0x5BBE71))
+    fill(Svg.band(Svg.wave(770f, 30f, 210f, 3.7f, 24, 8f)), Svg.c(0x3AA156))
+    fill(Svg.band(Svg.wave(895f, 22f, 230f, 5.2f, 24, 6f)), Svg.c(0x277E41))
+    repeat(6) {
+        val x = 40f + r() * 370f
+        val y = 660f + r() * 140f
+        tree(x, y, 42f + r() * 24f, 0x4CC06A, 0x2F8C4A, 0x4D3624)
+    }
+}
+
+private val lilac: Svg.() -> Unit = {
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xEFE6FF), Svg.st(0.5f, 0xD4C0F7), Svg.st(1f, 0xB195EB)))
+    fill(Svg.circle(340f, 190f, 200f), Svg.c(0xFFF2FA), opacity = 0.78f, blur = 48f)
+    fill(Svg.circle(90f, 480f, 210f), Svg.c(0xA685ED), opacity = 0.55f, blur = 50f)
+    fill(Svg.circle(360f, 800f, 210f), Svg.c(0x8B6CD9), opacity = 0.55f, blur = 50f)
+    ribbons(290f, 0xFFFFFF, 34f, 0.32f, 0.6f, 46f, 190f, 14f, 5f)
+    ribbons(540f, 0xF5ECFF, 44f, 0.28f, 2.4f, 46f, 190f, 14f, 5f)
+    ribbons(780f, 0xFFFFFF, 26f, 0.24f, 4.3f, 46f, 190f, 14f, 5f)
+}
+
+private val citrus: Svg.() -> Unit = {
+    val sh = Svg.shadow(10f, 14f, 0.18f, 0x8F4008)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xFFF4B8), Svg.st(0.55f, 0xFFDC73), Svg.st(1f, 0xFFAE42)))
+    fill(Svg.circle(365f, 175f, 155f), Svg.c(0xFF8C24), shadow = sh)
+    fill(Svg.circle(365f, 175f, 118f), Svg.c(0xFFE066))
+    fill(Svg.circle(365f, 175f, 76f), Svg.c(0xFFF6CC))
+    fill(Svg.circle(75f, 420f, 128f), Svg.c(0xFFAA2C), shadow = sh)
+    fill(Svg.circle(75f, 420f, 86f), Svg.c(0xFFF099))
+    fill(Svg.band(Svg.wave(690f, 34f, 180f, 1.1f, 24, 10f)), Svg.c(0xFF9C2E), shadow = sh)
+    fill(Svg.band(Svg.wave(830f, 26f, 200f, 3.0f, 24, 8f)), Svg.c(0xF07B1E))
+}
+
+private val reef: Svg.() -> Unit = {
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0x16A5B8), Svg.st(0.45f, 0x0E7488), Svg.st(1f, 0x074152)))
+    fill(Svg.circle(120f, 150f, 200f), Svg.c(0x66F5E8), opacity = 0.65f, blur = 48f)
+    fill(Svg.circle(370f, 340f, 180f), Svg.c(0x28D4DC), opacity = 0.6f, blur = 48f)
+    ribbons(260f, 0xC8FFF8, 32f, 0.30f, 0.5f, 42f, 165f, 14f, 5f)
+    ribbons(440f, 0x8EF2EC, 38f, 0.24f, 2.2f, 42f, 165f, 14f, 5f)
+    fill(Svg.band(Svg.wave(710f, 32f, 175f, 0.9f, 24, 12f)), Svg.c(0x0B5668))
+    fill(Svg.band(Svg.wave(830f, 26f, 195f, 2.8f, 24, 8f)), Svg.c(0xFF7B63), opacity = 0.32f)
+    fill(Svg.band(Svg.wave(870f, 22f, 210f, 4.0f, 24, 6f)), Svg.c(0x063240))
+}
+
+private val sunbeam: Svg.() -> Unit = {
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xFFE9C2), Svg.st(0.5f, 0xFFC57A), Svg.st(1f, 0xF59B4C)))
+    fill(Svg.circle(224f, 250f, 260f), Svg.radial(Svg.st(0f, 0xFFFDF0, 0.92f), Svg.st(0.55f, 0xFFE19C, 0.45f), Svg.st(1f, 0xFFE19C, 0f)))
+    fill(Svg.circle(224f, 250f, 64f), Svg.c(0xFFFDF2))
+    val sh = Svg.shadow(-6f, 12f, 0.14f, 0x8A3E0A)
+    fill(Svg.band(Svg.wave(550f, 40f, 210f, 0.5f, 24, 10f)), Svg.c(0xFAB366), shadow = sh)
+    fill(Svg.band(Svg.wave(690f, 34f, 230f, 2.2f, 24, 8f)), Svg.c(0xEE9648), shadow = sh)
+    fill(Svg.band(Svg.wave(835f, 26f, 240f, 3.9f, 24, 6f)), Svg.c(0xDB7B32), shadow = sh)
+}
+
+private val amber: Svg.() -> Unit = {
+    val sh = Svg.shadow(-8f, 14f, 0.35f, 0x1A0B02)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0x2E1807), Svg.st(0.45f, 0x6B3810), Svg.st(1f, 0x241205)))
+    fill(Svg.circle(310f, 260f, 240f), Svg.radial(Svg.st(0f, 0xFFD06A, 0.72f), Svg.st(0.55f, 0xE58E22, 0.25f), Svg.st(1f, 0xE58E22, 0f)))
+    fill(Svg.circle(310f, 260f, 54f), Svg.c(0xFFE7A8))
+    fill(Svg.band(Svg.wave(490f, 44f, 180f, 0.4f, 24, 12f)), Svg.c(0x8C4C16), shadow = sh)
+    fill(Svg.band(Svg.wave(625f, 38f, 195f, 2.0f, 24, 10f)), Svg.c(0x63330D), shadow = sh)
+    fill(Svg.band(Svg.wave(760f, 32f, 210f, 3.6f, 24, 8f)), Svg.c(0x422008), shadow = sh)
+    fill(Svg.band(Svg.wave(885f, 24f, 225f, 5.1f, 24, 6f)), Svg.c(0x281304), shadow = sh)
+}
+
+private val cider: Svg.() -> Unit = {
+    val r = Svg.rng(113)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0x230D09), Svg.st(0.5f, 0x4E1E14), Svg.st(1f, 0x260F0A)))
+    fill(Svg.circle(130f, 240f, 210f), Svg.radial(Svg.st(0f, 0xF08754, 0.52f), Svg.st(1f, 0xF08754, 0f)))
+    stars(r, 36, 480f, 0xFFD2A6)
+    fill(Svg.band(Svg.ridge(540f, 46f, 8, r, 95f, 0.65f)), Svg.c(0x692A1B))
+    fill(Svg.band(Svg.ridge(670f, 34f, 7, r, 60f, 0.3f)), Svg.c(0x4C1D13))
+    fill(Svg.band(Svg.ridge(790f, 26f, 7, r)), Svg.c(0x36140D))
+    fill(Svg.band(Svg.ridge(900f, 18f, 6, r)), Svg.c(0x240C08))
+}
+
+private val birch: Svg.() -> Unit = {
+    val r = Svg.rng(114)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xF8F3E8), Svg.st(0.55f, 0xEDE3CF), Svg.st(1f, 0xDFCFAF)))
+    fill(Svg.circle(320f, 200f, 180f), Svg.radial(Svg.st(0f, 0xFFFDF6, 0.9f), Svg.st(1f, 0xFFFDF6, 0f)))
+    val trunks = floatArrayOf(58f, 26f, 162f, 20f, 286f, 24f, 388f, 28f)
+    for (k in trunks.indices step 2) {
+        val tx = trunks[k]
+        val tw = trunks[k + 1]
+        fill(Svg.rect(tx, 0f, tw, Svg.H), Svg.lin(Svg.st(0f, 0xFFFDF9), Svg.st(1f, 0xE2D8C7), x2 = 1f, y2 = 0f))
+        repeat(9) { j ->
+            val by = 70f + j * 96f + r() * 35f
+            fill(Svg.rect(tx + tw * 0.2f, by, tw * 0.55f, 3f, 1.5f), Svg.c(0x8C7D68), opacity = 0.45f)
+        }
+    }
+    fill(Svg.band(Svg.wave(760f, 28f, 190f, 1.4f, 24, 8f)), Svg.c(0xDEC382), opacity = 0.72f)
+    fill(Svg.band(Svg.wave(865f, 22f, 210f, 3.2f, 24, 6f)), Svg.c(0xC9A85E), opacity = 0.75f)
+}
+
+/* ── New Editorial (14) ── */
+
+private val prism: Svg.() -> Unit = {
+    val sh = Svg.shadow(10f, 16f, 0.24f, 0x0C1A52)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0x2039B8), Svg.st(0.55f, 0x355DF0), Svg.st(1f, 0x1A2E8C)))
+    turned(-22f, 224f, 498f) {
+        fill(Svg.rect(-120f, 140f, 680f, 150f, 36f), Svg.lin(Svg.st(0f, 0x45D9F8), Svg.st(1f, 0x2A78F5), x2 = 1f, y2 = 0f), shadow = sh)
+        fill(Svg.rect(-80f, 340f, 680f, 130f, 36f), Svg.lin(Svg.st(0f, 0xA86BFF), Svg.st(1f, 0x5248E8), x2 = 1f, y2 = 0f), shadow = sh)
+        fill(Svg.rect(-100f, 540f, 680f, 120f, 36f), Svg.lin(Svg.st(0f, 0xFF9F6E), Svg.st(1f, 0xE65C7A), x2 = 1f, y2 = 0f), shadow = sh)
+    }
+    fill(Svg.rect(0f, 660f, Svg.W, 337f), Svg.lin(Svg.st(0f, 0x18287A, 0f), Svg.st(1f, 0x121F61, 0.65f)))
+}
+
+private val opal: Svg.() -> Unit = {
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xEFF4FA), Svg.st(0.5f, 0xE4ECF7), Svg.st(1f, 0xD8E2F0)))
+    fill(Svg.circle(90f, 210f, 200f), Svg.c(0xB8F0EC), opacity = 0.72f, blur = 52f)
+    fill(Svg.circle(360f, 290f, 200f), Svg.c(0xFFD6E6), opacity = 0.74f, blur = 52f)
+    fill(Svg.circle(130f, 640f, 210f), Svg.c(0xD4D2FF), opacity = 0.68f, blur = 52f)
+    fill(Svg.circle(350f, 840f, 200f), Svg.c(0xFFF0D4), opacity = 0.72f, blur = 52f)
+    ribbons(360f, 0xFFFFFF, 40f, 0.42f, 0.8f, 44f, 185f, 14f, 5f)
+    ribbons(650f, 0xFFFFFF, 34f, 0.34f, 2.9f, 44f, 185f, 14f, 5f)
+}
+
+private val alabaster: Svg.() -> Unit = {
+    val sh = Svg.shadow(8f, 14f, 0.14f, 0x6B6254)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xFBF8F3), Svg.st(1f, 0xEAE3D7)))
+    fill(Svg.rect(58f, 170f, 332f, 460f, 166f), Svg.c(0xF4EFE6), shadow = sh)
+    fill(Svg.rect(112f, 240f, 224f, 350f, 112f), Svg.c(0xEFE8DC), shadow = sh)
+    fill(Svg.circle(224f, 352f, 52f), Svg.c(0xFFFDF9), shadow = sh)
+    fill(Svg.rect(0f, 620f, Svg.W, 377f), Svg.lin(Svg.st(0f, 0xE6DED0), Svg.st(1f, 0xDDD3C3)), shadow = sh)
+}
+
+private val matcha: Svg.() -> Unit = {
+    val sh = Svg.shadow(-6f, 12f, 0.14f, 0x264A20)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xEBF5E4), Svg.st(0.5f, 0xD4E8C6), Svg.st(1f, 0xB3D4A0)))
+    fill(Svg.circle(316f, 210f, 150f), Svg.radial(Svg.st(0f, 0xFFFDF5, 0.9f), Svg.st(1f, 0xFFFDF5, 0f)))
+    fill(Svg.circle(316f, 210f, 46f), Svg.c(0xFFFDF6))
+    fill(Svg.band(Svg.wave(470f, 40f, 195f, 0.6f, 24, 10f)), Svg.c(0xC2DCAC), shadow = sh)
+    fill(Svg.band(Svg.wave(610f, 36f, 210f, 2.4f, 24, 8f)), Svg.c(0x9EC486), shadow = sh)
+    fill(Svg.band(Svg.wave(755f, 30f, 225f, 4.1f, 24, 6f)), Svg.c(0x7DA866), shadow = sh)
+    fill(Svg.band(Svg.wave(885f, 22f, 240f, 5.4f, 24, 5f)), Svg.c(0x5E8A4B), shadow = sh)
+}
+
+private val quartz: Svg.() -> Unit = {
+    val sh = Svg.shadow(8f, 14f, 0.14f, 0x7A3D4D)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xFCEBF0), Svg.st(0.55f, 0xF3D0DA), Svg.st(1f, 0xE5B2C2)))
+    fill(Svg.d("M-20 340L190 120L468 380L250 620Z"), Svg.lin(Svg.st(0f, 0xFFF7FA), Svg.st(1f, 0xF4CBD7)), shadow = sh)
+    fill(Svg.d("M180 280L468 180L468 680L220 740Z"), Svg.lin(Svg.st(0f, 0xFBE4EC), Svg.st(1f, 0xE8B5C4)), opacity = 0.85f, shadow = sh)
+    fill(Svg.d("M-20 560L260 480L468 760L468 1010L-20 1010Z"), Svg.lin(Svg.st(0f, 0xEBBAC8), Svg.st(1f, 0xD898AC)), shadow = sh)
+}
+
+private val obsidian: Svg.() -> Unit = {
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0x07080C), Svg.st(0.5f, 0x12151E), Svg.st(1f, 0x06070A)))
+    fill(Svg.d("M-20 220L270 90L468 420L190 640Z"), Svg.lin(Svg.st(0f, 0x1E2333), Svg.st(1f, 0x0C0E14)))
+    stroke(Svg.d("M270 90L468 420"), Svg.c(0x9FB2DC), 2.4f, opacity = 0.55f)
+    fill(Svg.d("M-20 580L240 420L468 640L468 1010L-20 1010Z"), Svg.lin(Svg.st(0f, 0x161A26), Svg.st(1f, 0x080A0F)))
+    stroke(Svg.d("M-20 580L240 420L468 640"), Svg.c(0x7C8EB8), 1.8f, opacity = 0.45f)
+}
+
+private val velvet: Svg.() -> Unit = {
+    val sh = Svg.shadow(-8f, 16f, 0.36f, 0x0E0412)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0x1B0A22), Svg.st(0.5f, 0x3A1647), Svg.st(1f, 0x18081F)))
+    fill(Svg.circle(320f, 220f, 220f), Svg.radial(Svg.st(0f, 0xD45EC2, 0.42f), Svg.st(1f, 0xD45EC2, 0f)))
+    fill(Svg.band(Svg.wave(420f, 54f, 175f, 0.6f, 24, 14f)), Svg.c(0x4C1D5C), shadow = sh)
+    fill(Svg.band(Svg.wave(575f, 46f, 195f, 2.3f, 24, 12f)), Svg.c(0x381446), shadow = sh)
+    fill(Svg.band(Svg.wave(735f, 38f, 215f, 4.0f, 24, 10f)), Svg.c(0x280D33), shadow = sh)
+    fill(Svg.band(Svg.wave(880f, 28f, 230f, 5.5f, 24, 8f)), Svg.c(0x1A0822), shadow = sh)
+}
+
+private val indigo: Svg.() -> Unit = {
+    val r = Svg.rng(122)
+    val sh = Svg.shadow(-6f, 12f, 0.32f, 0x060A24)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0x0B1130), Svg.st(0.5f, 0x1B296E), Svg.st(1f, 0x0E153D)))
+    stars(r, 75, 480f, 0xD4DEFF)
+    fill(Svg.circle(130f, 230f, 180f), Svg.radial(Svg.st(0f, 0x5C7CF5, 0.42f), Svg.st(1f, 0x5C7CF5, 0f)))
+    fill(Svg.band(Svg.wave(510f, 36f, 150f, 0.2f, 24, 10f)), Svg.c(0x24388C), shadow = sh)
+    fill(Svg.band(Svg.wave(635f, 32f, 165f, 1.8f, 24, 8f)), Svg.c(0x1B2B70), shadow = sh)
+    fill(Svg.band(Svg.wave(765f, 28f, 180f, 3.4f, 24, 7f)), Svg.c(0x132057), shadow = sh)
+    fill(Svg.band(Svg.wave(890f, 22f, 195f, 4.9f, 24, 6f)), Svg.c(0x0C153D), shadow = sh)
+}
+
+private val jade: Svg.() -> Unit = {
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0x0A2B24), Svg.st(0.5f, 0x145748), Svg.st(1f, 0x0B332A)))
+    fill(Svg.circle(100f, 220f, 190f), Svg.c(0x3EE0B2), opacity = 0.58f, blur = 50f)
+    fill(Svg.circle(360f, 460f, 200f), Svg.c(0x22B592), opacity = 0.55f, blur = 52f)
+    fill(Svg.circle(130f, 820f, 200f), Svg.c(0x188C74), opacity = 0.55f, blur = 50f)
+    ribbons(300f, 0xC4FFF0, 36f, 0.24f, 0.7f, 48f, 180f, 14f, 5f)
+    ribbons(570f, 0x8EF2D8, 44f, 0.20f, 2.5f, 48f, 180f, 14f, 5f)
+    ribbons(810f, 0xC4FFF0, 26f, 0.20f, 4.3f, 48f, 180f, 14f, 5f)
+}
+
+private val cinder: Svg.() -> Unit = {
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0x171414), Svg.st(0.55f, 0x2E2624), Svg.st(1f, 0x1A1616)))
+    fill(Svg.circle(320f, 250f, 190f), Svg.c(0xE0845C), opacity = 0.45f, blur = 54f)
+    fill(Svg.circle(90f, 540f, 210f), Svg.c(0x8C7B76), opacity = 0.35f, blur = 54f)
+    fill(Svg.circle(340f, 800f, 190f), Svg.c(0xB85E3D), opacity = 0.38f, blur = 54f)
+    ribbons(330f, 0xFFD9C7, 36f, 0.18f, 1.0f, 52f, 195f, 16f, 4.5f)
+    ribbons(610f, 0xE6D8D3, 48f, 0.15f, 2.9f, 52f, 195f, 16f, 4.5f)
+}
+
+private val saffron: Svg.() -> Unit = {
+    val sh = Svg.shadow(10f, 16f, 0.22f, 0x4A2204)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xFFD95E), Svg.st(0.6f, 0xF5B532), Svg.st(1f, 0xE0921B)))
+    fill(Svg.rect(48f, 150f, 230f, 380f, 115f), Svg.c(0x3D1D08), shadow = sh)
+    fill(Svg.circle(330f, 350f, 110f), Svg.c(0xFFF3C4), shadow = sh)
+    fill(Svg.circle(164f, 280f, 54f), Svg.c(0xFFBD2E))
+    fill(Svg.band(Svg.wave(710f, 32f, 190f, 0.7f, 24, 10f)), Svg.c(0xC97614), shadow = sh)
+    fill(Svg.band(Svg.wave(845f, 24f, 210f, 2.6f, 24, 8f)), Svg.c(0x3D1D08), shadow = sh)
+}
+
+private val coral: Svg.() -> Unit = {
+    val sh = Svg.shadow(10f, 16f, 0.22f, 0x6B121C)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xFF6B5E), Svg.st(0.55f, 0xE8464C), Svg.st(1f, 0xC42B3A)))
+    fill(Svg.circle(340f, 210f, 145f), Svg.c(0xFFE6DC), shadow = sh)
+    fill(Svg.circle(96f, 380f, 120f), Svg.c(0xFF9E8A), shadow = sh)
+    turned(20f, 300f, 540f) { fill(Svg.rect(200f, 470f, 210f, 96f, 48f), Svg.c(0x8F1826), shadow = sh) }
+    fill(Svg.band(Svg.wave(740f, 34f, 185f, 1.3f, 24, 10f)), Svg.c(0xA61E2E), shadow = sh)
+    fill(Svg.band(Svg.wave(875f, 24f, 205f, 3.2f, 24, 6f)), Svg.c(0x781220))
+}
+
+private val terracotta: Svg.() -> Unit = {
+    val sh = Svg.shadow(-6f, 12f, 0.16f, 0x5E2819)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xF7E4DA), Svg.st(0.55f, 0xE8C0AE), Svg.st(1f, 0xD4937A)))
+    fill(Svg.circle(125f, 210f, 140f), Svg.radial(Svg.st(0f, 0xFFF7F0, 0.85f), Svg.st(1f, 0xFFF7F0, 0f)))
+    fill(Svg.circle(125f, 210f, 44f), Svg.c(0xFFF6EE))
+    fill(Svg.band(Svg.wave(470f, 42f, 195f, 0.4f, 24, 10f)), Svg.c(0xDF9E84), shadow = sh)
+    fill(Svg.band(Svg.wave(615f, 36f, 215f, 2.2f, 24, 8f)), Svg.c(0xC97A5E), shadow = sh)
+    fill(Svg.band(Svg.wave(760f, 30f, 225f, 3.9f, 24, 6f)), Svg.c(0xAD5E45), shadow = sh)
+    fill(Svg.band(Svg.wave(890f, 22f, 240f, 5.1f, 24, 5f)), Svg.c(0x8C4532), shadow = sh)
+}
+
+private val slate: Svg.() -> Unit = {
+    val r = Svg.rng(128)
+    val sh = Svg.shadow(-6f, 12f, 0.16f, 0x1D2838)
+    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xDAE2EC), Svg.st(0.5f, 0xB8C6D6), Svg.st(1f, 0x8E9FB3)))
+    fill(Svg.circle(310f, 200f, 145f), Svg.radial(Svg.st(0f, 0xF7FAFF, 0.8f), Svg.st(1f, 0xF7FAFF, 0f)))
+    fill(Svg.circle(310f, 200f, 36f), Svg.c(0xF5F8FC))
+    fill(Svg.band(Svg.ridge(510f, 38f, 8, r, 75f, 0.35f)), Svg.c(0x9EAEBF), shadow = sh)
+    fill(Svg.band(Svg.ridge(640f, 30f, 7, r, 50f, 0.7f)), Svg.c(0x7E90A6), shadow = sh)
+    fill(Svg.band(Svg.ridge(775f, 24f, 7, r)), Svg.c(0x63768C), shadow = sh)
+    fill(Svg.band(Svg.ridge(895f, 18f, 6, r)), Svg.c(0x4B5C70), shadow = sh)
+}
+
 private fun w(id: String, focus: Float, base: Int, seed: Int, scene: Svg.() -> Unit) =
     Wallpaper(id, focus, base or 0xFF000000.toInt(), seed or 0xFF000000.toInt()) { svg(scene) }
 
@@ -560,4 +891,34 @@ internal val MORE_WALLPAPERS: List<Wallpaper> = listOf(
     w("maple", 0.50f, 0xF0A868, 0xE6472E, maple),
     w("aurora", 0.56f, 0x0C2540, 0x39F0B0, aurora),
     w("shore", 0.56f, 0x7FD0E6, 0x2AA9C9, shore),
+    // Expanded Seasonal (14)
+    w("glacier", 0.56f, 0xB8E0F4, 0x4EA3D8, glacier),
+    w("hearth", 0.58f, 0x2A120B, 0xE87A3E, hearth),
+    w("solstice", 0.54f, 0x141B3D, 0x6E88E8, solstice),
+    w("evergreen", 0.52f, 0x12362C, 0x2E7D60, evergreen),
+    w("blossom", 0.54f, 0xFAD4E2, 0xE67CA0, blossom),
+    w("dewdrop", 0.52f, 0x9ED8C8, 0x39A88E, dewdrop),
+    w("clover", 0.56f, 0x7EC88B, 0x389E58, clover),
+    w("lilac", 0.54f, 0xCFC2F2, 0x8F70DE, lilac),
+    w("citrus", 0.54f, 0xFFE38A, 0xFF9124, citrus),
+    w("reef", 0.52f, 0x106B7D, 0x1FBFC0, reef),
+    w("sunbeam", 0.56f, 0xFFD094, 0xF09B2A, sunbeam),
+    w("amber", 0.56f, 0x4A260D, 0xDE8E22, amber),
+    w("cider", 0.56f, 0x38160E, 0xC85A32, cider),
+    w("birch", 0.52f, 0xEDE5D6, 0xC9A44E, birch),
+    // New Editorial (14)
+    w("prism", 0.52f, 0x2B4CD6, 0x4068F0, prism),
+    w("opal", 0.52f, 0xE6EAF2, 0x7BA6D6, opal),
+    w("alabaster", 0.54f, 0xEFEAE0, 0xBDB4A4, alabaster),
+    w("matcha", 0.54f, 0xB8D6A4, 0x629652, matcha),
+    w("quartz", 0.52f, 0xF2CED6, 0xD8889A, quartz),
+    w("obsidian", 0.54f, 0x10131A, 0x607094, obsidian),
+    w("velvet", 0.54f, 0x2B1133, 0xB64AA0, velvet),
+    w("indigo", 0.54f, 0x131D4A, 0x4B6AE8, indigo),
+    w("jade", 0.52f, 0x114539, 0x2FB590, jade),
+    w("cinder", 0.56f, 0x2B2423, 0xD4744E, cinder),
+    w("saffron", 0.52f, 0xF5C242, 0xE89B1E, saffron),
+    w("coral", 0.54f, 0xD93E48, 0xE8484E, coral),
+    w("terracotta", 0.54f, 0xD99A82, 0xC46B52, terracotta),
+    w("slate", 0.54f, 0x9EADBE, 0x5D6F85, slate),
 )

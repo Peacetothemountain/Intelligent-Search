@@ -164,21 +164,31 @@ internal fun SettingsSearchTopBar(
     val keyboardController = LocalSoftwareKeyboardController.current
     val animationsOn = com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled()
     var wasOpen by remember { mutableStateOf(open) }
+    var pendingFocus by remember { mutableStateOf(false) }
 
     LaunchedEffect(open) {
+        val opening = open && !wasOpen
         val closing = !open && wasOpen
         wasOpen = open
         if (closing) {
+            pendingFocus = false
             focusManager.clearFocus()
             keyboardController?.hide()
         }
-        if (open) {
+        if (opening) {
+            pendingFocus = true
             launch { fade.animateTo(1f, tween(SEARCH_FADE_MILLIS, easing = LinearEasing)) }
             reveal.animateTo(1f, tween(SEARCH_MILLIS, easing = SearchEasing))
             if (animationsOn.value) {
                 flash.snapTo(1f)
                 flash.animateTo(0f, tween(FLASH_MILLIS, easing = FlashDecay))
             }
+        } else if (open) {
+            // Returning to Main Settings while search is already open: keep the pill settled with no light flash.
+            pendingFocus = false
+            flash.snapTo(0f)
+            fade.snapTo(1f)
+            reveal.snapTo(1f)
         } else if (closing) {
             flash.snapTo(0f)
             launch { fade.animateTo(0f, tween(SEARCH_FADE_MILLIS, delayMillis = SEARCH_MILLIS - SEARCH_FADE_MILLIS, easing = LinearEasing)) }
@@ -221,8 +231,9 @@ internal fun SettingsSearchTopBar(
 
         if (open || shown) {
             val focus = remember { FocusRequester() }
-            LaunchedEffect(open) {
-                if (open) {
+            LaunchedEffect(pendingFocus, open) {
+                if (pendingFocus && open) {
+                    pendingFocus = false
                     focus.requestFocus()
                     keyboardController?.show()
                 }

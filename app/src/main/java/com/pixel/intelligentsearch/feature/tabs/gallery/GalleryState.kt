@@ -38,9 +38,16 @@ internal sealed interface Commit {
  */
 @Stable
 internal class GalleryState(
-    val today: LocalDate,
+    initialToday: LocalDate,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
+    /** Current calendar date used for seasonal rotation and Look of the Week; refreshes on [resync] unless pinned. */
+    var today by mutableStateOf(initialToday)
+        private set
+
+    /** True when screenshot tests pin the date via [LocalGalleryToday]. */
+    internal var pinToday = false
+
     /** Until [attach] reads the settings: the app's defaults, as on a new phone. */
     var current by mutableStateOf(Look(GalleryLive.LIVE_ID, "Your design", origin = Origin.Mine, hero = Design.SYSTEM))
     var before by mutableStateOf<Look?>(null)
@@ -80,7 +87,29 @@ internal class GalleryState(
      */
     var hero by mutableStateOf(lookOfTheWeek(today, current.id))
         private set
-    private val week = weekKey(today)
+    private val week: String get() = weekKey(today)
+
+    /** Advances [today] (and rotates [hero] if the ISO week rolled over) when the calendar date changes. */
+    fun refreshDate(now: LocalDate = LocalDate.now()) {
+        if (pinToday || now == today) return
+        val prevWeek = weekKey(today)
+        today = now
+        if (weekKey(now) != prevWeek) {
+            hero = lookOfTheWeek(now, current.id)
+        }
+    }
+
+    /** Syncs [today] when a test overrides [LocalGalleryToday]. */
+    internal fun syncPinnedDate(pinned: LocalDate) {
+        pinToday = true
+        if (today != pinned) {
+            val prevWeek = weekKey(today)
+            today = pinned
+            if (weekKey(pinned) != prevWeek) {
+                hero = lookOfTheWeek(pinned, current.id)
+            }
+        }
+    }
 
     private class DiskLoad(
         val raw: String,
@@ -244,6 +273,7 @@ internal class GalleryState(
      * what Gallery kept, so a stored value this session didn't write is read in whole, never written over.
      */
     suspend fun resync() {
+        refreshDate()
         val app = context ?: return
         initialLoad?.await()
         awaitPendingApply()
@@ -489,16 +519,19 @@ internal class GalleryState(
     }
 
     /** The list the full preview swipes through, opened from [context] on [look]. */
-    fun previewList(context: String, look: Look): List<Look> = when (context) {
+    fun previewList(context: String, look: Look, deckIds: List<String> = ALL_CATALOG_ORDER): List<Look> = when (context) {
         "yours" -> buildList {
             add(current)
             before?.let { b -> if (b.id != current.id) add(b) }
             saved.forEach { s -> if (none { it.id == s.id }) add(s) }
         }
         "shared" -> listOf(look)
-        // From the fan, the look of the week or the season's looks: every look in the order it sits in the fan, as the
-        // approved Gallery steps through them, so a look is the same "n of 40" wherever it was opened.
-        else -> if (look.id in FAN_ORDER) FAN_ORDER.map { fanLook(it) } else listOf(look)
+        // From the fan, the look of the week or the suggested looks: steps cleanly through the active deck or full catalog.
+        else -> when {
+            look.id in deckIds -> deckIds.map { fanLook(it) }
+            look.id in ALL_CATALOG_ORDER -> ALL_CATALOG_ORDER.map { fanLook(it) }
+            else -> listOf(look)
+        }
     }
 }
 
@@ -517,14 +550,23 @@ internal class GallerySession(today: LocalDate, val scope: CoroutineScope) {
     /** True once the page has shown in this process: a saved state handed back later is older than what is here. */
     var uiSettled = false
 
-    /** Where the fan stands (the look upright, or the one it is turning to, by its place in the order): kept with the session, not the page. */
+    /** Active swatch set on the invisible lazy Susan (0 = Signature, 1 = Fresh Picks, 2 = Seasonal Vault). */
+    var activeDeck by mutableIntStateOf(0)
+
+    /** Where the fan stands (the look upright, or the one it is turning to, by its place in the active deck): kept with the session, not the page. */
     var fanAt = 0
+
+    /** Interactive shuffle offset for Suggested Looks, kept across tab switches and screen recreations. */
+    var suggestionOffset by mutableIntStateOf(0)
+
     /** Preview state waiting on the initial off-main load (when restoring a saved look after process death). */
     private var pendingRestore: android.os.Bundle? = null
 
-    /** What the screen's saved state keeps: the fan's place, a pasted look (as its code), and the preview if it is open. */
+    /** What the screen's saved state keeps: the active swatch deck, fan's place, shuffle offset, a pasted look (as its code), and the preview if it is open. */
     fun saveUi(): android.os.Bundle = android.os.Bundle().apply {
+        putInt("activeDeck", activeDeck)
         putInt("fanAt", fanAt)
+        putInt("suggestionOffset", suggestionOffset)
         state.shared?.let { putString("shared", LookCode.encode(it)) }
         putInt("opens", state.opens)
         val look = pv.look
@@ -541,7 +583,9 @@ internal class GallerySession(today: LocalDate, val scope: CoroutineScope) {
     /** Puts back what [saveUi] kept, when Android brings the app back after closing it; never over a live page. */
     fun restoreUi(saved: android.os.Bundle) {
         if (uiSettled) return
-        fanAt = saved.getInt("fanAt").coerceIn(0, FAN_ORDER.size - 1)
+        activeDeck = saved.getInt("activeDeck", 0).coerceIn(0, FAN_DECK_COUNT - 1)
+        fanAt = saved.getInt("fanAt", 0).coerceAtLeast(0)
+        suggestionOffset = saved.getInt("suggestionOffset", 0)
         saved.getString("shared")?.let { LookCode.decode(it) }?.let { state.shared = it }
         state.opens = saved.getInt("opens")
         if (!restorePreview(saved) && !state.loaded && saved.getString("previewLook") != null) {

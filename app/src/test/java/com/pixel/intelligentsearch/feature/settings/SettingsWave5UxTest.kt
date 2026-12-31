@@ -168,10 +168,10 @@ class SettingsWave5UxTest {
         val themeResults = SettingsSearchIndex.search("dark mode")
         assertTrue(themeResults.any { it.route == Route.Appearance })
 
-        val debugHidden = SettingsSearchIndex.search("fault injection", includeDebug = false)
-        assertTrue(debugHidden.isEmpty())
+        val debugHidden = SettingsSearchIndex.search("diagnostics", includeDebug = false)
+        assertTrue(debugHidden.none { it.route == Route.Debug })
 
-        val debugShown = SettingsSearchIndex.search("fault injection", includeDebug = true)
+        val debugShown = SettingsSearchIndex.search("diagnostics", includeDebug = true)
         assertTrue(debugShown.any { it.route == Route.Debug })
     }
 
@@ -553,9 +553,10 @@ class SettingsWave5UxTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("Tutorial and Cache").assertExists()
-        compose.onNodeWithText("Seasonal Themes and Doodle Previews").assertExists()
-        compose.onNodeWithText("Search Fault Injection and HUD").assertExists()
+        compose.onNodeWithText("Tutorial").assertExists()
+        compose.onNodeWithText("Seasonal Themes and 2027 Doodles").assertExists()
+        compose.onNodeWithText("Index, Widgets, and Caches").assertExists()
+        compose.onNodeWithText("Diagnostics and Stress Testing").assertExists()
     }
 
     @Test

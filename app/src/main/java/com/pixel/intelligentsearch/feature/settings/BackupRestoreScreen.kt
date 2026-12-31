@@ -188,7 +188,7 @@ internal fun BackupRestoreScreen(
     // same unlock as Manage Hidden Apps, even before any app is hidden or a passphrase saved.
     val isScreenUnlocked = rememberProtectedPageUnlock(
         title = "Unlock Encrypted Backup",
-        subtitle = "Verify It’s You to Back Up or Restore Your Settings.",
+        subtitle = "Verify your identity to back up or restore your settings.",
         onBack = onBack,
         faceFirst = true
     )
@@ -521,7 +521,7 @@ internal fun BackupRestoreScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Use Fingerprint, Face Unlock or Your Screen Lock to Export, Restore or Configure Encrypted Backups.",
+                            text = "Use fingerprint, face unlock, or your screen lock to export, restore, or manage encrypted backups.",
                             style = MaterialTheme.typography.bodyMedium,
                             fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -690,7 +690,7 @@ internal fun BackupRestoreScreen(
             val backupActionsBlock: @Composable () -> Unit = {
                 SettingsCard(modifier = Modifier.testTag("backup_card_export")) {
                     BackupCardTitle("Export Configuration")
-                    BackupCardDescription("Settings, Widgets, Hidden Apps, Shortcuts and History.")
+                    BackupCardDescription("Settings, widgets, hidden apps, shortcuts, and history.")
                     Spacer(modifier = Modifier.height(4.dp))
                     Button(
                         onClick = {
@@ -727,7 +727,7 @@ internal fun BackupRestoreScreen(
 
                 SettingsCard(modifier = Modifier.testTag("backup_card_restore")) {
                     BackupCardTitle("Restore from Backup")
-                    BackupCardDescription("Checked Before Anything Is Restored.")
+                    BackupCardDescription("Verified before any settings are restored.")
                     Spacer(modifier = Modifier.height(4.dp))
                     OutlinedButton(
                         onClick = {
@@ -941,7 +941,7 @@ private fun PassphraseCard(
         // the button below stays off.
         val passphraseLongEnough = passphrase.isNotBlank() && passphrase.length >= AutoBackup.MIN_PASSPHRASE_LENGTH
         if (passphrase.isNotEmpty() && !passphraseLongEnough) {
-            BackupCardDescription("Use a Passphrase of at Least ${AutoBackup.MIN_PASSPHRASE_LENGTH} Characters.")
+            BackupCardDescription("Use at least ${AutoBackup.MIN_PASSPHRASE_LENGTH} characters.")
         }
 
         Row(
@@ -1335,9 +1335,9 @@ internal fun shouldAskForPassphrase(envelope: EncryptedBackupEnvelope?, error: S
 
 /** What the Encryption card says: how backups made now can be restored. */
 internal fun encryptionCardDescription(passkeySupported: Boolean, passkeySetUp: Boolean, keyHolder: String): String = when {
-    passkeySetUp -> "Backups Open with Your Passkey on Any Phone Signed In to Your Password Manager. A Passphrase Adds a Second Way In."
-    passkeySupported -> "Restore on Any Phone with a Passkey or Passphrase. Without Either, Backups Open Only on This Phone."
-    else -> "Set a Passphrase to Restore Your Backup on Any Phone. If Left Blank, the Backup Is Encrypted with a Key in This Phone's $keyHolder and Can Only Be Restored on This Phone."
+    passkeySetUp -> "Restores with your passkey on any device signed in to your password manager, or with a passphrase."
+    passkeySupported -> "Restore on any device with a passkey or passphrase. Without either, backups stay on this device."
+    else -> "Set a passphrase to restore backups on any device. Otherwise, backups stay on this device's $keyHolder."
 }
 
 /**

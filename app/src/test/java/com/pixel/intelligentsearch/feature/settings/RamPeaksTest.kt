@@ -82,7 +82,7 @@ class RamPeaksTest {
 
     @Test
     fun thePeaksRiseOneAfterAnotherOnOpening() {
-        val scene = scene().run(0.3f, reading())
+        val scene = scene().run(0.08f, reading())
         assertTrue("the first is on its way, was ${scene.grow[0]}", scene.grow[0] > 0.2f)
         assertEquals(0f, scene.grow[2], 0f)
         scene.run(3f, reading())

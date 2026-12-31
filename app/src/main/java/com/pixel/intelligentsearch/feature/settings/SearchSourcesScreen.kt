@@ -100,7 +100,7 @@ fun SearchSourcesScreen(onNavigate: (Route) -> Unit, onBack: () -> Unit) {
                         item {
                             SettingsRowToggle(
                                 title = "Apps",
-                                subtitle = "Search the Apps on Your Phone.",
+                                subtitle = "Search installed apps and app shortcuts",
                                 icon = Symbols.Outlined.Apps,
                                 isChecked = searchApps,
                                 onCheckedChange = { searchApps = it },
@@ -111,7 +111,7 @@ fun SearchSourcesScreen(onNavigate: (Route) -> Unit, onBack: () -> Unit) {
                         item {
                             SettingsRowToggle(
                                 title = "Web",
-                                subtitle = "Web Searches, Suggestions and AI Answers.",
+                                subtitle = "Search engines, live suggestions, and AI answers",
                                 icon = Symbols.Outlined.Language,
                                 isChecked = searchWeb,
                                 onCheckedChange = { searchWeb = it },
@@ -122,7 +122,7 @@ fun SearchSourcesScreen(onNavigate: (Route) -> Unit, onBack: () -> Unit) {
                         item {
                             SettingsRowToggle(
                                 title = "Contacts",
-                                subtitle = "Find People as You Type, Then Call or Message Them.",
+                                subtitle = "Find people to call, message, or email directly",
                                 icon = Symbols.Outlined.Contacts,
                                 isChecked = searchContacts,
                                 onCheckedChange = { isChecked ->
@@ -135,7 +135,7 @@ fun SearchSourcesScreen(onNavigate: (Route) -> Unit, onBack: () -> Unit) {
                         item {
                             SettingsRowToggle(
                                 title = "Files",
-                                subtitle = "Search Files and Media in the Folders You Choose.",
+                                subtitle = "Search documents and photos in selected folders",
                                 icon = Symbols.Outlined.Folder,
                                 isChecked = searchFiles,
                                 onCheckedChange = { isChecked ->
@@ -158,7 +158,7 @@ fun SearchSourcesScreen(onNavigate: (Route) -> Unit, onBack: () -> Unit) {
                         item {
                             SettingsRowToggle(
                                 title = "Calculator",
-                                subtitle = "Answer Math, Unit Conversions and Currency as You Type.",
+                                subtitle = "Evaluate math, unit conversions, and currency as you type",
                                 icon = Symbols.Outlined.Calculate,
                                 isChecked = searchCalc,
                                 onCheckedChange = { searchCalc = it },
@@ -178,7 +178,7 @@ fun SearchSourcesScreen(onNavigate: (Route) -> Unit, onBack: () -> Unit) {
                                             com.pixel.intelligentsearch.core.security.NetworkPolicy.Block.TOR
                                         )
                                     } else {
-                                        "Update Currency Rates Daily from the European Central Bank."
+                                        "Refresh exchange rates daily from the European Central Bank"
                                     },
                                     icon = Symbols.Outlined.CurrencyExchange,
                                     isChecked = liveCurrencyRates && !torBlocked,

@@ -62,7 +62,7 @@ class AppSearchQuickPanelRowsTest {
     fun theRowsSayWhatTheyDo() {
         compose.setContent { IntelligentSearchTheme(darkTheme = false) { AppSearchScreen(prefs, {}, {}) } }
         compose.onNodeWithText("Quick App Panel").assertExists()
-        compose.onNodeWithText("The Apps You Chose for the Quick App Panel. Open Your Favorites Without Searching.").assertExists()
+        compose.onNodeWithText(QUICK_APP_PANEL_SUBTITLE).assertExists()
         compose.onNodeWithText("Max Quick Panel Apps").assertExists()
         compose.onAllNodesWithText("Manage Shortcuts for 20 Apps.").assertCountEquals(0)
         compose.onAllNodesWithText("Max Shortcut Suggestions").assertCountEquals(0)

@@ -95,9 +95,9 @@ fun ContactSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     SettingsRowToggle(
                         title = "Direct Call",
                         subtitle = if (directCall && !canCallDirectly) {
-                            "Phone Calls Permission Is Off. Tapping a Contact Opens the Dialer Instead."
+                            "Phone permission is off · Tapping a contact opens the dialer"
                         } else {
-                            "Tap a Contact to Call Right Away Instead of Opening the Dialer."
+                            "Place a call immediately when tapping a contact"
                         },
                         icon = Symbols.Outlined.Call,
                         isChecked = directCall,
@@ -114,7 +114,7 @@ fun ContactSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     var shareWithAssistants by rememberSetting(SettingsManager.APP_FUNCTIONS_SHARE_CONTACTS)
                     SettingsRowToggle(
                         title = "Share with Assistants",
-                        subtitle = "Let On-Device Assistants Search Your Contacts Through Intelligent Search.",
+                        subtitle = "Allow on-device assistants to search your contacts through Intelligent Search",
                         icon = Symbols.Outlined.Assistant,
                         isChecked = shareWithAssistants,
                         onCheckedChange = { shareWithAssistants = it },

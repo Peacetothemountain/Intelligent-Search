@@ -94,7 +94,7 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                         SettingsDropdownRow(
                             title = "Temperature",
                             subtitle = if (temperature == TemperatureChoice.AUTOMATIC) {
-                                "Automatic (${TemperatureUnit.forLocale(androidx.compose.ui.platform.LocalLocale.current.platformLocale).symbol}), From Your Region"
+                                "Automatic (${TemperatureUnit.forLocale(androidx.compose.ui.platform.LocalLocale.current.platformLocale).symbol}) based on region"
                             } else temperature.label,
                             icon = Symbols.Outlined.Thermostat,
                             options = TemperatureChoice.entries.map { it.label },
@@ -149,7 +149,7 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                         var vibrationEnabled by rememberSetting(SettingsManager.VIBRATION)
                         SettingsRowToggle(
                             title = "System Vibration",
-                            subtitle = "A Light Vibration as You Tap and Swipe in Intelligent Search.",
+                            subtitle = "Subtle haptic feedback for taps and gestures",
                             icon = Symbols.Outlined.Vibration,
                             isChecked = vibrationEnabled,
                             // The haptic engines read this setting on every haptic, so saving it is enough.
@@ -167,7 +167,7 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                         var overlayShowMic by rememberSetting(SettingsManager.OVERLAY_SHOW_MIC)
                         SettingsRowToggle(
                             title = "Show Microphone in Search Bar",
-                            subtitle = "Search by Voice from the Search Overlay Page's Search Bar.",
+                            subtitle = "Start voice search directly from the search bar",
                             icon = Symbols.Outlined.Mic,
                             isChecked = overlayShowMic,
                             onCheckedChange = { overlayShowMic = it },
@@ -178,7 +178,7 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                         var matrixAnimationEnabled by rememberSetting(SettingsManager.MATRIX_ANIMATION_ENABLED) {}
                         SettingsRowToggle(
                             title = "Drifting Stars on Search Overlay Page",
-                            subtitle = "Small Stars Drift Behind the Search Overlay Page.",
+                            subtitle = "Subtle animated stars behind search results",
                             icon = Symbols.Outlined.AutoAwesome,
                             isChecked = matrixAnimationEnabled,
                             onCheckedChange = { matrixAnimationEnabled = it },
@@ -189,7 +189,7 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                         var morphAnimationEnabled by rememberSetting(SettingsManager.MORPH_ANIMATION_ENABLED) {}
                         SettingsRowToggle(
                             title = "Enable Material Morph Animation",
-                            subtitle = "Shapes Bounce Below the Cards on Search Sources, AI Answers and Launch Portal.",
+                            subtitle = "Animated geometric shapes on settings screens",
                             icon = Symbols.Outlined.Animation,
                             isChecked = morphAnimationEnabled,
                             onCheckedChange = { morphAnimationEnabled = it },
@@ -199,7 +199,7 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                     item {
                         SettingsRowToggle(
                             title = "Show Wallpaper",
-                            subtitle = "Show Your Wallpaper Behind the Search Overlay Page.",
+                            subtitle = "Display your wallpaper behind the search screen",
                             icon = Symbols.Outlined.Wallpaper,
                             isChecked = showWall,
                             onCheckedChange = { showWall = it },

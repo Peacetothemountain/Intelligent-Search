@@ -245,7 +245,7 @@ internal fun WebQuickShortcutsCard() {
         item {
             SettingsRowToggle(
                 title = "Enable Quick Web Shortcuts",
-                subtitle = "Start a Search with ${shortcutTriggerSymbol}yt or Another Shortcut to Search That Site or App Directly.",
+                subtitle = "Type ${shortcutTriggerSymbol}yt or another prefix to search a specific site or app directly",
                 icon = Symbols.Outlined.TravelExplore,
                 isChecked = quickShortcutsEnabled,
                 onCheckedChange = { quickShortcutsEnabled = it },
@@ -257,7 +257,7 @@ internal fun WebQuickShortcutsCard() {
                 Column {
                     SettingsDropdownRow(
                         title = "Shortcut Trigger Symbol",
-                        subtitle = "Prefix Queries with '$shortcutTriggerSymbol'.",
+                        subtitle = "Prefix shortcuts with '$shortcutTriggerSymbol'",
                         icon = Symbols.Outlined.Tag,
                         options = triggerOptions,
                         selectedOption = if (customMode) "Custom" else shortcutTriggerSymbol,
@@ -327,7 +327,7 @@ internal fun WebQuickShortcutsCard() {
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                "Web Shortcuts. Swipe to Remove.",
+                                "Swipe any shortcut to remove it",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -359,7 +359,7 @@ internal fun WebQuickShortcutsCard() {
                         border = null
                     ) {
                         Text(
-                            text = "No Active Shortcuts. Tap Add to Make One.",
+                            text = "No active shortcuts. Tap Add to create one.",
                             style = MaterialTheme.typography.bodyMedium,
                             fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -529,7 +529,7 @@ internal fun WebQuickShortcutsCard() {
                 Column {
                     SettingsRowToggle(
                         title = "Available Direct Shortcuts",
-                        subtitle = "List the Built-In Shortcuts You Removed, Each with Add to Bring It Back.",
+                        subtitle = "Show removed built-in shortcuts so you can restore them",
                         icon = Symbols.Outlined.BookmarkBorder,
                         isChecked = showAvailableDirectShortcuts,
                         onCheckedChange = { showAvailableDirectShortcuts = it },

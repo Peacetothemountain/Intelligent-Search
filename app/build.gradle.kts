@@ -19,8 +19,8 @@ android {
         applicationId = "com.pixel.intelligentsearch"
         minSdk = 31
         targetSdk = 37
-        versionCode = 151
-        versionName = "9.9.7"
+        versionCode = 152
+        versionName = "9.9.8"
     }
 
     // The app is written in English only. Without this, every library's translations (about 80 languages)

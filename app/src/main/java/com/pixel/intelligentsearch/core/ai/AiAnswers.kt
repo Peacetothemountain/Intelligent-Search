@@ -101,7 +101,12 @@ class AiAnswers internal constructor(
     private val phoneAi: PhoneAi? = null
 ) {
     @Inject constructor(settings: SettingsManager, vault: AiKeyVault, phoneAi: PhoneAi) :
-        this(settings, vault, HttpsAiTransport(), phoneAi)
+        this(
+            settings,
+            vault,
+            HttpsAiTransport(allowNetwork = { NetworkPolicy.networkTrafficAllowed(settings.prefs) }),
+            phoneAi
+        )
 
     /** Whether the phone's own AI answers and reads requests; off under Tor/Web-Off or on devices without Gemini Nano. */
     val usesPhone: Boolean
@@ -128,9 +133,13 @@ class AiAnswers internal constructor(
         }
     }
 
-    /** The provider an Ask row offers for [query], or null when there is no row: not a question, or asking is off. */
-    fun offerFor(query: String): AiProvider? =
-        if (questionIn(query) != null && unavailableReason() == null) shownProvider else null
+    /**
+     * The provider an Ask row offers for [query], or null when there is no row: not a question, or asking is off.
+     * With [implied], also accepts question-shaped phrases without a trailing "?" or "ask " prefix (e.g.
+     * "how do i reset airpods").
+     */
+    fun offerFor(query: String, implied: Boolean = false): AiProvider? =
+        if (questionIn(query, implied = implied) != null && unavailableReason() == null) shownProvider else null
 
     /** The phone's AI is Google's Gemini, so its answers carry that name and continue there. */
     private val shownProvider: AiProvider get() = if (usesPhone) AiProvider.GEMINI else provider
@@ -149,16 +158,17 @@ class AiAnswers internal constructor(
         query: String,
         providerOverride: AiProvider? = null,
         earlier: List<AiTurn> = emptyList(),
-        forceOnPhone: Boolean = false
+        forceOnPhone: Boolean = false,
+        implied: Boolean = false
     ): Flow<AiAnswerState> =
-        if (forceOnPhone || (providerOverride == null && usesPhone)) askPhone(query, earlier)
-        else askProvider(query, providerOverride ?: provider, earlier)
+        if (forceOnPhone || (providerOverride == null && usesPhone)) askPhone(query, earlier, implied)
+        else askProvider(query, providerOverride ?: provider, earlier, implied)
 
-    private fun questionFor(query: String, earlier: List<AiTurn>): String? =
-        if (earlier.isEmpty()) questionIn(query) else query.trim().take(MAX_QUESTION_LENGTH).ifEmpty { null }
+    private fun questionFor(query: String, earlier: List<AiTurn>, implied: Boolean = false): String? =
+        if (earlier.isEmpty()) questionIn(query, implied = implied) else query.trim().take(MAX_QUESTION_LENGTH).ifEmpty { null }
 
-    private fun askPhone(query: String, earlier: List<AiTurn>): Flow<AiAnswerState> = channelFlow {
-        val question = questionFor(query, earlier)
+    private fun askPhone(query: String, earlier: List<AiTurn>, implied: Boolean = false): Flow<AiAnswerState> = channelFlow {
+        val question = questionFor(query, earlier, implied)
         val phone = phoneAi
         fun failed(asked: String) = AiAnswerState.Failed(AiProvider.GEMINI, asked, AiProblem.PHONE, earlier, onPhone = true)
         if (question == null || phone == null) {
@@ -189,8 +199,8 @@ class AiAnswers internal constructor(
         send(if (text.isBlank()) failed(question) else answer(done = true))
     }.flowOn(Dispatchers.IO)
 
-    private fun askProvider(query: String, provider: AiProvider, earlier: List<AiTurn>): Flow<AiAnswerState> = channelFlow {
-        val question = questionFor(query, earlier)
+    private fun askProvider(query: String, provider: AiProvider, earlier: List<AiTurn>, implied: Boolean = false): Flow<AiAnswerState> = channelFlow {
+        val question = questionFor(query, earlier, implied)
         val blocked = unavailableReason(provider)
         if (question == null || blocked != null) {
             send(AiAnswerState.Failed(provider, query.trim(), blocked ?: AiProblem.OFF, earlier))
@@ -383,20 +393,47 @@ class AiAnswers internal constructor(
     companion object {
         /**
          * The question in [query], or null when it isn't one: it ends with a question mark ("how tall is everest?",
-         * "你好吗？") or starts with "ask " ("ask why the sky is blue", sent without the "ask"). A bare "?" or "ask"
-         * asks nothing.
+         * "你好吗？") or starts with "ask " ("ask why the sky is blue", sent without the "ask"). When [implied] is
+         * true, also accepts natural question-shaped queries of at least 3 words starting with a common question word
+         * ("how do i reset airpods"). A bare "?" or "ask" asks nothing.
          */
-        fun questionIn(query: String): String? {
+        fun questionIn(query: String, implied: Boolean = false): String? {
             val trimmed = query.trim()
             val len = trimmed.length
             if (len < 3) return null
             val question = when {
                 len > 4 && startsWithAskSpace(trimmed) -> trimmed.substring(4).trim()
                 isQuestionMark(trimmed[len - 1]) -> trimmed
+                implied && isImpliedQuestion(trimmed) -> trimmed
                 else -> return null
             }
             if (question.length > MAX_QUESTION_LENGTH) return null
             return question.takeIf { hasAtLeastTwoAlnum(it) }
+        }
+
+        private val IMPLIED_QUESTION_LEADERS = setOf(
+            "who", "what", "why", "how", "when", "where",
+            "can", "could", "does", "do", "is", "are", "should", "would"
+        )
+
+        private fun isImpliedQuestion(trimmed: String): Boolean {
+            val firstSpace = trimmed.indexOf(' ')
+            if (firstSpace <= 0) return false
+            val firstWord = trimmed.substring(0, firstSpace).lowercase(java.util.Locale.ROOT)
+            if (firstWord !in IMPLIED_QUESTION_LEADERS) return false
+            var words = 0
+            var inWord = false
+            for (i in trimmed.indices) {
+                val ws = trimmed[i].isWhitespace()
+                if (!ws && !inWord) {
+                    words++
+                    inWord = true
+                    if (words >= 3) return true
+                } else if (ws) {
+                    inWord = false
+                }
+            }
+            return false
         }
 
         private fun startsWithAskSpace(text: String): Boolean =

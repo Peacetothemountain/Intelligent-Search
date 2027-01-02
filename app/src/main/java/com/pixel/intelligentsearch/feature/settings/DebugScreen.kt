@@ -303,8 +303,7 @@ fun DebugScreen(prefs: SharedPreferences, onBack: () -> Unit, onDisableDebug: ()
                         onClick = {
                             scope.launch {
                                 val report = withContext(Dispatchers.IO) { buildSanitizedDiagnosticsReport(context, prefs) }
-                                val cm = context.getSystemService(ClipboardManager::class.java)
-                                cm?.setPrimaryClip(ClipData.newPlainText("Intelligent Search Diagnostics", report))
+                                com.pixel.intelligentsearch.core.ui.copyAnswerText(context, report, "Intelligent Search Diagnostics", announce = false)
                                 Toast.makeText(context, "Sanitized diagnostics copied to clipboard.", Toast.LENGTH_SHORT).show()
                             }
                         },

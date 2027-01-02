@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.feature.search.today.cards.site
 
 import com.pixel.intelligentsearch.core.net.HttpsCall
+import com.pixel.intelligentsearch.core.net.NetworkWatchdog
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -70,23 +71,28 @@ internal sealed interface SiteFetch {
  */
 internal class SiteFetcher(
     private val resolve: (String) -> Array<InetAddress> = { InetAddress.getAllByName(it) },
-    private val nanoTime: () -> Long = System::nanoTime
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val allowNetwork: () -> Boolean = { true }
 ) {
 
     /** What one fetch is for: a page (read to its `</head>`, at most [PAGE_MAX_BYTES]) or an image. */
-    enum class Kind(val accept: String, val maxBytes: Int) {
-        PAGE("text/html,application/xhtml+xml;q=0.9,*/*;q=0.1", PAGE_MAX_BYTES),
-        IMAGE("image/webp,image/png,image/jpeg,image/*;q=0.8", IMAGE_MAX_BYTES)
+    enum class Kind(val accept: String, val maxBytes: Int, val maxWireBytes: Long) {
+        PAGE("text/html,application/xhtml+xml;q=0.9,*/*;q=0.1", PAGE_MAX_BYTES, PAGE_MAX_WIRE_BYTES),
+        IMAGE("image/webp,image/png,image/jpeg,image/*;q=0.8", IMAGE_MAX_BYTES, IMAGE_MAX_WIRE_BYTES)
     }
 
     /** Fetches [start] for [kind], following redirects by the rules above, within [TOTAL_TIMEOUT_MS]. */
     fun fetch(start: SiteAddress, kind: Kind, call: HttpsCall): SiteFetch {
+        if (!allowNetwork()) return SiteFetch.Unreachable
         val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(TOTAL_TIMEOUT_MS)
         val session = Session()
         call.onCancel(session::cancel)
+        // Hard wall-clock watchdog closes sockets even if a server slow-drips inside a TLS handshake or record.
+        val watchdog = NetworkWatchdog.schedule(TOTAL_TIMEOUT_MS) { session.cancel() }
         var address = start
         try {
             repeat(MAX_REDIRECTS + 1) {
+                if (!allowNetwork()) return SiteFetch.Unreachable
                 hostRefusal(address.host)?.let { return SiteFetch.Refused(it) }
                 val answer = exchange(address, kind, session, deadline) ?: return SiteFetch.Unreachable
                 when (answer) {
@@ -104,6 +110,7 @@ internal class SiteFetcher(
         } catch (_: Exception) {
             return SiteFetch.Unreachable
         } finally {
+            watchdog?.cancel(false)
             session.cancel()
         }
     }
@@ -135,7 +142,9 @@ internal class SiteFetcher(
                 }
                 ssl.outputStream.apply { write(request.toByteArray(Charsets.US_ASCII)); flush() }
 
-                val input = DeadlineInputStream(BufferedInputStream(ssl.inputStream), ssl, deadline, nanoTime)
+                // Cap raw wire bytes BEFORE chunked/gzip/deflate decoding and place DeadlineInputStream under the buffer.
+                val rawBounded = WireBoundedInputStream(ssl.inputStream, kind.maxWireBytes)
+                val input = BufferedInputStream(DeadlineInputStream(rawBounded, ssl, deadline, nanoTime))
                 val (code, headers) = readHead(input) ?: return null
                 if (code in REDIRECTS) {
                     val location = headers["location"] ?: return Exchange.Done(SiteFetch.Unreachable)
@@ -338,6 +347,31 @@ internal class SiteFetcher(
         }
     }
 
+    /** Hard ceiling on raw wire bytes read from the socket (defeats zero-output deflate / chunk-extension floods). */
+    private class WireBoundedInputStream(
+        private val input: InputStream,
+        private val maxWireBytes: Long
+    ) : InputStream() {
+        private var bytesRead = 0L
+
+        override fun read(): Int {
+            if (bytesRead >= maxWireBytes) throw IOException("Wire byte limit exceeded")
+            val b = input.read()
+            if (b >= 0) bytesRead++
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val remaining = maxWireBytes - bytesRead
+            if (remaining <= 0L) throw IOException("Wire byte limit exceeded")
+            val n = input.read(b, off, minOf(len.toLong(), remaining).toInt())
+            if (n > 0) bytesRead += n
+            return n
+        }
+
+        override fun close() = input.close()
+    }
+
     /** Gives every read of [input] the time left before [deadline] as its socket timeout, and fails once it has passed. */
     private class DeadlineInputStream(
         private val input: InputStream,
@@ -423,6 +457,8 @@ internal class SiteFetcher(
         const val MAX_REDIRECTS = 3
         const val PAGE_MAX_BYTES = 256 * 1024
         const val IMAGE_MAX_BYTES = 2 * 1024 * 1024
+        const val PAGE_MAX_WIRE_BYTES = 2L * 1024L * 1024L
+        const val IMAGE_MAX_WIRE_BYTES = 4L * 1024L * 1024L
         private const val MAX_HEADER_BYTES = 32 * 1024
         private const val HTTPS_PORT = 443
         private val REDIRECTS = setOf(301, 302, 303, 307, 308)

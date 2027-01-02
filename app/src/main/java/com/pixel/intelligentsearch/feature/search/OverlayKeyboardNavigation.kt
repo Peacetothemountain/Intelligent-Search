@@ -327,6 +327,8 @@ internal data class NavSources(
     val naturalAppSearch: ParsedBangQuery? = null,
     /** AI Answers' offer for the query's question, shown as the "Ask" row while there is no [aiAnswer]. */
     val aiAsk: Pair<AiProvider, String>? = null,
+    /** Whether [aiAsk] is an implied natural question placed after sections rather than above Best Match. */
+    val aiAskImplied: Boolean = false,
     /** The AI answer for this query, whose card's main action is "Continue in". */
     val aiAnswer: AiAnswerState? = null,
     /** At a Glance's items, in its one card above the empty search. */
@@ -389,7 +391,9 @@ internal data class NavSources(
                 else -> AnswerAction.ContinueInAssistant(answer.provider, aiContinuePrompt(answer))
             }
             single(ResultListKeys.AI_ANSWER, NavTarget.Answer(action))
-        } else aiAsk?.let { (provider, question) -> single(ResultListKeys.ASK_AI, NavTarget.AskAi(provider, question)) }
+        } else if (!aiAskImplied) {
+            aiAsk?.let { (provider, question) -> single(ResultListKeys.ASK_AI, NavTarget.AskAi(provider, question)) }
+        }
         glance.distinctBy { it.key }.forEach { add(listOf(NavStop(it.key, ResultListKeys.GLANCE, NavTarget.Glance(it)))) }
         bestMatch?.let { single(ResultListKeys.BEST_MATCH, NavTarget.Result(it, (it as? AppItem)?.let { LaunchIconKeys.BEST_MATCH })) }
         if (pinned.isNotEmpty()) {
@@ -430,6 +434,9 @@ internal data class NavSources(
                 if (showFilesChooseFolder) single(ResultListKeys.CHOOSE_FOLDER, NavTarget.ChooseFolder)
                 files.distinctBy(ResultListKeys::file).forEach { single(ResultListKeys.file(it), NavTarget.Result(it)) }
             }
+        }
+        if (aiAnswer == null && aiAskImplied) {
+            aiAsk?.let { (provider, question) -> single(ResultListKeys.ASK_AI, NavTarget.AskAi(provider, question)) }
         }
         playStoreQuery?.let { single(ResultListKeys.PLAY_STORE_SEARCH, NavTarget.PlayStoreSearch(it)) }
         notifications.distinctBy { it.key }.forEach { single(ResultListKeys.notification(it), NavTarget.Notification(it)) }
@@ -570,7 +577,8 @@ internal fun navSources(s: OverlayScope): NavSources {
         spellingSuggestion = uiState.spellingSuggestion,
         directActions = uiState.directActions,
         naturalAppSearch = if (query.isNotEmpty() && uiState.scoped == null) uiState.naturalAppSearch else null,
-        aiAsk = uiState.askAi?.let { provider -> AiAnswers.questionIn(query)?.let { provider to it } },
+        aiAsk = uiState.askAi?.let { provider -> AiAnswers.questionIn(query, implied = uiState.aiOfferImplied)?.let { provider to it } },
+        aiAskImplied = uiState.aiOfferImplied,
         aiAnswer = s.aiAnswerNav,
         glance = if (query.isEmpty()) s.glanceItems else emptyList(),
         bestMatch = s.bestMatch,

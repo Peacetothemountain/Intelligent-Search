@@ -277,6 +277,7 @@ class SearchViewModel @Inject constructor(
         }
     }
     private var initialDataJob: Job? = null
+    private var impliedAiOfferJob: Job? = null
 
     private val customPrefs get() = settingsManager.prefs
 
@@ -821,22 +822,37 @@ class SearchViewModel @Inject constructor(
             _fallbackAiProvider.value = null
         }
         _uiState.update { s ->
-            val offer = if (
+            val explicitOffer = if (
                 s.query.isNotBlank() &&
                 s.scoped == null &&
                 s.detectedBangQuery == null &&
                 s.naturalAppSearch == null &&
                 customPrefs[SettingsManager.AI_ANSWERS_ENABLED]
             ) {
-                aiAnswers.get().offerFor(s.query)
+                aiAnswers.get().offerFor(s.query, implied = false)
             } else {
                 null
             }
+            val impliedOffer = if (
+                explicitOffer == null &&
+                s.aiOfferImplied &&
+                s.query.isNotBlank() &&
+                s.scoped == null &&
+                s.detectedBangQuery == null &&
+                s.naturalAppSearch == null &&
+                customPrefs[SettingsManager.AI_ANSWERS_ENABLED]
+            ) {
+                aiAnswers.get().offerFor(s.query, implied = true)
+            } else {
+                null
+            }
+            val offer = explicitOffer ?: impliedOffer
+            val isImplied = explicitOffer == null && impliedOffer != null
             val nextAnswer = if (clearFailure) null else s.aiAnswer
-            if (offer == s.aiOffer && nextAnswer == s.aiAnswer) {
+            if (offer == s.aiOffer && isImplied == s.aiOfferImplied && nextAnswer == s.aiAnswer) {
                 s
             } else {
-                s.copy(aiAnswer = nextAnswer, aiOffer = offer)
+                s.copy(aiAnswer = nextAnswer, aiOffer = offer, aiOfferImplied = isImplied)
             }
         }
     }
@@ -1089,11 +1105,13 @@ class SearchViewModel @Inject constructor(
         // Text handed in is never a search limited to one kind of result, whatever it starts with.
         liveAnswerRequests.value = liveAnswerRequestFor(query, scoped = false)
         if (customPrefs[SettingsManager.AI_ANSWERS_ENABLED]) {
-            val offer = aiAnswers.get().offerFor(query)
+            val explicitOffer = aiAnswers.get().offerFor(query, implied = false)
+            val offer = explicitOffer ?: aiAnswers.get().offerFor(query, implied = true)
+            val implied = explicitOffer == null && offer != null
             if (offer != null) {
                 _uiState.update {
                     if (it.query == query && it.aiOffer == null && it.detectedBangQuery == null && it.naturalAppSearch == null) {
-                        it.copy(aiOffer = offer)
+                        it.copy(aiOffer = offer, aiOfferImplied = implied)
                     } else it
                 }
             }
@@ -1231,6 +1249,8 @@ class SearchViewModel @Inject constructor(
             // An answer belongs to the question it was asked for; typing on stops it.
             aiJob?.cancel()
             aiJob = null
+            impliedAiOfferJob?.cancel()
+            impliedAiOfferJob = null
             _aiAnswerState.value = null
             _fallbackAiProvider.value = null
             aiTriedProviders = emptySet()
@@ -1240,6 +1260,8 @@ class SearchViewModel @Inject constructor(
 
         if (newQuery.isBlank()) {
             phoneReadingJob?.cancel()
+            impliedAiOfferJob?.cancel()
+            impliedAiOfferJob = null
             submitRemoteSearchQuery("")
             liveAnswerRequests.value = null
             searchJob?.cancel()
@@ -1281,6 +1303,7 @@ class SearchViewModel @Inject constructor(
                 liveAnswer = null,
                 liveAnswerSettled = null,
                 aiOffer = null,
+                aiOfferImplied = false,
                 aiAnswer = if (queryChanged) null else it.aiAnswer,
                 learnedPick = null,
                 fileTypeFilter = null,
@@ -1395,7 +1418,8 @@ class SearchViewModel @Inject constructor(
                 scopedResultsIn = false,
                 spellingSuggestion = null,
                 // Offered only; nothing is sent until the row is tapped (askAi).
-                aiOffer = if (parsedBang == null && customPrefs[SettingsManager.AI_ANSWERS_ENABLED]) aiAnswers.get().offerFor(newQuery) else null,
+                aiOffer = if (parsedBang == null && customPrefs[SettingsManager.AI_ANSWERS_ENABLED]) aiAnswers.get().offerFor(newQuery, implied = false) else null,
+                aiOfferImplied = false,
                 bangSuggestions = bangSuggestions,
                 bangWordStart = bangWordStart,
                 detectedBangQuery = parsedBang,
@@ -1423,6 +1447,32 @@ class SearchViewModel @Inject constructor(
         )
 
         requestPhoneReading(newQuery)
+
+        // Offer an implied-question Ask AI row after typing pauses (~600 ms) so rows never jump while typing.
+        if (parsedBang == null &&
+            parsedLiveAnswer == null &&
+            _uiState.value.aiOffer == null &&
+            customPrefs[SettingsManager.AI_ANSWERS_ENABLED] &&
+            com.pixel.intelligentsearch.core.ai.AiAnswers.questionIn(newQuery, implied = true) != null
+        ) {
+            impliedAiOfferJob?.cancel()
+            impliedAiOfferJob = viewModelScope.launch {
+                delay(600L)
+                val current = _uiState.value
+                if (current.query != newQuery || current.aiOffer != null || current.scoped != null ||
+                    current.detectedBangQuery != null || current.naturalAppSearch != null ||
+                    !customPrefs[SettingsManager.AI_ANSWERS_ENABLED]
+                ) return@launch
+                val offer = aiAnswers.get().offerFor(newQuery, implied = true) ?: return@launch
+                _uiState.update { s ->
+                    if (s.query == newQuery && s.aiOffer == null && s.scoped == null &&
+                        s.detectedBangQuery == null && s.naturalAppSearch == null
+                    ) {
+                        s.copy(aiOffer = offer, aiOfferImplied = true)
+                    } else s
+                }
+            }
+        }
 
         // TIER 2: Web suggestions, debounced and normalized in init. A query handed in waits for the user (confirmQuery).
         _remoteSearchQueryFlow.value = remoteTarget
@@ -2472,6 +2522,7 @@ class SearchViewModel @Inject constructor(
         val query = _uiState.value.query
         // Try Again retries the exact failed turn on the exact destination (on-phone vs cloud provider).
         val failed = _aiAnswerState.value as? com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed
+        val isImplied = _uiState.value.aiOfferImplied
         if (failed != null) {
             val targetQuestion = if (failed.earlier.isEmpty()) query else failed.question
             streamAi(
@@ -2479,12 +2530,13 @@ class SearchViewModel @Inject constructor(
                 question = targetQuestion,
                 earlier = failed.earlier,
                 answeredBy = failed.provider.takeUnless { failed.onPhone },
-                forceOnPhone = failed.onPhone
+                forceOnPhone = failed.onPhone,
+                implied = isImplied
             )
             return
         }
         if (_uiState.value.askAi == null) return
-        streamAi(query, query, emptyList())
+        streamAi(query, query, emptyList(), implied = isImplied)
     }
 
     /** Asks [text] after the answer on screen, with the conversation so far, in the same card. */
@@ -2505,7 +2557,8 @@ class SearchViewModel @Inject constructor(
         question: String,
         earlier: List<com.pixel.intelligentsearch.core.ai.AiTurn>,
         answeredBy: com.pixel.intelligentsearch.core.ai.AiProvider? = null,
-        forceOnPhone: Boolean = false
+        forceOnPhone: Boolean = false,
+        implied: Boolean = false
     ) {
         aiTriedProviders = emptySet()
         _fallbackAiProvider.value = null
@@ -2514,12 +2567,12 @@ class SearchViewModel @Inject constructor(
         startAiAnswerStream(
             query = query,
             provider = { answeredBy ?: engine.provider },
-            stream = { engine.ask(question, providerOverride = answeredBy, earlier = earlier, forceOnPhone = usesPhone) },
+            stream = { engine.ask(question, providerOverride = answeredBy, earlier = earlier, forceOnPhone = usesPhone, implied = implied) },
             hasKey = ::hasAiKeyFor,
             networkAllowed = { com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(customPrefs) == null },
             // Never auto-fall back when the destination is pinned (on-phone or an explicitly chosen/retried provider).
             streamForFallback = if (usesPhone || answeredBy != null) null else { altProvider ->
-                engine.ask(question, providerOverride = altProvider, earlier = earlier)
+                engine.ask(question, providerOverride = altProvider, earlier = earlier, implied = implied)
             },
             onPhone = usesPhone,
             askedQuestion = question,
@@ -2530,6 +2583,7 @@ class SearchViewModel @Inject constructor(
     /** Asks the current query's question explicitly through an alternate configured [targetProvider]. */
     fun askAiWithProvider(targetProvider: com.pixel.intelligentsearch.core.ai.AiProvider) {
         val query = _uiState.value.query
+        val isImplied = _uiState.value.aiOfferImplied
         if (query.isBlank()) return
         if (com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(customPrefs) != null) return
         _fallbackAiProvider.value = null
@@ -2540,7 +2594,7 @@ class SearchViewModel @Inject constructor(
         startAiAnswerStream(
             query = query,
             provider = { targetProvider },
-            stream = { engine.ask(targetQuestion, providerOverride = targetProvider, earlier = targetEarlier) },
+            stream = { engine.ask(targetQuestion, providerOverride = targetProvider, earlier = targetEarlier, implied = isImplied) },
             hasKey = ::hasAiKeyFor,
             networkAllowed = { com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(customPrefs) == null },
             askedQuestion = targetQuestion,

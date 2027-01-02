@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.feature.search
 
 import com.pixel.intelligentsearch.core.util.isRobolectricTest
+import kotlinx.coroutines.flow.first
 import com.pixel.intelligentsearch.core.util.Durations
 import androidx.compose.runtime.getValue
 import com.pixel.intelligentsearch.core.ui.rememberAppIcon
@@ -139,23 +140,35 @@ internal fun rememberNotificationHits(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // Re-sync on every ON_RESUME (as well as setting changes) so newly OS App-Locked, hidden, or
     // expired dismissed notifications are purged the moment the user returns from Android Settings.
+    val syncReady = remember(index, lifecycle, notificationAccessGranted, hiddenApps, recallDismissed) {
+        kotlinx.coroutines.flow.MutableStateFlow(false)
+    }
     LaunchedEffect(index, lifecycle, notificationAccessGranted, hiddenApps, recallDismissed) {
         if (isRobolectricTest) {
             withContext(Dispatchers.Default) { NotificationAccess.syncIndex(context.applicationContext, index) }
+            syncReady.value = true
         } else {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                withContext(Dispatchers.Default) { NotificationAccess.syncIndex(context.applicationContext, index) }
+                syncReady.value = false
+                try {
+                    withContext(Dispatchers.Default) { NotificationAccess.syncIndex(context.applicationContext, index) }
+                    syncReady.value = true
+                    kotlinx.coroutines.awaitCancellation()
+                } finally {
+                    syncReady.value = false
+                }
             }
         }
     }
     // Only subscribe to live notification arrivals while notification search is active and a query is typed,
     // so incoming notifications never recompose SearchOverlayScreen when the overlay sits idle.
     val active = notificationAccessGranted && query.isNotBlank()
-    return produceState(emptyList(), query, index, active, hiddenApps, recallDismissed) {
+    return produceState(emptyList(), query, index, active, hiddenApps, recallDismissed, syncReady) {
         if (!active) {
             value = emptyList()
             return@produceState
         }
+        syncReady.first { it }
         combine(index.entries, index.dismissed) { activeEntries, dismissedEntries ->
             activeEntries to dismissedEntries
         }.collect { (activeEntries, dismissedEntries) ->

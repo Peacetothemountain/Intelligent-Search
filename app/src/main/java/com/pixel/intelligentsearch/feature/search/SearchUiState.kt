@@ -124,6 +124,8 @@ data class SearchUiState(
     val scopedResultsIn: Boolean = false,
     /** The provider the "Ask" row offers for a question; null when there is no row (see AiAnswers.offerFor). */
     val aiOffer: com.pixel.intelligentsearch.core.ai.AiProvider? = null,
+    /** Whether [aiOffer] came from an implied question (no "?" or "ask " prefix), placed below web suggestions. */
+    val aiOfferImplied: Boolean = false,
     /** The answer to the question the user tapped Ask on, for this query only. */
     val aiAnswer: com.pixel.intelligentsearch.core.ai.AiAnswerState? = null,
     /**
@@ -142,7 +144,9 @@ data class SearchUiState(
         get() = aiOffer?.takeIf {
             enterAction == null && guessedAction == null && naturalAppSearch == null &&
                 miniInstrument == null && compoundModeRequest == null &&
-                (liveAnswer as? com.pixel.intelligentsearch.core.answers.LiveAnswer.Definition)?.query != query
+                (liveAnswer as? com.pixel.intelligentsearch.core.answers.LiveAnswer.Definition)?.query != query &&
+                (!aiOfferImplied || (mathResult == null && instantAnswer == null &&
+                    liveAnswer?.query != query && liveQuestion(query) == null))
         }
 
     /** What [query] asks to be answered inline: by its own words, else as a follow-up to the answer before it. */

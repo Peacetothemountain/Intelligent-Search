@@ -443,7 +443,9 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                 )
                                 val locLabel = buildString {
                                     append(fileLocationLabel(match))
-                                    if (match.matchedPage > 0) append(" · Page ${match.matchedPage}")
+                                    if (match.matchedPage > 0 && com.pixel.intelligentsearch.core.files.FileTextExtractor.isPdfFile(match)) {
+                                        append(" · Page ${match.matchedPage}")
+                                    }
                                 }
                                 Text(
                                     locLabel,

@@ -204,7 +204,9 @@ internal fun OverlayQuickLookSheet(
                     )
                     val subtitle = buildString {
                         append(fileLocationLabel(file))
-                        if (file.matchedPage > 0) append(" · Matched on page ${file.matchedPage}")
+                        if (file.matchedPage > 0 && com.pixel.intelligentsearch.core.files.FileTextExtractor.isPdfFile(file)) {
+                            append(" · Matched on page ${file.matchedPage}")
+                        }
                     }
                     Text(
                         text = subtitle,

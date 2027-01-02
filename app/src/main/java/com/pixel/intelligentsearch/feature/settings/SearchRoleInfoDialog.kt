@@ -117,10 +117,13 @@ internal fun SearchRoleInfoDialog(
                     // Once it is the default search engine there is nothing left to run.
                     if (!setupState.roleHeld) {
                         TextButton(onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                             // Every command: selecting the app alone fails while it isn't on the search engine list.
-                            val clip = android.content.ClipData.newPlainText("ADB Commands", com.pixel.intelligentsearch.core.system.SearchRoleManager.ADB_ACTIVATION_COMMANDS)
-                            clipboard?.setPrimaryClip(clip)
+                            com.pixel.intelligentsearch.core.ui.copyAnswerText(
+                                context,
+                                com.pixel.intelligentsearch.core.system.SearchRoleManager.ADB_ACTIVATION_COMMANDS,
+                                "ADB Commands",
+                                announce = false
+                            )
                             Toast.makeText(context, "ADB commands copied to clipboard.", Toast.LENGTH_SHORT).show()
                         }) {
                             Text("Copy Commands")
@@ -269,8 +272,12 @@ private fun DeveloperNoteCards(context: Context, scheme: androidx.compose.materi
                 trailing = {
                     IconButton(
                         onClick = {
-                            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("ADB Commands", com.pixel.intelligentsearch.core.system.SearchRoleManager.ADB_ACTIVATION_COMMANDS))
+                            com.pixel.intelligentsearch.core.ui.copyAnswerText(
+                                context,
+                                com.pixel.intelligentsearch.core.system.SearchRoleManager.ADB_ACTIVATION_COMMANDS,
+                                "ADB Commands",
+                                announce = false
+                            )
                             Toast.makeText(context, "ADB commands copied to clipboard.", Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.size(48.dp)

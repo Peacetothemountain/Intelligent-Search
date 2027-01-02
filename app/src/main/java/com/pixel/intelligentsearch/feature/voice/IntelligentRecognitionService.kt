@@ -396,6 +396,8 @@ class IntelligentRecognitionService : RecognitionService() {
         }
     }
 
+    // Third-party apps dictating through our system recognition service stay gated on Tor only,
+    // not Intelligent Search's own Web Search switch.
     private fun torActive(): Boolean = NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))
 
     /** The on-device recognizer, else another app's recognition service (when Tor isn't active); never the default one. */

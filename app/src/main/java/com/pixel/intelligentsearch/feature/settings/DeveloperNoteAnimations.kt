@@ -556,8 +556,7 @@ private fun openSetupStep(
             }
         }
         1 -> {
-            context.getSystemService(ClipboardManager::class.java)
-                ?.setPrimaryClip(ClipData.newPlainText("ADB Commands", SearchRoleManager.ADB_ACTIVATION_COMMANDS))
+            com.pixel.intelligentsearch.core.ui.copyAnswerText(context, SearchRoleManager.ADB_ACTIVATION_COMMANDS, "ADB Commands", announce = false)
             Toast.makeText(context, "ADB commands copied to clipboard.", Toast.LENGTH_SHORT).show()
         }
         else -> {

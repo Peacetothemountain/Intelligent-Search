@@ -176,8 +176,15 @@ class CorpusIndexManager @Inject constructor(
     private var cachedFiles: List<com.pixel.intelligentsearch.core.data.FileItem> = emptyList()
     @Volatile
     private var cachedFileUris: Set<String> = emptySet()
+    /** Each chosen folder's files from the last pass that read it, kept for a folder its provider can't list for now. */
+    private var cachedFilesByTreeUri: Map<String, List<com.pixel.intelligentsearch.core.data.FileItem>> = emptyMap()
+    /** The chosen photos from the last pass that could look them up. */
+    private var cachedPickedFiles: List<com.pixel.intelligentsearch.core.data.FileItem> = emptyList()
     @Volatile
     private var contentIndexJob: Job? = null
+    private val _fileIndexCapReached = MutableStateFlow(false)
+    /** Whether the last file pass found more files than are kept, or a chosen folder too big to look through whole. */
+    val fileIndexCapReached: StateFlow<Boolean> = _fileIndexCapReached.asStateFlow()
     private val _appsRevision = MutableStateFlow(0L)
     /** Monotonic revision incremented whenever indexed apps change (e.g. Private Space unlock or package change). */
     val appsRevision: StateFlow<Long> = _appsRevision.asStateFlow()
@@ -380,7 +387,7 @@ class CorpusIndexManager @Inject constructor(
             val jobs = listOf(
                 async { reindexAppsInternal(forceRefresh = true) },
                 async { reindexContactsInternal(onlyIfOlderThanMs = null, skipIfWatermarkUnchanged = false) },
-                async { reindexFilesInternal(onlyIfOlderThanMs = null) },
+                async { reindexFilesInternal(onlyIfOlderThanMs = null, bypassDirectoryCache = true) },
                 async { reindexCalendarInternal(onlyIfOlderThanMs = null) },
                 async { reindexShortcutsInternal(onlyIfOlderThanMs = null) }
             )
@@ -391,7 +398,8 @@ class CorpusIndexManager @Inject constructor(
     /** Forces a fresh file scan immediately (used by explicit pull-to-refresh on Discover Saved Searches). */
     fun forceReindexFiles() {
         scope.launch(ioDispatcher) {
-            reindexFilesInternal(onlyIfOlderThanMs = null)
+            // Asked for by the user: every folder is listed afresh rather than from the directory cache.
+            reindexFilesInternal(onlyIfOlderThanMs = null, bypassDirectoryCache = true)
         }
     }
 
@@ -586,7 +594,7 @@ class CorpusIndexManager @Inject constructor(
         return hash
     }
 
-    private suspend fun reindexFilesInternal(onlyIfOlderThanMs: Long? = null) {
+    private suspend fun reindexFilesInternal(onlyIfOlderThanMs: Long? = null, bypassDirectoryCache: Boolean = false) {
         filesMutex.withLock {
             // 0 means never indexed; the uptime clock is itself small just after boot, so it must not count as recent.
             if (onlyIfOlderThanMs != null && lastFilesIndexAtMs != 0L &&
@@ -598,8 +606,11 @@ class CorpusIndexManager @Inject constructor(
                     // Files search is off: drop the index + FTS5 content cache and cancel idle indexing.
                     contentIndexJob?.cancel()
                     contentIndexJob = null
-                    com.pixel.intelligentsearch.AppJob.FILE_CONTENT_INDEX.cancel(context)
+                    cancelFileJobs()
                     fileContentIndex.get().clearAll()
+                    cachedFilesByTreeUri = emptyMap()
+                    cachedPickedFiles = emptyList()
+                    _fileIndexCapReached.value = false
                     if (lastFilesCount != 0) {
                         cachedFiles = emptyList()
                         cachedFileUris = emptySet()
@@ -612,15 +623,22 @@ class CorpusIndexManager @Inject constructor(
                     // Without broad storage permissions (see UserGrantedFiles) MediaStore only returns
                     // this app's own files; the user's chosen folders and photos are the main source.
                     val includeHidden = UserGrantedFiles.includeHiddenFiles(prefs)
-                    val (granted, ownMedia) = coroutineScope {
-                        val grantedDeferred = async { UserGrantedFiles.loadAll(context, prefs) }
+                    val (load, ownMedia) = coroutineScope {
+                        val grantedDeferred = async { UserGrantedFiles.loadAllDetailed(context, prefs, bypassDirectoryCache) }
                         val ownMediaDeferred = async {
                             sources.recentFiles(limit = 300, includeHidden = includeHidden)
                                 .filter(UserGrantedFiles::keepsOwnMedia)
                         }
                         grantedDeferred.await() to ownMediaDeferred.await()
                     }
-                    val files = (granted + ownMedia).distinctBy { it.uri }
+                    val granted = keepUnreadFiles(load)
+                    val files = if (load.grantsUnavailable) {
+                        // Android's grant list couldn't be read: nothing found missing this time is taken as gone.
+                        (granted + ownMedia + cachedFiles).distinctBy { it.uri }
+                    } else {
+                        (granted + ownMedia).distinctBy { it.uri }
+                    }
+                    _fileIndexCapReached.value = load.hitCap
                     val fp = computeFilesFingerprint(files)
                     val changed = files.size != lastFilesCount || fp != lastFilesFingerprint
                     if (changed) {
@@ -631,33 +649,38 @@ class CorpusIndexManager @Inject constructor(
                         lastFilesCount = files.size
                         lastFilesFingerprint = fp
                     }
+                    val protectAll = load.grantsUnavailable || load.pickedMediaFailed
                     // Run a short off-Main incremental FTS5 pass on newest documents and keep the idle job scheduled.
                     if (files.isNotEmpty()) {
-                        com.pixel.intelligentsearch.AppJob.FILE_CONTENT_INDEX.schedule(context, keepExisting = true) {
-                            setRequiresDeviceIdle(true)
-                            setRequiresBatteryNotLow(true)
-                            setPeriodic(6L * 60L * 60L * 1000L)
-                            setPersisted(true)
-                        }
-                        if (changed || contentIndexJob == null) {
+                        com.pixel.intelligentsearch.core.files.FileContentIndex.schedulePeriodicIndex(context)
+                        val contentIndex = fileContentIndex.get()
+                        // Also when nothing changed, while documents still wait: each overlay open works off some of them.
+                        val shouldRunForeground = changed ||
+                            (contentIndexJob?.isActive != true && contentIndex.hasPendingDocuments(files))
+                        if (shouldRunForeground) {
                             contentIndexJob?.cancel()
                             contentIndexJob = scope.launch(ioDispatcher) {
                                 val updated = runCatching {
-                                    fileContentIndex.get().indexFilesIncremental(
+                                    contentIndex.indexFilesIncremental(
                                         files = files,
                                         maxFilesToExtract = 25,
-                                        timeBudgetMs = 2_500L
+                                        timeBudgetMs = 2_500L,
+                                        protectedTreeUris = load.failedTreeUris,
+                                        protectAllExisting = protectAll
                                     )
                                 }.getOrDefault(0)
                                 if (updated > 0) {
                                     _fileContentRevision.update { it + 1 }
                                 }
+                                scheduleContentCatchUp(files)
                             }
+                        } else if (contentIndexJob?.isActive != true) {
+                            scheduleContentCatchUp(files)
                         }
-                    } else {
+                    } else if (!load.grantsUnavailable && load.failedTreeUris.isEmpty() && !load.pickedMediaFailed) {
                         contentIndexJob?.cancel()
                         contentIndexJob = null
-                        com.pixel.intelligentsearch.AppJob.FILE_CONTENT_INDEX.cancel(context)
+                        cancelFileJobs()
                         fileContentIndex.get().clearAll()
                     }
                     Log.d(TAG, "Indexed ${files.size} files (${granted.size} from chosen folders and photos)")
@@ -669,6 +692,51 @@ class CorpusIndexManager @Inject constructor(
                 Log.e(TAG, "Failed indexing files: ${e.javaClass.simpleName}") // messages can name files
             }
         }
+    }
+
+    /**
+     * The chosen folders' and photos' files from [load], with the earlier files of any folder that couldn't be read
+     * this time, and the earlier photos when they couldn't be looked up, so a provider outage never drops them from
+     * name search. Remembers what was read for the next pass. Call holding [filesMutex].
+     */
+    private fun keepUnreadFiles(load: UserGrantedFiles.FolderLoadResult): List<com.pixel.intelligentsearch.core.data.FileItem> {
+        if (load.grantsUnavailable) return load.files // caches kept as they are; the caller adds the earlier files
+        val treeUris = HashSet<String>()
+        for (files in load.filesByTreeUri.values) for (file in files) treeUris.add(file.uri)
+        val picked = load.files.filter { it.uri !in treeUris }
+        val byTree = HashMap<String, List<com.pixel.intelligentsearch.core.data.FileItem>>(load.filesByTreeUri.size * 2)
+        val kept = ArrayList<com.pixel.intelligentsearch.core.data.FileItem>(load.files.size)
+        val keptPicked = if (load.pickedMediaFailed) (picked + cachedPickedFiles).distinctBy { it.uri } else picked
+        kept.addAll(keptPicked)
+        for ((tree, files) in load.filesByTreeUri) {
+            val merged = if (tree in load.failedTreeUris) {
+                (files + cachedFilesByTreeUri[tree].orEmpty()).distinctBy { it.uri }
+            } else {
+                files
+            }
+            byTree[tree] = merged
+            kept.addAll(merged)
+        }
+        cachedFilesByTreeUri = byTree
+        cachedPickedFiles = keptPicked
+        return kept.distinctBy { it.uri }
+    }
+
+    /** Backlog passes for what the foreground pass left: documents now, images while charging. */
+    private suspend fun scheduleContentCatchUp(files: List<com.pixel.intelligentsearch.core.data.FileItem>) {
+        try {
+            fileContentIndex.get().scheduleCatchUpIfPending(context, files)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Content catch-up not scheduled: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun cancelFileJobs() {
+        com.pixel.intelligentsearch.AppJob.FILE_CONTENT_INDEX.cancel(context)
+        com.pixel.intelligentsearch.AppJob.FILE_CONTENT_CATCH_UP.cancel(context)
+        com.pixel.intelligentsearch.AppJob.FILE_OCR_CATCH_UP.cancel(context)
     }
 
     /**

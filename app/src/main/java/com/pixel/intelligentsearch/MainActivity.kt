@@ -74,6 +74,39 @@ open class MainActivity :
     /** Exported entry points (SearchActivity, DiscoverActivity) ignore privileged internal action extras. */
     protected open val isExportedEntry: Boolean get() = false
 
+    /**
+     * Single gate for untrusted or mutable entry intents: exported entries AND widget bar taps
+     * ([com.pixel.intelligentsearch.feature.widget.SearchWidgetProvider.ACTION_WIDGET_BAR_TAP], whose PendingIntent
+     * stays mutable solely to receive launcher `sourceBounds`) never honor privileged extras or launch actions.
+     */
+    private fun isRestrictedEntry(intent: Intent?): Boolean =
+        isExportedEntry || intent?.action == com.pixel.intelligentsearch.feature.widget.SearchWidgetProvider.ACTION_WIDGET_BAR_TAP
+
+    /**
+     * Rebuilds a mutable widget bar-tap [Intent] from an explicit allowlist so any extras injected by a third-party
+     * widget host via `Intent.fillIn()` are discarded before any activity code inspects them.
+     */
+    private fun sanitizeWidgetBarTapIntent(raw: Intent?): Intent? {
+        if (raw == null || raw.action != com.pixel.intelligentsearch.feature.widget.SearchWidgetProvider.ACTION_WIDGET_BAR_TAP) {
+            return raw
+        }
+        return Intent(raw.action).apply {
+            component = raw.component
+            flags = raw.flags
+            identifier = raw.identifier
+            sourceBounds = raw.sourceBounds
+            runCatching { raw.getIntArrayExtra(com.pixel.intelligentsearch.feature.search.BarOrigin.EXTRA_BAR_SHAPE) }
+                .getOrNull()
+                ?.let { putExtra(com.pixel.intelligentsearch.feature.search.BarOrigin.EXTRA_BAR_SHAPE, it) }
+            val launchUptime = runCatching {
+                raw.getLongExtra(com.pixel.intelligentsearch.feature.widget.WidgetLaunchReceiver.EXTRA_LAUNCH_UPTIME_MS, 0L)
+            }.getOrDefault(0L)
+            if (launchUptime > 0L) {
+                putExtra(com.pixel.intelligentsearch.feature.widget.WidgetLaunchReceiver.EXTRA_LAUNCH_UPTIME_MS, launchUptime)
+            }
+        }
+    }
+
     /** Whether this entry opens directly into the Discover page (with the keyboard kept hidden). */
     protected open val startInDiscover: Boolean get() = false
 
@@ -89,7 +122,7 @@ open class MainActivity :
     private var disableWallpaperHold by androidx.compose.runtime.mutableStateOf(false)
 
     private fun shouldDisableWallpaperHold(intent: Intent?): Boolean =
-        Companion.shouldDisableWallpaperHold(isExportedEntry = isExportedEntry, intent = intent)
+        Companion.shouldDisableWallpaperHold(isExportedEntry = isRestrictedEntry(intent), intent = intent)
 
     /**
      * True while the overlay has opened its own settings above it, which may come back to it (Back Swipe to Overlay). */
@@ -128,7 +161,7 @@ open class MainActivity :
      */
     private fun waitForUnlockIfLocked() {
         val keyguard = getSystemService(android.app.KeyguardManager::class.java) ?: return
-        val fromAssistant = !isExportedEntry &&
+        val fromAssistant = !isRestrictedEntry(intent) &&
             runCatching { intent?.getStringExtra("voice_source") == "assistant_overlay" }.getOrDefault(false)
         if (!keyguard.isKeyguardLocked) {
             awaitingUnlock = false
@@ -573,11 +606,12 @@ open class MainActivity :
     }
 
     override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
+        val safeIntent = sanitizeWidgetBarTapIntent(intent) ?: intent
+        super.onNewIntent(safeIntent)
         // A search that reached an overlay already closing (it went out of sight a moment before) opens a fresh one
         // rather than go down with it.
         if (isFinishing) {
-            reopenFresh(intent)
+            reopenFresh(safeIntent)
             return
         }
         searchSinceStop = true
@@ -593,15 +627,15 @@ open class MainActivity :
                 overridePendingTransition(0, 0)
             }
         }
-        setIntent(intent)
-        barOrigin = tappedBar(intent)
-        disableWallpaperHold = shouldDisableWallpaperHold(intent)
+        setIntent(safeIntent)
+        barOrigin = tappedBar(safeIntent)
+        disableWallpaperHold = shouldDisableWallpaperHold(safeIntent)
         if (disableWallpaperHold) {
             wallpaperHeld = false
             window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
             if (translucentLaunch) runCatching { setTranslucent(true) }
         }
-        if (handleIntent(intent)) {
+        if (handleIntent(safeIntent)) {
             pendingVoiceAfterUnlock = false
             return
         }
@@ -614,14 +648,14 @@ open class MainActivity :
             pendingVoiceAfterUnlock = false
             clearConsumedQuery()
             applySoftInputMode(keyboardVisible = false)
-            intent.let(discoverRequests::take)
+            if (!isRestrictedEntry(safeIntent)) safeIntent.let(discoverRequests::take)
             clearConsumedOneShotExtras()
             return
         }
         searchViewModel.openFresh()
-        val queryExtra = readSanitizedQueryExtra(intent)
-        val confirmedInternalQuery = com.pixel.intelligentsearch.core.security.InternalLaunchToken.isInternal(intent) &&
-            runCatching { intent.getBooleanExtra(EXTRA_CONFIRMED_QUERY, false) }.getOrDefault(false)
+        val queryExtra = readSanitizedQueryExtra(safeIntent)
+        val confirmedInternalQuery = com.pixel.intelligentsearch.core.security.InternalLaunchToken.isInternal(safeIntent) &&
+            runCatching { safeIntent.getBooleanExtra(EXTRA_CONFIRMED_QUERY, false) }.getOrDefault(false)
         clearConsumedQuery()
         if (queryExtra.isNotEmpty()) {
             if (confirmedInternalQuery) {
@@ -632,8 +666,8 @@ open class MainActivity :
         } else {
             searchViewModel.onQueryChanged("")
         }
-        applyCalculatorRequest(intent)
-        requestVoiceIfAsked(intent, restoreKeyboard = !searchViewModel.calculatorKeyboard.value)
+        applyCalculatorRequest(safeIntent)
+        requestVoiceIfAsked(safeIntent, restoreKeyboard = !searchViewModel.calculatorKeyboard.value)
         if (pendingVoiceAfterUnlock) waitForUnlockIfLocked()
         clearConsumedOneShotExtras()
     }
@@ -641,11 +675,11 @@ open class MainActivity :
     /**
      * The widget's Calculator shortcut opens search with the in-app Material 3 calculator keypad and keeps the system
      * soft keyboard tucked away so it doesn't cover the keypad; any other open restores normal text input. Asked only
-     * through the private WidgetActivity: SearchActivity is exported, so there the extra is ignored.
+     * through the private WidgetActivity: exported and mutable bar-tap entries ignore the extra.
      */
     private fun applyCalculatorRequest(intent: Intent?) {
         val calculatorEnabled = SettingsManager.storedPrefs(this)[SettingsManager.SEARCH_CALCULATOR]
-        val asked = !isExportedEntry &&
+        val asked = !isRestrictedEntry(intent) &&
             calculatorEnabled &&
             hasBooleanOrStringTrueExtra(intent, com.pixel.intelligentsearch.feature.widget.EXTRA_CALCULATOR)
         searchViewModel.setCalculatorKeyboard(asked)
@@ -657,11 +691,11 @@ open class MainActivity :
     /**
      * The assistant gesture with Start Assistant with Voice on asks the search screen to start listening, with the
      * keyboard kept down. With [restoreKeyboard], a plain open puts the keyboard mode back after an earlier voice one.
-     * The assistant asks through the private WidgetActivity. Exported entries ignore the extra so another app cannot
-     * open search with the microphone on.
+     * The assistant asks through the private WidgetActivity. Exported and mutable bar-tap entries ignore the extra so
+     * another app cannot open search with the microphone on.
      */
     private fun requestVoiceIfAsked(intent: Intent?, restoreKeyboard: Boolean = false) {
-        val startVoice = !isExportedEntry &&
+        val startVoice = !isRestrictedEntry(intent) &&
             intent?.getBooleanExtra(com.pixel.intelligentsearch.feature.voice.IntelligentVoiceInteractionSession.EXTRA_START_VOICE, false) == true
         if (startVoice) {
             applySoftInputMode(keyboardVisible = false)
@@ -745,6 +779,7 @@ open class MainActivity :
         splashScreen.setOnExitAnimationListener { splashScreenView ->
             splashScreenView.remove()
         }
+        sanitizeWidgetBarTapIntent(intent)?.let { if (it !== intent) setIntent(it) }
 
         if (!startInDiscover) {
             window.setBackgroundDrawable(android.graphics.Color.TRANSPARENT.toDrawable())
@@ -865,7 +900,7 @@ open class MainActivity :
             // Only a fresh open starts voice: a recreated activity (rotation) still carries the extra but must not restart it.
             if (savedInstanceState == null) requestVoiceIfAsked(launchIntent)
             // Skip creating SearchViewModel eagerly before setContent when no calculator shortcut extra is present (default is false).
-            if (savedInstanceState == null && !isExportedEntry && hasBooleanOrStringTrueExtra(launchIntent, com.pixel.intelligentsearch.feature.widget.EXTRA_CALCULATOR)) {
+            if (savedInstanceState == null && !isRestrictedEntry(launchIntent) && hasBooleanOrStringTrueExtra(launchIntent, com.pixel.intelligentsearch.feature.widget.EXTRA_CALCULATOR)) {
                 applyCalculatorRequest(launchIntent)
             }
             if (savedInstanceState != null) {
@@ -886,7 +921,7 @@ open class MainActivity :
         } else {
             val launchIntent = intent
             clearConsumedQuery()
-            if (savedInstanceState == null) launchIntent?.let(discoverRequests::take)
+            if (savedInstanceState == null && !isRestrictedEntry(launchIntent)) launchIntent?.let(discoverRequests::take)
             clearConsumedOneShotExtras()
         }
 
@@ -1159,7 +1194,7 @@ open class MainActivity :
         if (intent == null) return false
         when {
             intent.action == com.pixel.intelligentsearch.core.data.GlobalSearchProvider.ACTION_OPEN_APP -> openAppFromSearch(intent)
-            isExportedEntry -> return false
+            isRestrictedEntry(intent) -> return false
             intent.action == "com.pixel.intelligentsearch.LAUNCH_GEMINI_OVERLAY" ||
                 hasBooleanOrStringTrueExtra(intent, "launch_gemini_overlay") -> {
                 if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))) {
@@ -1259,6 +1294,9 @@ open class MainActivity :
     }
 
     private fun readSanitizedQueryExtra(intent: Intent?): String {
+        if (intent?.action == com.pixel.intelligentsearch.feature.widget.SearchWidgetProvider.ACTION_WIDGET_BAR_TAP) {
+            return ""
+        }
         val raw = runCatching {
             intent?.getStringExtra("query")
                 ?: intent?.getStringExtra(SearchManager.QUERY)

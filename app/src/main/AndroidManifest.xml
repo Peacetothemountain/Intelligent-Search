@@ -567,6 +567,13 @@
             android:process=":reader"
             android:exported="false" />
 
+        <!-- Isolated PDF text extraction using Android's PdfRenderer / PdfRendererPreV: runs under an isolated
+             UID with no permissions, files, or network access so untrusted PDFs never run native code in the app's UID. -->
+        <service
+            android:name="com.pixel.intelligentsearch.core.files.PdfTextExtractorService"
+            android:isolatedProcess="true"
+            android:exported="false" />
+
         <!-- Handles +5 min, End & Restore, and Dismiss actions from Live Updates progress pills (internal only). -->
         <receiver
             android:name="com.pixel.intelligentsearch.core.glance.LiveUpdateActionReceiver"

@@ -181,6 +181,8 @@ class VoiceNebulaActivity : ComponentActivity() {
     private var barBottom by mutableIntStateOf(-1)
     private var themeMode by mutableStateOf(ThemeMode.SYSTEM)
     private var torActiveCached: Boolean = false
+    private var webOffCached: Boolean = false
+    private val onDeviceOnlySpeech: Boolean get() = torActiveCached || webOffCached
     private var retriedWithoutFeed: Boolean = false
     private var listenGeneration: Int = 0
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -210,7 +212,7 @@ class VoiceNebulaActivity : ComponentActivity() {
             )
             com.pixel.intelligentsearch.core.system.openSettingsPageToGrant(this, appSettings)
             finishQuietly()
-        } else if (torActiveCached) {
+        } else if (onDeviceOnlySpeech) {
             android.widget.Toast.makeText(this, "Microphone permission is required for voice search.", android.widget.Toast.LENGTH_SHORT).show()
             finishQuietly()
         } else {
@@ -223,7 +225,7 @@ class VoiceNebulaActivity : ComponentActivity() {
         awaitingPermissionPrompt = true
         runCatching { askMic.launch(Manifest.permission.RECORD_AUDIO) }.onFailure {
             awaitingPermissionPrompt = false
-            if (torActiveCached) finishQuietly() else openFallbackVoice()
+            if (onDeviceOnlySpeech) finishQuietly() else openFallbackVoice()
         }
     }
 
@@ -239,6 +241,7 @@ class VoiceNebulaActivity : ComponentActivity() {
         val prefs = SettingsManager.storedPrefs(this)
         themeMode = ThemeMode.resolve(prefs)
         torActiveCached = NetworkPolicy.torSelected(prefs)
+        webOffCached = !prefs[SettingsManager.SEARCH_WEB]
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when (phase) {
@@ -257,14 +260,14 @@ class VoiceNebulaActivity : ComponentActivity() {
             }
         }
         if (isFinishing || isDestroyed) return
-        val tor = torActiveCached
-        if (tor) {
+        if (onDeviceOnlySpeech) {
             if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-                android.widget.Toast.makeText(
-                    applicationContext,
-                    "Voice search needs on-device speech while Tor is your search engine.",
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
+                val message = if (torActiveCached) {
+                    "Voice search needs on-device speech while Tor is your search engine."
+                } else {
+                    "Voice search needs on-device speech while Web search is off."
+                }
+                android.widget.Toast.makeText(applicationContext, message, android.widget.Toast.LENGTH_SHORT).show()
                 finishQuietly()
                 return
             }
@@ -287,6 +290,7 @@ class VoiceNebulaActivity : ComponentActivity() {
         val prefs = SettingsManager.storedPrefs(this)
         themeMode = ThemeMode.resolve(prefs)
         torActiveCached = NetworkPolicy.torSelected(prefs)
+        webOffCached = !prefs[SettingsManager.SEARCH_WEB]
         val hasMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (phase == Phase.Closing && hasMic) {
             main.removeCallbacksAndMessages(null)
@@ -326,10 +330,10 @@ class VoiceNebulaActivity : ComponentActivity() {
     private fun listen(feedAudio: Boolean = true) {
         if (feedAudio) retriedWithoutFeed = false
         val sessionGen = ++listenGeneration
-        val tor = torActiveCached
+        val onDeviceOnly = onDeviceOnlySpeech
         audioFocus.request()
         val r = runCatching {
-            if (tor) {
+            if (onDeviceOnly) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
             } else {
                 // Route directly to the device's other recognition service so being default assistant doesn't bounce through ourselves.
@@ -339,7 +343,7 @@ class VoiceNebulaActivity : ComponentActivity() {
             }
         }.getOrNull() ?: run {
             stopListening()
-            if (tor) finishQuietly() else openFallbackVoice()
+            if (onDeviceOnly) finishQuietly() else openFallbackVoice()
             return
         }
         recognizer = r
@@ -364,7 +368,7 @@ class VoiceNebulaActivity : ComponentActivity() {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-            .apply { if (tor) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true) }
+            .apply { if (onDeviceOnly) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true) }
         main.postDelayed(enough, LONGEST_MS)
         createdFeed?.let {
             // One session for as long as the audio runs; the first phrase heard is the search (see [recognitionListener]).
@@ -375,7 +379,7 @@ class VoiceNebulaActivity : ComponentActivity() {
             r.startListening(intent)
         } catch (e: Exception) {
             stopListening()
-            if (tor) finishQuietly() else openFallbackVoice()
+            if (onDeviceOnly) finishQuietly() else openFallbackVoice()
         }
     }
 
@@ -490,7 +494,7 @@ class VoiceNebulaActivity : ComponentActivity() {
                 error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> done(heard)
                 else -> {
                     stopListening()
-                    if (torActiveCached) {
+                    if (onDeviceOnlySpeech) {
                         android.widget.Toast.makeText(this@VoiceNebulaActivity, "Voice search isn't available right now.", android.widget.Toast.LENGTH_SHORT).show()
                         close()
                     } else {

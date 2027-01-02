@@ -9,8 +9,10 @@ import com.pixel.intelligentsearch.core.data.settings.get
  * and the system search provider agree. Nothing here sends anything; callers ask before they do.
  *
  * - While Tor is the search engine nothing goes out except through Tor Browser: no suggestions, answers, rates, AI
- *   questions or icon fetches.
- * - Web (the Search Sources master switch) off means no web traffic at all.
+ *   questions, icon fetches, online speech, or Play services ML Kit downloads/OCR.
+ * - Web (the Search Sources master switch) off means no web traffic from Intelligent Search: in-app speech stays
+ *   on-device (third-party apps dictating through our system recognition service remain gated on Tor only) and Play
+ *   services model downloads are blocked (already-installed local image text recognition can still run on-device).
  * - Live web suggestions and the instant answers that send what was typed (definitions, forecasts) also need Web
  *   Suggestions on, which is their only switch.
  */
@@ -36,6 +38,17 @@ object NetworkPolicy {
     fun isTorEngine(engine: String): Boolean = TOR_ENGINES.any { engine.trim().equals(it, ignoreCase = true) }
 
     fun torSelected(prefs: SharedPreferences): Boolean = isTorEngine(prefs[SettingsManager.SEARCH_ENGINE])
+
+    /**
+     * Master transport floor: whether the app may initiate direct HTTPS/network traffic at all (Web on and not Tor).
+     * Used by transport layers as fail-closed defense in depth alongside per-feature checks.
+     */
+    fun networkTrafficAllowed(prefs: SharedPreferences): Boolean =
+        prefs[SettingsManager.SEARCH_WEB] && !torSelected(prefs)
+
+    /** Whether voice search must stay strictly on-device without sending audio to an online recognizer. */
+    fun onDeviceSpeechOnly(prefs: SharedPreferences): Boolean =
+        torSelected(prefs) || !prefs[SettingsManager.SEARCH_WEB]
 
     /** Whether [engine] has a suggestion service to ask: not Tor, and not a custom search address. */
     fun engineSuggests(engine: String): Boolean = !isTorEngine(engine) && !engine.equals(CUSTOM_ENGINE, ignoreCase = true)

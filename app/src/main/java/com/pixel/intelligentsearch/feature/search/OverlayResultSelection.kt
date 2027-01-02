@@ -177,7 +177,7 @@ internal fun topSettingIn(
     val rowAbove = state.mathResult != null || answerAbove || state.liveAnswer?.query == state.query ||
         state.volumeSlider != null || state.spellingSuggestion != null ||
         state.directActions.isNotEmpty() || state.aiAnswer != null ||
-        (state.askAi != null && AiAnswers.questionIn(state.query) != null)
+        (state.askAi != null && !state.aiOfferImplied && AiAnswers.questionIn(state.query) != null)
     if (rowAbove) return null
     val order = resultSectionOrder(appWeight, webWeight, contactWeight, fileWeight, state.androidSettings.any { it.isStrongMatch })
     val above = order.takeWhile { it != "android_settings" }

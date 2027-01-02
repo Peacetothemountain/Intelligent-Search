@@ -653,7 +653,7 @@ private fun ColumnScope.ShareSheet(look: Look, phoneDark: Boolean, onClose: () -
     }
     SheetButtonGroup {
         PreviewButton("Copy Code", ButtonKind.Tonal, icon = Symbols.ContentCopy) {
-            context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Look code", code))
+            com.pixel.intelligentsearch.core.ui.copyAnswerText(context, code, "Look code", announce = false)
             onClose()
             snack(Snack("Code copied."))
         }

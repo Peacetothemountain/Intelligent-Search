@@ -266,9 +266,11 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
         )
 
         /**
-         * Immutable, except the taps that need to know where the bar is: the launcher adds that to a tap's intent, and
-         * only a mutable one keeps it. Search grows out of the bar with it, and the voice nebula sits right above the
-         * bar. Both are explicit, and what this app set (the target) can't be replaced by what the launcher adds.
+         * Immutable, except the taps that genuinely need launcher-supplied `sourceBounds`: the search bar pill (which
+         * grows out of the bar via [SearchWidgetProvider.ACTION_WIDGET_BAR_TAP]) and [VoiceNebulaActivity] (which
+         * anchors above the bar and reads only `sourceBounds`). Every other [WidgetActivity] shortcut — including
+         * doodles, voice, Gemini Live, Lens, and Calculator — stays [PendingIntent.FLAG_IMMUTABLE] so a widget host
+         * cannot fill in privileged extras.
          */
         fun tapFlags(target: Intent): Int =
             if (growsFromBar(target) || target.component?.className == VoiceNebulaActivity::class.java.name) {
@@ -277,8 +279,10 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_IMMUTABLE
             }
 
-        /** Whether [target] is the search overlay the bar opens. */
-        fun growsFromBar(target: Intent): Boolean = target.component?.className == WidgetActivity::class.java.name
+        /** Whether [target] is the search bar pill tap that grows the search overlay out of the bar. */
+        fun growsFromBar(target: Intent): Boolean =
+            target.component?.className == WidgetActivity::class.java.name &&
+                target.action == SearchWidgetProvider.ACTION_WIDGET_BAR_TAP
     }
 }
 

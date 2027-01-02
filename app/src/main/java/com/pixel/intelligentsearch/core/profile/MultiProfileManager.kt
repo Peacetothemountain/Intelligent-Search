@@ -515,6 +515,7 @@ class MultiProfileManager @Inject constructor(
             }
             try {
                 val activities: List<LauncherActivityInfo> = la.getActivityList(null, desc.userHandle)
+                if (activities.isNotEmpty()) com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
                 for (activity in activities) {
                     appList.add(
                         AppItem(

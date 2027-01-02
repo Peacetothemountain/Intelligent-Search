@@ -241,12 +241,17 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // Discover's widget reader runs in its own short-lived process; it needs none of the app's start-up work, and
-        // settings written from a second process could clash with the app's own.
-        if (getProcessName().endsWith(":reader")) return
+        // Isolated PDF extraction and Discover's `:reader` widget process need none of the app's startup work, and
+        // settings written from a secondary process could clash with the app's own.
+        if (android.os.Process.isIsolated() || getProcessName().endsWith(":reader")) return
         // Kick off async XML disk preload early to overlap with Activity launch (no keys read here).
         runCatching { getSharedPreferences(SettingsManager.PREFS_NAME, MODE_PRIVATE) }
         isMainProcess = true
+        com.pixel.intelligentsearch.core.net.HttpsClient.installProcessNetworkGate {
+            com.pixel.intelligentsearch.core.security.NetworkPolicy.networkTrafficAllowed(
+                SettingsManager.storedPrefs(this@App)
+            )
+        }
         appListLocales = resources.configuration.locales
         widgetDensityDpi = resources.configuration.densityDpi
         DynamicThemeDetector.onThemeChangedCallback = {
@@ -256,8 +261,12 @@ class App : Application() {
         setupStrictMode()
         registerMemoryBudgetListener()
         registerHiddenUiCacheReclaimer()
-        // Gives back the notification channel if a voice search's unmute was dropped after its screen closed.
+        // Gives back the notification channel if a voice search's unmute was dropped after its screen closed,
+        // including after an abrupt process death during the 1.5 s mute window.
         registerActivityLifecycleCallbacks(com.pixel.intelligentsearch.feature.voice.QuietEarcons.LeftMutedCheck)
+        if (!com.pixel.intelligentsearch.core.util.isRobolectricTest) {
+            com.pixel.intelligentsearch.feature.voice.QuietEarcons.recoverOnProcessStart(this)
+        }
         // Full background warmup is triggered lazily on the first Activity, boot broadcast, or widget update so
         // headless service binds (RecognitionService, VoiceInteractionService, AppFunctionService, NotificationAccess)
         // stay lean without instantiating profile receivers, currency sync, or widget watchers.

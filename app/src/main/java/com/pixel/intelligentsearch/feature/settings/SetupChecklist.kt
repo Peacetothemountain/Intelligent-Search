@@ -198,8 +198,7 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("ADB Commands", SearchRoleManager.ADB_ACTIVATION_COMMANDS))
+                    com.pixel.intelligentsearch.core.ui.copyAnswerText(context, SearchRoleManager.ADB_ACTIVATION_COMMANDS, "ADB Commands", announce = false)
                     Toast.makeText(context, "ADB commands copied to clipboard.", Toast.LENGTH_SHORT).show()
                     showSearchBarHelp = false
                 }) { Text("Copy Commands") }

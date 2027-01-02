@@ -255,6 +255,14 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
         val here = com.pixel.intelligentsearch.core.answers.AndroidDeviceLocation(app)
         if (!here.permitted()) return@withContext null
         val from = here.approximate() ?: return@withContext null
+        // Re-check after suspending for location: user may have enabled Tor or turned Web off while waiting for a fix.
+        if (com.pixel.intelligentsearch.core.security.NetworkPolicy.siteBlock(
+                com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(app)
+            ) != null
+        ) {
+            places.clear()
+            return@withContext null
+        }
         val to = places[event.location]
             ?: geocode(event.location)?.also { places[event.location] = it }
             ?: return@withContext null

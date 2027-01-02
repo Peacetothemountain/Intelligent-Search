@@ -16,6 +16,7 @@ import android.util.Log
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
+import com.pixel.intelligentsearch.core.data.settings.get
 import kotlin.math.pow
 
 /**
@@ -223,10 +224,23 @@ class Dictation(private val context: Context) {
         listen(keepFeed = false)
     }
 
-    private fun torOnlyOnDevice(): Boolean =
-        com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(
-            com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(context)
-        )
+    private fun onDeviceSpeechPolicy(): OnDeviceSpeechPolicy {
+        val prefs = com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(context)
+        if (!com.pixel.intelligentsearch.core.security.NetworkPolicy.onDeviceSpeechOnly(prefs)) {
+            return OnDeviceSpeechPolicy.ALLOW_ONLINE
+        }
+        return if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(prefs)) {
+            OnDeviceSpeechPolicy.TOR
+        } else {
+            OnDeviceSpeechPolicy.WEB_OFF
+        }
+    }
+
+    private fun onDeviceUnavailableMessage(policy: OnDeviceSpeechPolicy): String = when (policy) {
+        OnDeviceSpeechPolicy.TOR -> "Voice search needs on-device speech while Tor is your search engine."
+        OnDeviceSpeechPolicy.WEB_OFF -> "Voice search needs on-device speech while Web search is off."
+        OnDeviceSpeechPolicy.ALLOW_ONLINE -> "Voice search isn't available right now."
+    }
 
     private fun listen(keepFeed: Boolean = false) {
         release(keepFeed = keepFeed)
@@ -238,21 +252,22 @@ class Dictation(private val context: Context) {
         generation++
         listeningStarted = false
         onDevice = false
-        val tor = torOnlyOnDevice()
-        if (tor) stayOnDevice = true
+        val speechPolicy = onDeviceSpeechPolicy()
+        val onDeviceOnly = speechPolicy != OnDeviceSpeechPolicy.ALLOW_ONLINE
+        if (onDeviceOnly) stayOnDevice = true
         val localeSig = if (Build.VERSION.SDK_INT >= 33 && !languageChecked) currentLocaleSignature(context) else null
         val cachedSupport = if (localeSig != null && !preferDefaultEngine) {
-            lookupLanguageSupportCache(context, localeSig, tor)
+            lookupLanguageSupportCache(context, localeSig, onDeviceOnly)
         } else {
             null
         }
-        val useCachedOnline = cachedSupport != null && !cachedSupport.onDeviceSupported && !tor && !stayOnDevice
+        val useCachedOnline = cachedSupport != null && !cachedSupport.onDeviceSupported && !onDeviceOnly && !stayOnDevice
         val r = try {
-            if (tor) {
+            if (onDeviceOnly) {
                 if (SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
                     SpeechRecognizer.createOnDeviceSpeechRecognizer(context).also { onDevice = true }
                 } else {
-                    fail("Voice search needs on-device speech while Tor is your search engine.")
+                    fail(onDeviceUnavailableMessage(speechPolicy))
                     return
                 }
             } else if (!preferDefaultEngine && !useCachedOnline && Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
@@ -266,8 +281,8 @@ class Dictation(private val context: Context) {
             }
         } catch (e: Throwable) {
             invalidateLanguageSupportCache()
-            if (tor) {
-                fail("Voice search needs on-device speech while Tor is your search engine.")
+            if (onDeviceOnly) {
+                fail(onDeviceUnavailableMessage(speechPolicy))
                 return
             }
             Log.w(TAG, "On-device recognizer unavailable, using the default", e)
@@ -287,7 +302,7 @@ class Dictation(private val context: Context) {
             language = cachedSupport.localeTag
             startListening(r)
         } else if (Build.VERSION.SDK_INT >= 33 && !languageChecked) {
-            checkLanguages(r, tor, localeSig ?: currentLocaleSignature(context))
+            checkLanguages(r, onDeviceOnly, localeSig ?: currentLocaleSignature(context))
         } else {
             startListening(r)
         }
@@ -316,7 +331,7 @@ class Dictation(private val context: Context) {
      * first language).
      */
     @androidx.annotation.RequiresApi(33)
-    private fun checkLanguages(r: SpeechRecognizer, tor: Boolean, localeSignature: String) {
+    private fun checkLanguages(r: SpeechRecognizer, onDeviceOnly: Boolean, localeSignature: String) {
         languageChecked = true
         val asked = generation
         fun answered(tag: String?, goOnline: Boolean, backOnDevice: Boolean = false, offline: Boolean = false) {
@@ -349,7 +364,7 @@ class Dictation(private val context: Context) {
                             storeLanguageSupportCache(
                                 context = context,
                                 localeSignature = localeSignature,
-                                tor = tor,
+                                onDeviceOnly = onDeviceOnly,
                                 onDeviceSupported = onDevice,
                                 localeTag = first,
                                 onDeviceFallbackTag = if (onDevice) first else onDeviceFallback
@@ -357,14 +372,14 @@ class Dictation(private val context: Context) {
                             answered(first, goOnline = false)
                         }
                         // The on-device engine lacks the first language: the online engine is asked next unless Tor
-                        // requires staying strictly on-device.
+                        // or Web-Off requires staying strictly on-device.
                         onDevice && !stayOnDevice && known.isNotEmpty() -> answered(tag, goOnline = true)
                         // The online engine lacks it too: back to the on-device engine in its best language.
                         !onDevice && onDeviceFallback != null -> {
                             storeLanguageSupportCache(
                                 context = context,
                                 localeSignature = localeSignature,
-                                tor = tor,
+                                onDeviceOnly = onDeviceOnly,
                                 onDeviceSupported = true,
                                 localeTag = onDeviceFallback,
                                 onDeviceFallbackTag = onDeviceFallback
@@ -376,7 +391,7 @@ class Dictation(private val context: Context) {
                                 storeLanguageSupportCache(
                                     context = context,
                                     localeSignature = localeSignature,
-                                    tor = tor,
+                                    onDeviceOnly = onDeviceOnly,
                                     onDeviceSupported = true,
                                     localeTag = tag,
                                     onDeviceFallbackTag = tag
@@ -694,10 +709,12 @@ class Dictation(private val context: Context) {
     companion object {
         private const val TAG = "Dictation"
 
+        private enum class OnDeviceSpeechPolicy { ALLOW_ONLINE, TOR, WEB_OFF }
+
         private class CachedLanguageSupport(
             val appContextRef: java.lang.ref.WeakReference<Context>,
             val localeSignature: String,
-            val tor: Boolean,
+            val onDeviceOnly: Boolean,
             val onDeviceSupported: Boolean,
             val localeTag: String?,
             val onDeviceFallbackTag: String?
@@ -712,20 +729,20 @@ class Dictation(private val context: Context) {
         private fun lookupLanguageSupportCache(
             context: Context,
             localeSignature: String,
-            tor: Boolean
+            onDeviceOnly: Boolean
         ): CachedLanguageSupport? {
             val appCtx = context.applicationContext ?: context
             return cachedLanguageSupport?.takeIf {
                 it.appContextRef.get() === appCtx &&
                     it.localeSignature == localeSignature &&
-                    it.tor == tor
+                    it.onDeviceOnly == onDeviceOnly
             }
         }
 
         private fun storeLanguageSupportCache(
             context: Context,
             localeSignature: String,
-            tor: Boolean,
+            onDeviceOnly: Boolean,
             onDeviceSupported: Boolean,
             localeTag: String?,
             onDeviceFallbackTag: String?
@@ -734,7 +751,7 @@ class Dictation(private val context: Context) {
             cachedLanguageSupport = CachedLanguageSupport(
                 appContextRef = java.lang.ref.WeakReference(appCtx),
                 localeSignature = localeSignature,
-                tor = tor,
+                onDeviceOnly = onDeviceOnly,
                 onDeviceSupported = onDeviceSupported,
                 localeTag = localeTag,
                 onDeviceFallbackTag = onDeviceFallbackTag

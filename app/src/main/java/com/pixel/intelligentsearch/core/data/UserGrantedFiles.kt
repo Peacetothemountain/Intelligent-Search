@@ -37,6 +37,27 @@ import java.util.concurrent.ConcurrentHashMap
 object UserGrantedFiles {
     private const val TAG = "UserGrantedFiles"
 
+    /**
+     * What one [loadAllDetailed] pass found, and what it couldn't be sure of, so a provider outage is never read as
+     * the user removing their files.
+     *
+     * @property files The chosen photos, then the newest folder files, as [loadAll] returns them.
+     * @property filesByTreeUri Each chosen folder's share of [files], by its tree URI.
+     * @property failedTreeUris Folders that couldn't be read whole this time (provider error or no answer): their
+     *   earlier files should be kept rather than taken as gone.
+     * @property pickedMediaFailed Every chosen photo that had to be asked about failed to answer.
+     * @property grantsUnavailable Android's list of kept grants couldn't be read, so nothing can be taken as revoked.
+     * @property hitCap More files were found than are kept, or a folder was too big to look through whole.
+     */
+    data class FolderLoadResult(
+        val files: List<FileItem>,
+        val filesByTreeUri: Map<String, List<FileItem>>,
+        val failedTreeUris: Set<String>,
+        val pickedMediaFailed: Boolean,
+        val grantsUnavailable: Boolean,
+        val hitCap: Boolean
+    )
+
     const val KEY_FOLDER_URIS = "search.files.tree_uris"
     const val KEY_MEDIA_URIS = "search.files.media_uris"
     private const val LEGACY_KEY_FOLDER_URI = "search.files.uri"
@@ -109,6 +130,21 @@ object UserGrantedFiles {
         val mime: String?,
         val lastModifiedMs: Long
     )
+
+    /** What walking one chosen folder came to. */
+    private class FolderWalk(val failed: Boolean, val hitScanCap: Boolean)
+
+    /** A folder's root name and last change, and whether its provider answered for it. */
+    private class RootMeta(val name: String, val lastModifiedMs: Long, val answered: Boolean)
+
+    /** What asking about one chosen photo came to. */
+    private sealed interface PickedOutcome {
+        class Found(val item: FileItem) : PickedOutcome
+        /** The provider answered without it (deleted, or no name). */
+        data object Missing : PickedOutcome
+        /** The provider failed or gave no answer. */
+        data object Failed : PickedOutcome
+    }
 
     /** Cached picked-media display name, MIME & modified metadata, pruned against active persisted read grants. */
     private val pickedMediaCache = ConcurrentHashMap<String, FileItem>()
@@ -321,9 +357,12 @@ object UserGrantedFiles {
         return FolderExclusions.label(excluded)
     }
 
-    /** Whether the persisted grant for [uri] still exists (users can revoke it, or the folder can vanish). */
+    /**
+     * Whether the persisted grant for [uri] still exists (users can revoke it, or the folder can vanish). True when
+     * Android's list of grants can't be read, which says nothing about this one.
+     */
     fun hasReadGrant(context: Context, uri: String): Boolean =
-        grantedUris(context).contains(uri)
+        grantedUris(context)?.contains(uri) ?: true
 
     /**
      * Every file in the user's chosen folders and photo-picker selections that is still accessible: the chosen photos,
@@ -334,8 +373,19 @@ object UserGrantedFiles {
         context: Context,
         prefs: SharedPreferences,
         bypassDirectoryCache: Boolean = false
-    ): List<FileItem> = withContext(Dispatchers.IO) {
+    ): List<FileItem> = loadAllDetailed(context, prefs, bypassDirectoryCache).files
+
+    /**
+     * [loadAll], with each folder's files and what couldn't be read: see [FolderLoadResult]. When Android's list of
+     * grants can't be read every chosen folder and photo is tried, and [FolderLoadResult.grantsUnavailable] is set.
+     */
+    suspend fun loadAllDetailed(
+        context: Context,
+        prefs: SharedPreferences,
+        bypassDirectoryCache: Boolean = false
+    ): FolderLoadResult = withContext(Dispatchers.IO) {
         val granted = grantedUris(context)
+        val grantsUnavailable = granted == null
         val excludedUris = excludedFolderUris(prefs)
         if (excludedUris != lastCachedExcludedFolders) {
             safDirectoryCache.clear()
@@ -345,26 +395,42 @@ object UserGrantedFiles {
             includeHidden = includeHiddenFiles(prefs),
             excludedFolders = excludedUris.mapNotNull(FolderExclusions::parseTreeUri)
         )
-        val picked = loadPickedMedia(context, mediaUris(prefs).filter { it in granted })
+        // Unknown grants: every chosen item is tried, and one whose access is gone simply fails to answer.
+        val (picked, pickedMediaFailed) = loadPickedMedia(
+            context,
+            mediaUris(prefs).filter { granted == null || it in granted },
+            keepCachedOnFailure = grantsUnavailable
+        )
         val newest = NewestFiles(MAX_FOLDER_FILES - picked.size)
-        val grantedFolders = folderUris(prefs).filter { it in granted }
+        val grantedFolders = folderUris(prefs).filter { granted == null || it in granted }
         val activeTrees = grantedFolders.toHashSet()
-        safDirectoryCache.entries.removeIf { it.value.treeUri !in activeTrees }
-        if (grantedFolders.size <= 1) {
-            grantedFolders.firstOrNull()?.let { loadFolder(context, it, rules, newest, bypassDirectoryCache) }
+        if (!grantsUnavailable) safDirectoryCache.entries.removeIf { it.value.treeUri !in activeTrees }
+        val walks: List<Pair<String, FolderWalk>> = if (grantedFolders.size <= 1) {
+            grantedFolders.map { it to loadFolder(context, it, rules, newest, bypassDirectoryCache) }
         } else {
             val semaphore = Semaphore(MAX_CONCURRENT_FOLDER_WALKS)
             coroutineScope {
                 grantedFolders.map { tree ->
                     async(Dispatchers.IO) {
                         semaphore.withPermit {
-                            loadFolder(context, tree, rules, newest, bypassDirectoryCache)
+                            tree to loadFolder(context, tree, rules, newest, bypassDirectoryCache)
                         }
                     }
                 }.awaitAll()
             }
         }
-        picked + newest.newestFirst()
+        val kept = newest.newestFirst()
+        val byTree = LinkedHashMap<String, MutableList<FileItem>>(grantedFolders.size * 2)
+        for (tree in grantedFolders) byTree[tree] = ArrayList()
+        for ((tree, file) in kept) byTree.getOrPut(tree) { ArrayList() }.add(file)
+        FolderLoadResult(
+            files = picked + kept.map { it.second },
+            filesByTreeUri = byTree,
+            failedTreeUris = walks.filter { it.second.failed }.mapTo(HashSet()) { it.first },
+            pickedMediaFailed = pickedMediaFailed,
+            grantsUnavailable = grantsUnavailable,
+            hitCap = newest.droppedAny || walks.any { it.second.hitScanCap }
+        )
     }
 
     /**
@@ -374,34 +440,60 @@ object UserGrantedFiles {
      */
     private class NewestFiles(private val keep: Int) {
         private val lock = Any()
-        private val files = java.util.PriorityQueue<FileItem>(keep.coerceAtLeast(1), compareBy { it.lastModifiedMs })
+        /** Each kept file with the chosen folder (tree URI) it came from. */
+        private val files = java.util.PriorityQueue<Pair<String, FileItem>>(
+            keep.coerceAtLeast(1),
+            compareBy { it.second.lastModifiedMs }
+        )
         @Volatile
         private var floorModifiedMs: Long = Long.MIN_VALUE
 
+        /** Whether any file offered, or passed over by [wants], was left out for want of room. */
+        @Volatile
+        var droppedAny: Boolean = false
+            private set
+
         /** Whether a file changed at [modifiedMs] would be kept, so one that wouldn't isn't built at all. */
         fun wants(modifiedMs: Long): Boolean {
-            if (keep <= 0) return false
-            val floor = floorModifiedMs
-            if (floor != Long.MIN_VALUE && modifiedMs <= floor) return false
-            return synchronized(lock) {
-                files.size < keep || modifiedMs > files.peek()!!.lastModifiedMs
+            if (keep <= 0) {
+                droppedAny = true
+                return false
             }
+            val floor = floorModifiedMs
+            if (floor != Long.MIN_VALUE && modifiedMs <= floor) {
+                droppedAny = true
+                return false
+            }
+            val wanted = synchronized(lock) {
+                files.size < keep || modifiedMs > files.peek()!!.second.lastModifiedMs
+            }
+            if (!wanted) droppedAny = true
+            return wanted
         }
 
-        fun offer(file: FileItem) {
-            if (keep <= 0) return
+        fun offer(treeUri: String, file: FileItem) {
+            if (keep <= 0) {
+                droppedAny = true
+                return
+            }
             synchronized(lock) {
-                if (files.size >= keep && file.lastModifiedMs <= files.peek()!!.lastModifiedMs) return
-                if (files.size >= keep) files.poll()
-                files.add(file)
+                if (files.size >= keep && file.lastModifiedMs <= files.peek()!!.second.lastModifiedMs) {
+                    droppedAny = true
+                    return
+                }
                 if (files.size >= keep) {
-                    floorModifiedMs = files.peek()!!.lastModifiedMs
+                    files.poll()
+                    droppedAny = true
+                }
+                files.add(treeUri to file)
+                if (files.size >= keep) {
+                    floorModifiedMs = files.peek()!!.second.lastModifiedMs
                 }
             }
         }
 
-        fun newestFirst(): List<FileItem> = synchronized(lock) {
-            files.sortedByDescending { it.lastModifiedMs }
+        fun newestFirst(): List<Pair<String, FileItem>> = synchronized(lock) {
+            files.sortedByDescending { it.second.lastModifiedMs }
         }
     }
 
@@ -452,14 +544,16 @@ object UserGrantedFiles {
         }
     }
 
-    private fun queryRootMeta(context: Context, treeUriString: String): Pair<String, Long> {
+    private fun queryRootMeta(context: Context, treeUriString: String): RootMeta {
         val uri = treeUriString.toUri()
         var displayName: String? = null
         var lastModifiedMs = 0L
+        var answered = false
         val rootDoc = folderRootDocumentUri(treeUriString)
         if (rootDoc != null) {
             try {
                 context.contentResolver.query(rootDoc, ROOT_DOC_PROJECTION, null, null, null)?.use { c ->
+                    answered = true
                     if (c.moveToFirst()) {
                         val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME).takeIf { it >= 0 } ?: 0
                         if (nameIdx < c.columnCount && !c.isNull(nameIdx)) {
@@ -480,6 +574,7 @@ object UserGrantedFiles {
                         null,
                         null
                     )?.use { c ->
+                        answered = true
                         if (c.moveToFirst() && c.columnCount > 0 && !c.isNull(0)) {
                             displayName = c.getString(0)
                         }
@@ -492,7 +587,7 @@ object UserGrantedFiles {
         val resolvedName = displayName?.takeIf { it.isNotBlank() }
             ?: uri.lastPathSegment?.substringAfterLast(':')?.ifBlank { null }
             ?: "Folder"
-        return resolvedName to lastModifiedMs
+        return RootMeta(resolvedName, lastModifiedMs, answered)
     }
 
     private fun queryDirLastModified(context: Context, docUri: Uri): Long = try {
@@ -514,15 +609,19 @@ object UserGrantedFiles {
         rules: FolderRules,
         newest: NewestFiles,
         bypassDirectoryCache: Boolean = false
-    ) {
+    ): FolderWalk {
         var looked = 0
         var hitScanCap = false
+        var failed = false
         val visitedDirs = HashSet<String>()
         val nowMs = android.os.SystemClock.elapsedRealtime()
         try {
             val treeUri = treeUriString.toUri()
             val authority = treeUri.authority.orEmpty()
-            val (rootName, rootLastModifiedMs) = queryRootMeta(context, treeUriString)
+            val root = queryRootMeta(context, treeUriString)
+            if (!root.answered) failed = true
+            val rootName = root.name
+            val rootLastModifiedMs = root.lastModifiedMs
             // Breadth first, so in a tree too big to look through whole the shallower files are the ones seen.
             val queue = ArrayDeque<PendingDir>()
             queue.add(PendingDir(DocumentsContract.getTreeDocumentId(treeUri), rootName, 0, rootLastModifiedMs))
@@ -558,7 +657,7 @@ object UserGrantedFiles {
                         looked++
                         if (!rules.includeHidden && file.name.startsWith(".")) continue
                         if (!newest.wants(file.lastModifiedMs)) continue
-                        newest.offer(FileItem(file.name, "$relativePath/${file.name}", file.mimeType, file.uri, file.lastModifiedMs))
+                        newest.offer(treeUriString, FileItem(file.name, "$relativePath/${file.name}", file.mimeType, file.uri, file.lastModifiedMs))
                     }
                     continue
                 }
@@ -600,10 +699,12 @@ object UserGrantedFiles {
                             if (!rules.includeHidden && name.startsWith(".")) continue
                             // Older than every file kept so far, with no room left: it would only be let go.
                             if (!newest.wants(modified)) continue
-                            newest.offer(FileItem(name, "$relativePath/$name", mime, documentUri, modified))
+                            newest.offer(treeUriString, FileItem(name, "$relativePath/$name", mime, documentUri, modified))
                         }
                     }
                 }
+                // No cursor at all is the provider not answering, not an empty folder.
+                if (!queried) failed = true
                 if (queried && !truncated && currentModifiedMs > 0L) {
                     if (safDirectoryCache.size < MAX_CACHED_DIRECTORIES || safDirectoryCache.containsKey(cacheKey)) {
                         safDirectoryCache[cacheKey] = CachedDirectory(
@@ -618,7 +719,7 @@ object UserGrantedFiles {
                     safDirectoryCache.remove(cacheKey)
                 }
             }
-            if (!hitScanCap) {
+            if (!hitScanCap && !failed) {
                 safDirectoryCache.entries.removeIf { (key, entry) ->
                     entry.treeUri == treeUriString && key !in visitedDirs
                 }
@@ -627,36 +728,48 @@ object UserGrantedFiles {
             throw e
         } catch (e: Exception) {
             // A deleted folder or a provider error must not stop the remaining folders from indexing.
-            Log.w(TAG, "Could not index folder", e)
+            failed = true
+            Log.w(TAG, "Could not index folder: ${e.javaClass.simpleName}") // messages can name folders
         }
+        return FolderWalk(failed = failed, hitScanCap = hitScanCap)
     }
 
-    private suspend fun loadPickedMedia(context: Context, uris: List<String>): List<FileItem> {
+    /**
+     * The chosen photos still there, and whether every one that had to be asked about failed to answer. Items already
+     * known are kept from the cache; with [keepCachedOnFailure] (grants unknown) the cache isn't trimmed either.
+     */
+    private suspend fun loadPickedMedia(
+        context: Context,
+        uris: List<String>,
+        keepCachedOnFailure: Boolean = false
+    ): Pair<List<FileItem>, Boolean> {
         if (uris.isEmpty()) {
-            pickedMediaCache.clear()
-            return emptyList()
+            if (!keepCachedOnFailure) pickedMediaCache.clear()
+            return emptyList<FileItem>() to false
         }
         val active = uris.toHashSet()
-        pickedMediaCache.keys.retainAll(active)
+        if (!keepCachedOnFailure) pickedMediaCache.keys.retainAll(active)
 
         val uncached = uris.filter { !pickedMediaCache.containsKey(it) }
+        var failedAll = false
         if (uncached.isNotEmpty()) {
             val resolver = context.contentResolver
             val semaphore = Semaphore(MAX_CONCURRENT_MEDIA_QUERIES)
-            coroutineScope {
+            val outcomes = coroutineScope {
                 uncached.map { uriString ->
                     async(Dispatchers.IO) {
                         semaphore.withPermit {
                             currentCoroutineContext().ensureActive()
-                            queryPickedMediaItem(resolver, uriString)?.also { item ->
-                                pickedMediaCache[uriString] = item
+                            queryPickedMediaItem(resolver, uriString).also { outcome ->
+                                if (outcome is PickedOutcome.Found) pickedMediaCache[uriString] = outcome.item
                             }
                         }
                     }
                 }.awaitAll()
             }
+            failedAll = outcomes.all { it is PickedOutcome.Failed }
         }
-        return uris.mapNotNull { pickedMediaCache[it] }
+        return uris.mapNotNull { pickedMediaCache[it] } to failedAll
     }
 
     private fun normalizeEpochMs(raw: Long): Long = when {
@@ -670,7 +783,8 @@ object UserGrantedFiles {
         uri: Uri,
         projection: Array<String>
     ): PickedQueryResult? = resolver.query(uri, projection, null, null, null)?.use { c ->
-        if (!c.moveToFirst()) return@use null
+        // An answer without the item (deleted) is still an answer; only no cursor at all (null) is a failure.
+        if (!c.moveToFirst()) return@use PickedQueryResult(name = null, mime = null, lastModifiedMs = 0L)
         val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 } ?: 0
         val name = if (nameIdx < c.columnCount && !c.isNull(nameIdx)) c.getString(nameIdx) else null
         val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
@@ -690,9 +804,10 @@ object UserGrantedFiles {
         PickedQueryResult(name = name, mime = mime, lastModifiedMs = lastModifiedMs)
     }
 
-    private fun queryPickedMediaItem(resolver: android.content.ContentResolver, uriString: String): FileItem? {
+    private fun queryPickedMediaItem(resolver: android.content.ContentResolver, uriString: String): PickedOutcome {
         return try {
             val uri = uriString.toUri()
+            var answered = false
             var name: String? = null
             var mime: String? = null
             var lastModifiedMs = 0L
@@ -703,6 +818,7 @@ object UserGrantedFiles {
 
             fun merge(res: PickedQueryResult?) {
                 if (res == null) return
+                answered = true
                 if (name.isNullOrBlank() && !res.name.isNullOrBlank()) name = res.name
                 if (mime.isNullOrBlank() && !res.mime.isNullOrBlank()) mime = res.mime
                 if (lastModifiedMs <= 0L && res.lastModifiedMs > 0L) lastModifiedMs = res.lastModifiedMs
@@ -728,21 +844,23 @@ object UserGrantedFiles {
                 }
             }
 
-            val displayName = name ?: return null
+            val displayName = name ?: return if (answered) PickedOutcome.Missing else PickedOutcome.Failed
             val resolvedMime = mime?.takeIf { it.isNotBlank() } ?: resolver.getType(uri) ?: "image/*"
-            FileItem(displayName, PICKED_MEDIA_LOCATION, resolvedMime, uriString, lastModifiedMs)
+            PickedOutcome.Found(FileItem(displayName, PICKED_MEDIA_LOCATION, resolvedMime, uriString, lastModifiedMs))
         } catch (_: Exception) {
-            null
+            PickedOutcome.Failed
         }
     }
 
-    private fun grantedUris(context: Context): Set<String> =
+    /** The URIs this app keeps read access to; null when Android's list can't be read, which isn't "none". */
+    private fun grantedUris(context: Context): Set<String>? =
         try {
             context.contentResolver.persistedUriPermissions
                 .filter { it.isReadPermission }
                 .mapTo(HashSet()) { it.uri.toString() }
         } catch (e: Exception) {
-            emptySet()
+            Log.w(TAG, "Kept grants unreadable: ${e.javaClass.simpleName}")
+            null
         }
 
     private fun takeReadGrant(context: Context, uri: Uri): Boolean =

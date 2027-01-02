@@ -106,7 +106,13 @@ class LiveAnswerEngine internal constructor(
     ) : this(
         context = context.applicationContext,
         settingsManager = settingsManager,
-        http = HttpsClient(timeoutMs = 8_000, totalTimeoutMs = 12_000L, accept = HttpsClient.ACCEPT_JSON, reuseConnections = true),
+        http = HttpsClient(
+            timeoutMs = 8_000,
+            totalTimeoutMs = 12_000L,
+            accept = HttpsClient.ACCEPT_JSON,
+            reuseConnections = true,
+            allowNetwork = { NetworkPolicy.networkTrafficAllowed(settingsManager.prefs) }
+        ),
         ioDispatcher = ioDispatcher
     )
 

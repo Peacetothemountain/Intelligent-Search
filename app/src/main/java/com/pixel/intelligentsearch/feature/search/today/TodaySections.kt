@@ -1766,6 +1766,11 @@ internal fun CountdownCard(countdown: TodayCountdown, narrow: Boolean = false) {
     val shown = rememberDrawIn(300, 1100, seen)
     val confetti = LocalConfetti.current
     var center by remember { mutableStateOf(Offset.Zero) }
+    val countdownSpoken = if (countdown.days == 1) {
+        "Countdown, 1 day until ${countdown.name}"
+    } else {
+        "Countdown, ${countdown.days} days until ${countdown.name}"
+    }
     Column(
         Modifier
             .fillMaxWidth()
@@ -1774,28 +1779,31 @@ internal fun CountdownCard(countdown: TodayCountdown, narrow: Boolean = false) {
             .background(scheme.surfaceContainer.copy(alpha = CARD_ALPHA))
             .onGloballyPositioned { center = it.boundsInWindow().center }
             .bouncyClickable(shape = CardShape) { confetti.burst(center) }
+            .semantics(mergeDescendants = true) { contentDescription = countdownSpoken }
             .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
-        TileLabel(Symbols.Filled.Event, "Countdown")
-        if (narrow) {
-            CountUp(countdown.days, shown, Modifier.padding(top = 4.dp))
-            Text(
-                if (countdown.days == 1) "day until ${countdown.name}" else "days until ${countdown.name}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        } else Row(Modifier.padding(top = 2.dp)) {
-            CountUp(countdown.days, shown, Modifier.alignByBaseline())
-            Text(
-                if (countdown.days == 1) "day until ${countdown.name}" else "days until ${countdown.name}",
-                style = MaterialTheme.typography.bodyLarge,
-                color = scheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.alignByBaseline().padding(start = 10.dp)
-            )
+        Column(Modifier.clearAndSetSemantics {}) {
+            TileLabel(Symbols.Filled.Event, "Countdown")
+            if (narrow) {
+                CountUp(countdown.days, shown, Modifier.padding(top = 4.dp))
+                Text(
+                    if (countdown.days == 1) "day until ${countdown.name}" else "days until ${countdown.name}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else Row(Modifier.padding(top = 2.dp)) {
+                CountUp(countdown.days, shown, Modifier.alignByBaseline())
+                Text(
+                    if (countdown.days == 1) "day until ${countdown.name}" else "days until ${countdown.name}",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.alignByBaseline().padding(start = 10.dp)
+                )
+            }
         }
     }
 }
@@ -1808,8 +1816,7 @@ internal fun CountdownCard(countdown: TodayCountdown, narrow: Boolean = false) {
 private fun CountUp(days: Int, shown: () -> Float, modifier: Modifier = Modifier) {
     val count by remember(days, shown) { derivedStateOf { (days * shown()).roundToInt() } }
     val style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum")
-    // TalkBack hears the real count, not the number partway through drawing in.
-    Box(modifier.clearAndSetSemantics { text = AnnotatedString("$days") }, contentAlignment = Alignment.CenterEnd) {
+    Box(modifier, contentAlignment = Alignment.CenterEnd) {
         Text("$days", style = style, color = Color.Transparent)
         Text("$count", style = style, color = MaterialTheme.colorScheme.onSurface)
     }

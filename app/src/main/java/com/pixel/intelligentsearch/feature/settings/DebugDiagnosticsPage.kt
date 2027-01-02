@@ -707,16 +707,11 @@ internal class DeviceDiagnosticsSampler(
                 .coerceAtLeast(ext.imageBytes + ext.videoBytes + ext.audioBytes)
                 .coerceAtLeast(0L)
 
-            val installed = ctx.packageManager.getInstalledApplications(0)
-            val seenUids = HashSet<Int>(installed.size)
-            var appsBytes = 0L
-            var cacheBytes = 0L
-            for (appInfo in installed) {
-                if (!seenUids.add(appInfo.uid)) continue
-                val stats = runCatching { storageStats.queryStatsForUid(uuid, appInfo.uid) }.getOrNull() ?: continue
-                appsBytes += stats.appBytes + (stats.dataBytes - stats.cacheBytes).coerceAtLeast(0L)
-                cacheBytes += stats.cacheBytes
-            }
+            // Single Binder IPC for the current user's aggregate app, data, and cache totals (replaces ~200 per-UID IPCs).
+            val userStats = storageStats.queryStatsForUser(uuid, userHandle)
+            val cacheBytes = userStats.cacheBytes.coerceAtLeast(0L)
+            val appsBytes = (userStats.appBytes + (userStats.dataBytes - userStats.cacheBytes).coerceAtLeast(0L))
+                .coerceAtLeast(0L)
             if (appsBytes <= 0L && mediaBytes <= 0L && cacheBytes <= 0L) return null
             CachedStorageBreakdown(
                 sampledAtMs = nowMs,

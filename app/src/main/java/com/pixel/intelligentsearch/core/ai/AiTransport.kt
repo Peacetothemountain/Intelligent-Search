@@ -23,11 +23,12 @@ fun interface AiTransport {
  */
 class HttpsAiTransport internal constructor(private val client: HttpsClient) : AiTransport {
 
-    constructor() : this(
+    constructor(allowNetwork: () -> Boolean = { true }) : this(
         HttpsClient(
             timeoutMs = CONNECT_TIMEOUT_MS.toInt(),
             totalTimeoutMs = CONNECT_TIMEOUT_MS,
-            reuseConnections = true
+            reuseConnections = true,
+            allowNetwork = allowNetwork
         )
     )
 

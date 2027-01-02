@@ -562,6 +562,7 @@ class GeminiOverlayActivity : ComponentActivity() {
                     onShareScreen = ::handOffGeminiLive,
                     onOpenGeminiLive = ::handOffGeminiLive,
                     onCopyAnswer = ::copyToClipboard,
+                    onStopAnswer = ::stopAnswer,
                     onContinueInGemini = { question ->
                         val activeProvider = answerState?.provider ?: AiProvider.GEMINI
                         handOffAndClose("Couldn't open ${activeProvider.displayName}.") {
@@ -702,13 +703,7 @@ class GeminiOverlayActivity : ComponentActivity() {
         } else {
             // Cancel in-flight background work immediately when the screen turns off or locks.
             cancelDictationIfInitialized()
-            answerJob?.cancel()
-            // Nothing more arrives for a stopped answer: keep what came as cut short, or leave the prompt ready to send.
-            when (val stopped = answerState) {
-                is AiAnswerState.Asking -> answerState = null
-                is AiAnswerState.Answer -> if (!stopped.done) answerState = stopped.copy(done = true, truncated = true)
-                else -> Unit
-            }
+            stopAnswer()
             attachmentJob?.cancel()
             attachmentSubmitJob?.cancel()
             attachmentSubmitJob = null
@@ -1145,13 +1140,20 @@ class GeminiOverlayActivity : ComponentActivity() {
         finishQuietly()
     }
 
-    internal fun copyToClipboard(text: String) {
-        val clipboard = getSystemService(ClipboardManager::class.java)
-        val label = "${answerState?.provider?.displayName ?: "Gemini"} answer"
-        clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            Toast.makeText(applicationContext, "Copied to clipboard.", Toast.LENGTH_SHORT).show()
+    /** Stops an in-flight AI answer cleanly, keeping any partial text marked as cut short and leaving promptText intact. */
+    internal fun stopAnswer() {
+        answerJob?.cancel()
+        answerJob = null
+        when (val stopped = answerState) {
+            is AiAnswerState.Asking -> answerState = null
+            is AiAnswerState.Answer -> if (!stopped.done) answerState = stopped.copy(done = true, truncated = true)
+            else -> Unit
         }
+    }
+
+    internal fun copyToClipboard(text: String) {
+        val label = "${answerState?.provider?.displayName ?: "Gemini"} answer"
+        com.pixel.intelligentsearch.core.ui.copyAnswerText(this, text, label, announce = true)
     }
 
     private fun maybeStartVoiceFromIntent(launchIntent: Intent?) {

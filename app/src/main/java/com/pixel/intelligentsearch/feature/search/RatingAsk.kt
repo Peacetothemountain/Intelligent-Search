@@ -98,8 +98,7 @@ internal object RatingAsk {
     fun feedback(context: Context) {
         finish(context)
         if (!launchSafeIntent(context, feedbackIntent(versionName(context)))) {
-            val clipboard = context.getSystemService(ClipboardManager::class.java)
-            clipboard?.setPrimaryClip(ClipData.newPlainText("Support email", SUPPORT_ADDRESS))
+            com.pixel.intelligentsearch.core.ui.copyAnswerText(context, SUPPORT_ADDRESS, "Support email", announce = false)
             Toast.makeText(context, "No email app found. Address copied.", Toast.LENGTH_SHORT).show()
         }
     }

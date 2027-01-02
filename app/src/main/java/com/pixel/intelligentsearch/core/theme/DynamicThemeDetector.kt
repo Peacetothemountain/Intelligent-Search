@@ -14,8 +14,12 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.flow.update
 import com.pixel.intelligentsearch.core.data.widget.DEFAULT_LOCKED_PILL_COLOR
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
+import kotlinx.coroutines.Dispatchers
 import java.util.Locale
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.asExecutor
 
 /**
  * Universal Android Dynamic Color (Material You / Monet) Engine.
@@ -206,7 +210,15 @@ object DynamicThemeDetector {
         }
 
         // Register outside cacheLock so Binder IPCs never stall concurrent Main-thread readers.
-        tryRegisterContentObserver(context)
+        // On Main in real runs, dispatch the one-time 5-URI observer registration to IO so Frame 0 stays IPC-free
+        // while standalone surfaces (such as the floating search button) still get observed immediately.
+        if (!isObserverRegistered) {
+            if (!isRobolectricTest && Looper.myLooper() == Looper.getMainLooper()) {
+                dispatchObserverRegistrationOffMain(context)
+            } else {
+                tryRegisterContentObserver(context)
+            }
+        }
 
         return synchronized(cacheLock) {
             val cached = cachedThemeState
@@ -236,6 +248,34 @@ object DynamicThemeDetector {
     )
 
     private val DYNAMIC_COLOR_SUPPORTED_BRANDS = setOf("asus", "jio")
+
+    private val observerIoExecutor: Executor by lazy { Dispatchers.IO.asExecutor() }
+
+    private fun dispatchObserverRegistrationOffMain(context: Context) {
+        if (isObserverRegistered) return
+        val appContext = context.applicationContext ?: context
+        runCatching {
+            observerIoExecutor.execute {
+                if (isObserverRegistered) return@execute
+                tryRegisterContentObserver(appContext)
+                if (isObserverRegistered) {
+                    val refreshed = computeThemeState(appContext)
+                    val changed = synchronized(cacheLock) {
+                        val prev = cachedThemeState
+                        val diff = prev != null && prev != refreshed
+                        if (diff) {
+                            cachedDarkWidgetColors = null
+                            cachedLightWidgetColors = null
+                        }
+                        cachedThemeState = refreshed
+                        lastThemeStateCheckTime = System.currentTimeMillis()
+                        diff
+                    }
+                    if (changed) _paletteVersion.update { it + 1 }
+                }
+            }
+        }
+    }
 
     private fun isDynamicColorAvailable(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return true
@@ -289,24 +329,27 @@ object DynamicThemeDetector {
             } catch (_: Throwable) {}
         }
 
-        // 5. Universal AOSP / Pixel / Xiaomi HyperOS / Oppo ColorOS / Motorola:
-        // Evaluates Settings.Secure.theme_customization_overlay_packages JSON
-        try {
-            val themeJson = Settings.Secure.getString(cr, "theme_customization_overlay_packages")
-            if (!themeJson.isNullOrBlank() && themeJson != "{}") {
-                // If it contains active palette metadata, it is active
-                if (themeJson.contains("system_palette") ||
-                    themeJson.contains("color_source") ||
-                    themeJson.contains("theme_style") ||
-                    themeJson.contains("accent_color") ||
-                    themeJson.contains("color_index")) {
-                    return ThemeState.DYNAMIC_ACTIVE
+        // 5. Samsung One UI fallback when color_palette_enabled / colortheme_enabled were unset:
+        // On non-Samsung AOSP/Pixel/OEM builds, step 6 already inspects android.R.color.system_accent1_500 directly
+        // without incurring a synchronous SettingsProvider Binder IPC on Frame 0.
+        if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
+            try {
+                val themeJson = Settings.Secure.getString(cr, "theme_customization_overlay_packages")
+                if (!themeJson.isNullOrBlank() && themeJson != "{}") {
+                    if (themeJson.contains("system_palette") ||
+                        themeJson.contains("color_source") ||
+                        themeJson.contains("theme_style") ||
+                        themeJson.contains("accent_color") ||
+                        themeJson.contains("color_index")
+                    ) {
+                        return ThemeState.DYNAMIC_ACTIVE
+                    }
+                } else {
+                    // On Samsung, an empty/null/{} JSON signifies Color Palette is OFF
+                    return ThemeState.DYNAMIC_DISABLED
                 }
-            } else if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
-                // On Samsung, an empty/null/{} JSON signifies Color Palette is OFF
-                return ThemeState.DYNAMIC_DISABLED
-            }
-        } catch (_: Throwable) {}
+            } catch (_: Throwable) {}
+        }
 
         // 6. Direct Framework Resource Verification:
         // Inspects whether android.R.color.system_accent1_500 is accessible

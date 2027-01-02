@@ -8,12 +8,14 @@ import com.pixel.intelligentsearch.core.data.FileItem
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
 import java.io.ByteArrayOutputStream
+import java.io.FileNotFoundException
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.zip.Inflater
+import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 
 /*
@@ -23,7 +25,8 @@ import java.util.zip.ZipInputStream
  * Extracts searchable page-aware text from:
  * 1. Plain text, Markdown, CSV, JSON, XML, YAML, logs, and source code files
  * 2. DOCX archives via bounded ZipInputStream + Android's built-in XmlPullParser (word/document.xml)
- * 3. PDF documents via FlateDecode Inflater + per-font /ToUnicode CMap + BT..ET operator parsing
+ * 3. PDF documents through Android's own PDF reader in an isolated process ([IsolatedPdfExtractor]) where the
+ *    phone has it, else via FlateDecode Inflater + per-font /ToUnicode CMap + BT..ET operator parsing
  *
  * Strictly enforces compressed-input, cumulative-decompression, entry, and page ceilings so
  * malformed, encrypted, or zip-bomb files can never OOM or stall background indexing.
@@ -39,9 +42,23 @@ data class ExtractedDocument(
     val truncated: Boolean = false
 )
 
+/** What reading one document came to, so the index knows which files are done and which are worth another try. */
+sealed interface ExtractionResult {
+    data class Text(val document: ExtractedDocument) : ExtractionResult
+    /** Read, with no text in it. */
+    data object Empty : ExtractionResult
+    /** Encrypted, corrupt, a format not read, or over a safety limit: not worth another try until the file changes. */
+    data object Unsupported : ExtractionResult
+    /** The provider failed, timed out or memory ran out: worth another try later. */
+    data object TransientFailure : ExtractionResult
+}
+
 object FileTextExtractor {
 
     const val MAX_INDEXABLE_BYTES: Long = 10L * 1024L * 1024L // 10 MB safety ceiling
+
+    /** The largest PDF handed to Android's own PDF reader ([IsolatedPdfExtractor]), which reads it in place. */
+    const val MAX_PDF_PLATFORM_BYTES: Long = 50L * 1024L * 1024L
     private const val MAX_PLAIN_READ_BYTES = 256 * 1024
     private const val MAX_DOCX_COMPRESSED_BYTES = 10L * 1024L * 1024L
     private const val MAX_DOCX_DECOMPRESSED_TOTAL_BYTES = 4L * 1024L * 1024L
@@ -140,6 +157,12 @@ object FileTextExtractor {
     internal fun isPdf(mime: String, ext: String): Boolean =
         mime == MIME_PDF || ext == "pdf"
 
+    /** Whether [file] is a PDF, by its MIME type or its `.pdf` name. */
+    fun isPdfFile(file: FileItem): Boolean = isPdf(
+        file.mimeType.lowercase(Locale.ROOT),
+        file.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    )
+
     internal fun isDocx(mime: String, ext: String): Boolean =
         mime == MIME_DOCX || ext == "docx"
 
@@ -150,20 +173,56 @@ object FileTextExtractor {
             mime == "application/xml" ||
             mime == "application/javascript"
 
-    /** Extracts page-chunked searchable text from [file] off the Main thread. */
-    fun extract(context: Context, file: FileItem): ExtractedDocument? {
+    /** Extracts page-chunked searchable text from [file] off the Main thread; null for anything but text. */
+    fun extract(context: Context, file: FileItem): ExtractedDocument? =
+        (extractResult(context, file) as? ExtractionResult.Text)?.document
+
+    /**
+     * Extracts page-chunked searchable text from [file] off the Main thread, telling a document with no text or one
+     * that can't be read from a failure worth retrying.
+     */
+    fun extractResult(context: Context, file: FileItem): ExtractionResult {
         val ext = file.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
         val mime = file.mimeType.lowercase(Locale.ROOT)
-        val uri = runCatching { file.uri.toUri() }.getOrNull() ?: return null
-        return runCatching {
+        val uri = runCatching { file.uri.toUri() }.getOrNull() ?: return ExtractionResult.Unsupported
+        return try {
             when {
-                isPdf(mime, ext) -> extractPdf(context, uri)
-                isDocx(mime, ext) -> extractDocx(context, uri)
-                isPlainText(mime, ext) -> extractPlainText(context, uri)
-                else -> null
+                isPdf(mime, ext) -> extractPdfResult(context, uri)
+                isDocx(mime, ext) -> extractDocx(context, uri).toResult()
+                isPlainText(mime, ext) -> extractPlainText(context, uri).toResult()
+                else -> ExtractionResult.Unsupported
             }
-        }.getOrNull()
+        } catch (_: ExtractionLimitExceededException) {
+            // Also thrown when the reading thread is interrupted, which is a stop, not a verdict on the file.
+            if (Thread.currentThread().isInterrupted) ExtractionResult.TransientFailure else ExtractionResult.Unsupported
+        } catch (_: ZipException) {
+            ExtractionResult.Unsupported // before IOException, which it extends: a corrupt archive
+        } catch (_: IOException) {
+            ExtractionResult.TransientFailure
+        } catch (_: SecurityException) {
+            ExtractionResult.TransientFailure
+        } catch (_: OutOfMemoryError) {
+            ExtractionResult.TransientFailure
+        } catch (_: Exception) {
+            ExtractionResult.Unsupported // a parser choking on a malformed file
+        }
     }
+
+    private fun ExtractedDocument?.toResult(): ExtractionResult =
+        if (this == null || pages.isEmpty()) ExtractionResult.Empty else ExtractionResult.Text(this)
+
+    /**
+     * A PDF through Android's own reader in an isolated process where the phone has one; the Kotlin parser below only
+     * where it doesn't, so untrusted PDFs are never opened by native code in this app's own process.
+     */
+    private fun extractPdfResult(context: Context, uri: Uri): ExtractionResult =
+        when (val platform = IsolatedPdfExtractor.extract(context, uri, MAX_PAGES, MAX_EXTRACTED_CHARS)) {
+            is IsolatedPdfExtractor.Result.Text -> ExtractionResult.Text(platform.document)
+            IsolatedPdfExtractor.Result.Empty -> ExtractionResult.Empty
+            IsolatedPdfExtractor.Result.Unsupported -> ExtractionResult.Unsupported
+            IsolatedPdfExtractor.Result.TransientFailure -> ExtractionResult.TransientFailure
+            IsolatedPdfExtractor.Result.PlatformUnavailable -> extractPdfKotlin(context, uri)
+        }
 
     /** Extracts a readable text preview (up to [MAX_PREVIEW_CHARS]) for Quick Look text/DOCX sheets. */
     fun extractPreviewText(context: Context, file: FileItem): String? {
@@ -175,7 +234,7 @@ object FileTextExtractor {
                 isPlainText(mime, ext) -> extractPlainTextRaw(context, uri, MAX_PREVIEW_CHARS)?.first
                 isDocx(mime, ext) -> extractDocxRaw(context, uri, MAX_PREVIEW_CHARS)?.first
                 isPdf(mime, ext) -> {
-                    val doc = extractPdf(context, uri) ?: return@runCatching null
+                    val doc = (extractPdfResult(context, uri) as? ExtractionResult.Text)?.document ?: return@runCatching null
                     if (doc.pages.isEmpty()) return@runCatching null
                     val sb = StringBuilder()
                     for (p in doc.pages) {
@@ -196,7 +255,7 @@ object FileTextExtractor {
     // -------------------------------------------------------------------------
 
     private fun extractPlainTextRaw(context: Context, uri: Uri, maxChars: Int): Pair<String, Boolean>? {
-        val bytes = readCapped(context, uri, MAX_PLAIN_READ_BYTES) ?: return null
+        val bytes = readCapped(context, uri, MAX_PLAIN_READ_BYTES)
         if (bytes.isEmpty() || looksBinary(bytes)) return null
         val text = String(bytes, StandardCharsets.UTF_8).replace("\r\n", "\n").replace('\r', '\n').trim()
         if (text.isEmpty()) return null
@@ -228,32 +287,30 @@ object FileTextExtractor {
 
     private fun extractDocxRaw(context: Context, uri: Uri, maxChars: Int): Pair<String, Boolean>? {
         var xmlTruncated = false
-        val xmlBytes = try {
-            context.contentResolver.openInputStream(uri)?.use { raw ->
-                val boundedRaw = BoundedInputStream(raw, MAX_DOCX_COMPRESSED_BYTES)
-                BoundedZipInputStream(boundedRaw, MAX_DOCX_DECOMPRESSED_TOTAL_BYTES).use { zis ->
-                    var entriesScanned = 0
-                    var found: ByteArray? = null
-                    while (entriesScanned < 128) {
-                        if (Thread.currentThread().isInterrupted) return null
-                        val entry = zis.nextEntry ?: break
-                        entriesScanned++
-                        if (entry.name.equals("word/document.xml", ignoreCase = true)) {
-                            val bytes = readStreamCapped(zis, MAX_DOCX_XML_BYTES + 1)
-                            if (bytes.size > MAX_DOCX_XML_BYTES) {
-                                xmlTruncated = true
-                                found = bytes.copyOf(MAX_DOCX_XML_BYTES)
-                            } else {
-                                found = bytes
-                            }
-                            break
+        // No stream is a provider failure, and going over the archive's limits throws: extractResult tells them apart.
+        val stream = context.contentResolver.openInputStream(uri) ?: throw FileNotFoundException("No stream")
+        val xmlBytes = stream.use { raw ->
+            val boundedRaw = BoundedInputStream(raw, MAX_DOCX_COMPRESSED_BYTES)
+            BoundedZipInputStream(boundedRaw, MAX_DOCX_DECOMPRESSED_TOTAL_BYTES).use { zis ->
+                var entriesScanned = 0
+                var found: ByteArray? = null
+                while (entriesScanned < 128) {
+                    if (Thread.currentThread().isInterrupted) return null
+                    val entry = zis.nextEntry ?: break
+                    entriesScanned++
+                    if (entry.name.equals("word/document.xml", ignoreCase = true)) {
+                        val bytes = readStreamCapped(zis, MAX_DOCX_XML_BYTES + 1)
+                        if (bytes.size > MAX_DOCX_XML_BYTES) {
+                            xmlTruncated = true
+                            found = bytes.copyOf(MAX_DOCX_XML_BYTES)
+                        } else {
+                            found = bytes
                         }
+                        break
                     }
-                    found
                 }
+                found
             }
-        } catch (_: ExtractionLimitExceededException) {
-            return null
         } ?: return null
 
         val sb = StringBuilder(minOf(xmlBytes.size / 2, maxChars))
@@ -325,8 +382,15 @@ object FileTextExtractor {
     private val OBJSTM_N_REGEX = Regex("/N\\s+(\\d{1,4})\\b")
     private val OBJSTM_FIRST_REGEX = Regex("/First\\s+(\\d{1,7})\\b")
 
-    private fun extractPdf(context: Context, uri: Uri): ExtractedDocument? {
-        val raw = readCapped(context, uri, MAX_PDF_READ_BYTES) ?: return null
+    /** The Kotlin parser's verdict: text, nothing found, or a file it won't read (not a PDF, or encrypted). */
+    private fun extractPdfKotlin(context: Context, uri: Uri): ExtractionResult {
+        val raw = readCapped(context, uri, MAX_PDF_READ_BYTES)
+        if (raw.size < 16 || !startsWithAscii(raw, "%PDF-")) return ExtractionResult.Unsupported
+        if (PDF_ENCRYPT_REGEX.containsMatchIn(String(raw, StandardCharsets.ISO_8859_1))) return ExtractionResult.Unsupported
+        return parsePdf(raw).toResult()
+    }
+
+    private fun parsePdf(raw: ByteArray): ExtractedDocument? {
         if (raw.size < 16 || !startsWithAscii(raw, "%PDF-")) return null
         // Latin-1 preserves 1:1 byte-to-char offsets so binary stream boundaries stay exact.
         val latin = String(raw, StandardCharsets.ISO_8859_1)
@@ -1066,10 +1130,11 @@ object FileTextExtractor {
         }
     }
 
-    private fun readCapped(context: Context, uri: Uri, maxBytes: Int): ByteArray? =
+    /** The first [maxBytes] of [uri]; a provider that hands out no stream is a failure worth retrying. */
+    private fun readCapped(context: Context, uri: Uri, maxBytes: Int): ByteArray =
         context.contentResolver.openInputStream(uri)?.use { stream ->
             readStreamCapped(stream, maxBytes)
-        }
+        } ?: throw FileNotFoundException("No stream")
 
     private fun readStreamCapped(stream: InputStream, maxBytes: Int): ByteArray {
         val baos = ByteArrayOutputStream(minOf(16_384, maxBytes))
@@ -1093,7 +1158,7 @@ object FileTextExtractor {
         return true
     }
 
-    private fun normalizeSpaces(text: String): String {
+    internal fun normalizeSpaces(text: String): String {
         val sb = StringBuilder(text.length)
         var prevSpace = false
         for (ch in text) {

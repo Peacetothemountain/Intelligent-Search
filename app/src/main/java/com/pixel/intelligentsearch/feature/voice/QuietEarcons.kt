@@ -186,10 +186,51 @@ internal class QuietEarcons(context: Context, private val main: Handler) {
 
         private fun wasLeftMuted(context: Context): Boolean = store(context).getBoolean(KEY_MUTED, false)
 
+        /**
+         * Best-effort startup crash recovery invoked from [com.pixel.intelligentsearch.App.onCreate]: if a previous
+         * process died during the 1.5 s mute window, attempts a background unmute off-Main while preserving
+         * [KEY_MUTED] if Android 17 ignores background volume changes in normal ringer mode (so [LeftMutedCheck]
+         * finishes restoring the channel on the next visible resume).
+         */
+        fun recoverOnProcessStart(context: Context) {
+            val appContext = context.applicationContext ?: context
+            val task = Runnable {
+                val leftMuted = runCatching { wasLeftMuted(appContext) }.getOrDefault(false)
+                if (leftMuted) {
+                    Handler(Looper.getMainLooper()).post {
+                        if (SystemClock.uptimeMillis() < heldUntil || ownsMute) return@post
+                        holders.clear()
+                        ownsMute = false
+                        heldUntil = 0L
+                        unmute(appContext, forceClear = false)
+                    }
+                }
+            }
+            val appScope = runCatching { appContext.appEntryPoint.applicationScope() }.getOrNull()
+            if (appScope != null) {
+                appScope.launch(recoveryDispatcher) { task.run() }
+            } else {
+                recoveryDispatcher.dispatch(EmptyCoroutineContext, task)
+            }
+        }
+
         private fun note(context: Context, muted: Boolean) {
             leftMutedInMemory = muted
             if (muted) everMutedInProcess.set(true)
-            store(context).edit { putBoolean(KEY_MUTED, muted) }
+            val appContext = context.applicationContext ?: context
+            if (com.pixel.intelligentsearch.core.util.isRobolectricTest) {
+                store(appContext).edit(commit = true) { putBoolean(KEY_MUTED, muted) }
+                return
+            }
+            val persist = Runnable {
+                runCatching { store(appContext).edit(commit = true) { putBoolean(KEY_MUTED, muted) } }
+            }
+            val appScope = runCatching { appContext.appEntryPoint.applicationScope() }.getOrNull()
+            if (appScope != null) {
+                appScope.launch(recoveryDispatcher) { persist.run() }
+            } else {
+                recoveryDispatcher.dispatch(EmptyCoroutineContext, persist)
+            }
         }
 
         // Device-protected: the overlay can open on the lock screen before the first unlock.

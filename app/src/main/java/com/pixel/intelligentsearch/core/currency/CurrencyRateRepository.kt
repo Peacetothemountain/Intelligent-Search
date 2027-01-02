@@ -68,7 +68,10 @@ class CurrencyRateRepository internal constructor(
         context,
         settingsManager,
         CurrencyRateStore(File(context.filesDir, FILE_NAME)),
-        HttpsClient(reuseConnections = true),
+        HttpsClient(
+            reuseConnections = true,
+            allowNetwork = { com.pixel.intelligentsearch.core.security.NetworkPolicy.networkTrafficAllowed(settingsManager.prefs) }
+        ),
         onMainThread = { Looper.myLooper() == Looper.getMainLooper() },
         scheduler = Executor { task ->
             if (!isRobolectricTest && Looper.myLooper() == Looper.getMainLooper()) {

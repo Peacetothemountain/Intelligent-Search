@@ -1042,6 +1042,9 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                         isSearchBoxCategory = isSearchBoxCategory(options),
                         bucketMask = drawnBucketMask
                     )
+                    // Cancel legacy pre-hardening FLAG_MUTABLE WidgetActivity PendingIntents AFTER pushing the new
+                    // RemoteViews so third-party launchers cannot replay cached null-action or mutable shortcut tokens.
+                    cancelLegacyMutableWidgetIntents(context, appWidgetId)
                 } catch (e: Throwable) {
                     Log.e(TAG, "Failed to update widget $appWidgetId", e)
                 }
@@ -1910,6 +1913,68 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             putExtra(BarOrigin.EXTRA_BAR_SHAPE, intArrayOf(config.shape.outline, config.shape.outerRadius, if (circle) 1 else 0))
         }
 
+        /** Explicit non-null action for widget pill taps so Intent.fillIn cannot inject privileged actions. */
+        internal const val ACTION_WIDGET_BAR_TAP = "com.pixel.intelligentsearch.WIDGET_BAR_TAP"
+
+        /** Explicit non-null action for widget doodle taps routed into the local search overlay. */
+        internal const val ACTION_WIDGET_DOODLE = "com.pixel.intelligentsearch.WIDGET_DOODLE"
+
+        private val legacyMutableCancelledWidgets = ConcurrentHashMap.newKeySet<Int>()
+
+        /**
+         * Cancels legacy [PendingIntent.FLAG_MUTABLE] direct-activity records for [WidgetActivity] slots (such as the
+         * old null-action pill intent and mutable shortcut intents on non-Pixel launchers) once per widget per process
+         * after pushing updated [RemoteViews]. Pixel Launcher uses broadcasts to [WidgetLaunchReceiver], which reads
+         * only [WidgetLaunchReceiver.EXTRA_TARGET] (immune to `Intent.fillIn` overwrite). Because Android's
+         * `PendingIntentRecord.Key` includes mutability flags and action, new immutable or [ACTION_WIDGET_BAR_TAP]
+         * records are unaffected.
+         */
+        private fun cancelLegacyMutableWidgetIntents(context: Context, appWidgetId: Int) {
+            if (!legacyMutableCancelledWidgets.add(appWidgetId)) return
+            val flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_MUTABLE
+            // 1. Old null-action pill & doodle intents
+            val legacyPill = Intent(context, WidgetActivity::class.java).apply {
+                identifier = "widget_${appWidgetId}_slot_pill"
+            }
+            runCatching {
+                PendingIntent.getActivity(context, getWidgetRequestCode(appWidgetId, SLOT_PILL), legacyPill, flags)?.cancel()
+            }
+            val legacyDoodle = Intent(context, WidgetActivity::class.java).apply {
+                identifier = "widget_${appWidgetId}_slot_doodle"
+            }
+            runCatching {
+                PendingIntent.getActivity(context, getWidgetRequestCode(appWidgetId, SLOT_G_LOGO), legacyDoodle, flags)?.cancel()
+            }
+            // 2. Old mutable WidgetActivity shortcut intents across shortcut & circle slots
+            val legacyShortcutActions = arrayOf(
+                null,
+                "com.pixel.intelligentsearch.LAUNCH_GEMINI_OVERLAY",
+                "com.pixel.intelligentsearch.LAUNCH_LENS",
+                "com.pixel.intelligentsearch.LAUNCH_LENS_TRANSLATE",
+                ACTION_SEARCH_WEB,
+                "com.pixel.intelligentsearch.RECOGNIZE_SPEECH",
+                "com.pixel.intelligentsearch.LAUNCH_CALCULATOR"
+            )
+            val slotIds = listOf(
+                SLOT_G_LOGO to "widget_${appWidgetId}_slot_doodle",
+                SLOT_CIRCLE to "widget_${appWidgetId}_slot_circle",
+                SLOT_SHORTCUT_0 to "widget_${appWidgetId}_slot_$SLOT_SHORTCUT_0",
+                (SLOT_SHORTCUT_0 + 1) to "widget_${appWidgetId}_slot_${SLOT_SHORTCUT_0 + 1}",
+                (SLOT_SHORTCUT_0 + 2) to "widget_${appWidgetId}_slot_${SLOT_SHORTCUT_0 + 2}",
+                (SLOT_SHORTCUT_0 + 3) to "widget_${appWidgetId}_slot_${SLOT_SHORTCUT_0 + 3}"
+            )
+            for ((slotCode, id) in slotIds) {
+                val rc = getWidgetRequestCode(appWidgetId, slotCode)
+                for (legacyAction in legacyShortcutActions) {
+                    val probe = Intent(context, WidgetActivity::class.java).apply {
+                        action = legacyAction
+                        identifier = id
+                    }
+                    runCatching { PendingIntent.getActivity(context, rc, probe, flags)?.cancel() }
+                }
+            }
+        }
+
         /**
          * What tapping the search bar opens: the search overlay, or the Google app's search while the overlay is
          * off, with [query] typed in when there is one.
@@ -1917,6 +1982,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         internal fun mainSearchIntent(context: Context, prefs: SharedPreferences, appWidgetId: Int, query: String? = null): Intent {
             val intent = if (prefs[SettingsManager.SEARCH_OVERLAY_ENABLED] || (query != null && !prefs[SettingsManager.SEARCH_WEB])) {
                 Intent(context, WidgetActivity::class.java).apply {
+                    action = if (query == null) ACTION_WIDGET_BAR_TAP else ACTION_WIDGET_DOODLE
                     identifier = "widget_${appWidgetId}_slot_${if (query == null) "pill" else "doodle"}"
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
                 }

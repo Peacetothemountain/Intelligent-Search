@@ -561,9 +561,9 @@ private fun ResultRows(s: OverlayScope) {
             }
         }
 
-        // AI Answers: "Ask Claude" for a question, sending it only when tapped; then its answer, for this query only.
+        // AI Answers: explicit "?" or "ask " sits near the top; implied natural questions appear after sections below.
         val aiOffer = uiState.askAi
-        val question = com.pixel.intelligentsearch.core.ai.AiAnswers.questionIn(uiState.query)
+        val question = com.pixel.intelligentsearch.core.ai.AiAnswers.questionIn(uiState.query, implied = uiState.aiOfferImplied)
         if (hasAiAnswer) {
             resultRow(key = ResultListKeys.AI_ANSWER, contentType = "ai_answer") {
                 AiAnswerSlot(
@@ -582,7 +582,7 @@ private fun ResultRows(s: OverlayScope) {
                     }
                 )
             }
-        } else if (aiOffer != null && question != null) {
+        } else if (aiOffer != null && question != null && !uiState.aiOfferImplied) {
             resultRow(key = ResultListKeys.ASK_AI, contentType = "direct_action") {
                 AskAiRow(
                     aiOffer,
@@ -1055,7 +1055,9 @@ private fun ResultRows(s: OverlayScope) {
                                                 Text(file.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontFamily = GoogleSansFlex, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 val locLabel = buildString {
                                                     append(fileLocationLabel(file))
-                                                    if (file.matchedPage > 0) append(" · Page ${file.matchedPage}")
+                                                    if (file.matchedPage > 0 && com.pixel.intelligentsearch.core.files.FileTextExtractor.isPdfFile(file)) {
+                                                        append(" · Page ${file.matchedPage}")
+                                                    }
                                                 }
                                                 Text(locLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, fontFamily = GoogleSansFlex, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
@@ -1113,6 +1115,22 @@ private fun ResultRows(s: OverlayScope) {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Implied-question Ask AI row (no "?" or "ask " prefix): shown after typing settles, below Best Match & web suggestions.
+        if (!hasAiAnswer && aiOffer != null && question != null && uiState.aiOfferImplied) {
+            resultRow(key = ResultListKeys.ASK_AI, contentType = "direct_action") {
+                AskAiRow(
+                    aiOffer,
+                    question,
+                    modifier = Modifier.keyboardHighlight(s, ResultListKeys.ASK_AI, DirectActionRowShape),
+                    onPhone = rememberAnswersOnPhone()
+                ) {
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    viewModel.askAi()
                 }
             }
         }

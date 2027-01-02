@@ -780,33 +780,39 @@ private data class OneBoxCategoryConfig(
 internal const val OWN_COPY_CLIP_EXTRA = "com.pixel.intelligentsearch.OWN_COPY"
 
 /**
- * Copies an answer's [text]. From Android 13 the system shows what was copied itself; before that a toast names it
- * with [clipLabel] ("Address copied"). Returns true when the clipboard accepted the clip.
+ * Copies [text] and marks the clip with [OWN_COPY_CLIP_EXTRA] so Smart Clipboard Suggestions never re-suggests this
+ * app's own copy. From Android 13 the system shows what was copied itself; before that a toast names it with
+ * [clipLabel] ("Address copied") unless [announce] is false (when the caller shows its own confirmation).
+ * Returns true when the clipboard accepted the clip.
  */
-fun copyAnswerText(context: Context, text: String, clipLabel: String): Boolean =
-    tryCopyAnswerText(context, text, clipLabel)
+fun copyAnswerText(context: Context, text: String, clipLabel: String, announce: Boolean = true): Boolean =
+    tryCopyAnswerText(context, text, clipLabel, announce)
 
-private fun tryCopyAnswerText(context: Context, text: String, clipLabel: String): Boolean = try {
+private fun tryCopyAnswerText(context: Context, text: String, clipLabel: String, announce: Boolean = true): Boolean = try {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     if (clipboard == null) {
-        try {
-            Toast.makeText(context.applicationContext, "Couldn’t copy.", Toast.LENGTH_SHORT).show()
-        } catch (_: Throwable) {}
+        if (announce) {
+            try {
+                Toast.makeText(context.applicationContext, "Couldn’t copy.", Toast.LENGTH_SHORT).show()
+            } catch (_: Throwable) {}
+        }
         false
     } else {
         val clip = ClipData.newPlainText(clipLabel, text)
         clip.description.extras = PersistableBundle().apply { putBoolean(OWN_COPY_CLIP_EXTRA, true) }
         clipboard.setPrimaryClip(clip)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        if (announce && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             Toast.makeText(context.applicationContext, "$clipLabel copied", Toast.LENGTH_SHORT).show()
         }
         true
     }
 } catch (e: Throwable) {
     android.util.Log.e("OneBoxCards", "Failed to set primary clip", e)
-    try {
-        Toast.makeText(context.applicationContext, "Couldn’t copy.", Toast.LENGTH_SHORT).show()
-    } catch (_: Throwable) {}
+    if (announce) {
+        try {
+            Toast.makeText(context.applicationContext, "Couldn’t copy.", Toast.LENGTH_SHORT).show()
+        } catch (_: Throwable) {}
+    }
     false
 }
 

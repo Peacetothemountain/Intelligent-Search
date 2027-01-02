@@ -13,9 +13,29 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
+
+/**
+ * Shared daemon deadline scheduler for network transports ([HttpsClient] and [SiteFetcher]), closing blocked
+ * handshakes or slow-drip reads once their wall-clock deadline elapses. Callers must cancel the returned future in
+ * `finally`.
+ */
+internal object NetworkWatchdog {
+    private val executor = ScheduledThreadPoolExecutor(1) { task ->
+        Thread(task, "NetworkDeadline").apply { isDaemon = true }
+    }.apply {
+        removeOnCancelPolicy = true
+        setKeepAliveTime(10, TimeUnit.SECONDS)
+        allowCoreThreadTimeOut(true)
+    }
+
+    fun schedule(delayMs: Long, action: Runnable): ScheduledFuture<*>? = runCatching {
+        executor.schedule(action, delayMs.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+    }.getOrNull()
+}
 
 /**
  * One HTTPS exchange that another thread may end. [cancel] closes its connection, which ends a blocked connect or
@@ -148,27 +168,33 @@ class HttpsClient internal constructor(
     private val open: (URL) -> HttpURLConnection?,
     private val nanoTime: () -> Long,
     private val accept: String = ACCEPT_XML,
-    private val reuseConnections: Boolean = false
+    private val reuseConnections: Boolean = false,
+    private val allowNetwork: () -> Boolean = { true }
 ) : HttpsGet {
 
     constructor(
         timeoutMs: Int = 15_000,
         totalTimeoutMs: Long = 30_000L,
         accept: String = ACCEPT_XML,
-        reuseConnections: Boolean = false
+        reuseConnections: Boolean = false,
+        allowNetwork: () -> Boolean = { true }
     ) : this(
         timeoutMs,
         totalTimeoutMs,
         { it.openConnection() as? HttpsURLConnection },
         System::nanoTime,
         accept,
-        reuseConnections
+        reuseConnections,
+        allowNetwork
     )
+
+    private fun isNetworkAllowed(): Boolean = allowNetwork() && processNetworkGate()
 
     override fun get(url: String, maxBytes: Int, call: HttpsCall): ByteArray? =
         (getWithStatus(url, maxBytes, call) as? HttpsGetResult.Ok)?.body
 
     override fun getWithStatus(url: String, maxBytes: Int, call: HttpsCall): HttpsGetResult {
+        if (!isNetworkAllowed()) return HttpsGetResult.Error
         val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalTimeoutMs)
         val address = httpsAddress(url) ?: return HttpsGetResult.Error
         val connection = runCatching { open(address) }.getOrNull() ?: return HttpsGetResult.Error
@@ -176,7 +202,7 @@ class HttpsClient internal constructor(
         val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - nanoTime())
         if (remainingMs <= 0) return HttpsGetResult.Error.also { connection.disconnect() }
         // A read blocked past the deadline ends when the connection is closed under it.
-        val watchdog = runCatching { WATCHDOG.schedule(connection::disconnect, remainingMs, TimeUnit.MILLISECONDS) }.getOrNull()
+        val watchdog = NetworkWatchdog.schedule(remainingMs) { connection.disconnect() }
         var cleanEof = false
         return try {
             connection.prepare(timeoutMs)
@@ -253,11 +279,12 @@ class HttpsClient internal constructor(
         totalTimeoutMs: Long = this.totalTimeoutMs,
         onLine: (String) -> Unit
     ): HttpsResponse {
+        if (!isNetworkAllowed()) throw IOException("Network access is blocked by settings")
         val address = httpsAddress(url) ?: throw IOException("Only https addresses are allowed")
         val connection = open(address) ?: throw IOException("Couldn't connect")
         if (!call.attach(connection)) throw IOException("Cancelled")
         val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalTimeoutMs)
-        val watchdog = runCatching { WATCHDOG.schedule(connection::disconnect, totalTimeoutMs, TimeUnit.MILLISECONDS) }.getOrNull()
+        val watchdog = NetworkWatchdog.schedule(totalTimeoutMs) { connection.disconnect() }
         var cleanEof = false
         try {
             val bodyBytes = body.toByteArray(Charsets.UTF_8)
@@ -387,11 +414,15 @@ class HttpsClient internal constructor(
         private const val MAX_ERROR_DRAIN_BYTES = 16 * 1024
         private const val MAX_LINE_CHARS = 256 * 1024
 
-        /** Closes exchanges that outlive their deadline. One daemon thread, ended while idle. */
-        private val WATCHDOG = ScheduledThreadPoolExecutor(1) { task -> Thread(task, "HttpsDeadline").apply { isDaemon = true } }.apply {
-            removeOnCancelPolicy = true
-            setKeepAliveTime(10, TimeUnit.SECONDS)
-            allowCoreThreadTimeOut(true)
+        /**
+         * Process-level fail-closed network floor installed at app startup (Tor / Web-Off). Defaults to permissive
+         * only in pure-JVM unit tests where no Android process exists.
+         */
+        @Volatile
+        private var processNetworkGate: () -> Boolean = { true }
+
+        fun installProcessNetworkGate(gate: () -> Boolean) {
+            processNetworkGate = gate
         }
 
         /** All of [input], or null as soon as it runs past [maxBytes] (the rest is never read). */

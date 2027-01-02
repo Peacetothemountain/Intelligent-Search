@@ -351,6 +351,7 @@ internal fun UnifiedGeminiInputBar(
     onLiveClick: () -> Unit,
     onClearAttachment: () -> Unit,
     onCopyAnswer: (String) -> Unit,
+    onStopAnswer: () -> Unit = {},
     onContinueInGemini: (String) -> Unit,
     onSwipeDown: () -> Unit,
     floatingLiveAvailableProvider: () -> Boolean = { true }
@@ -553,6 +554,7 @@ internal fun UnifiedGeminiInputBar(
                                 onSubmitPrompt = submitWithFlush,
                                 onClearAttachment = onClearAttachment,
                                 onCopyAnswer = onCopyAnswer,
+                                onStopAnswer = onStopAnswer,
                                 onContinueInGemini = onContinueInGemini
                             )
                             Spacer(modifier = Modifier.height(14.dp))
@@ -1116,6 +1118,7 @@ private fun ColumnScope.AskBarUpperContent(
     onSubmitPrompt: () -> Unit,
     onClearAttachment: () -> Unit,
     onCopyAnswer: (String) -> Unit,
+    onStopAnswer: () -> Unit = {},
     onContinueInGemini: (String) -> Unit
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -1164,6 +1167,7 @@ private fun ColumnScope.AskBarUpperContent(
     AskBarAnswerSlot(
         answerStateProvider = answerStateProvider,
         onCopyAnswer = onCopyAnswer,
+        onStopAnswer = onStopAnswer,
         onContinueInGemini = onContinueInGemini,
         modifier = Modifier.weight(1f, fill = false)
     )
@@ -1314,13 +1318,15 @@ private fun AskBarAnswerSlot(
     answerStateProvider: () -> AiAnswerState?,
     onCopyAnswer: (String) -> Unit,
     onContinueInGemini: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onStopAnswer: () -> Unit = {}
 ) {
     val answerState = answerStateProvider() ?: return
     Box(modifier = modifier.padding(horizontal = 20.dp)) {
         GeminiAnswerContent(
             answerState = answerState,
             onCopyAnswer = onCopyAnswer,
+            onStopAnswer = onStopAnswer,
             onContinueInGemini = onContinueInGemini
         )
     }
@@ -1475,6 +1481,7 @@ private fun BareGeminiIconButton(
 private fun GeminiAnswerContent(
     answerState: AiAnswerState,
     onCopyAnswer: (String) -> Unit,
+    onStopAnswer: () -> Unit = {},
     onContinueInGemini: (String) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1537,7 +1544,9 @@ private fun GeminiAnswerContent(
         when (answerState) {
             is AiAnswerState.Asking -> {
                 Row(
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -1545,8 +1554,17 @@ private fun GeminiAnswerContent(
                     Text(
                         text = "Asking ${answerState.provider.displayName}…",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
                     )
+                    TextButton(
+                        onClick = onStopAnswer,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Symbols.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Stop")
+                    }
                 }
             }
             is AiAnswerState.Answer -> {
@@ -1625,7 +1643,7 @@ private fun GeminiAnswerContent(
                         }
                     }
                 }
-                if (isExpandable || answerState.done) {
+                if (isExpandable || answerState.done || !answerState.done) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1633,6 +1651,16 @@ private fun GeminiAnswerContent(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (!answerState.done) {
+                            TextButton(
+                                onClick = onStopAnswer,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Symbols.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Stop")
+                            }
+                        }
                         if (isExpandable) {
                             TextButton(
                                 onClick = { isExpanded = !isExpanded },

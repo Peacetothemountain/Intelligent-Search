@@ -76,7 +76,7 @@ class NotificationAccessListener : NotificationListenerService() {
     override fun onCreate() {
         super.onCreate()
         val isExcluded: (String) -> Boolean = { pkg ->
-            pkg in hiddenApps || NotificationExtractor.isAppLocked(applicationContext, pkg)
+            pkg in hiddenApps || NotificationExtractor.isAppLocked(applicationContext, pkg, allowCached = true)
         }
         indexer = NotificationIndexer(
             index = index,
@@ -208,7 +208,9 @@ class NotificationAccessListener : NotificationListenerService() {
     override fun onNotificationRankingUpdate(rankingMap: RankingMap?) {
         if (!::indexer.isInitialized) return
         scope.launch {
-            indexer.purgeExcluded { entry ->
+            // Ranking updates can only change lockscreen visibility (VISIBILITY_SECRET), never OS App Lock.
+            // Purge in-memory with zero PackageManager IPCs; App Lock is verified live on overlay resume via syncIndex.
+            indexer.purgeMatchingEntries { entry ->
                 lockscreenVisibilityOverride(entry.key, rankingMap) == Notification.VISIBILITY_SECRET
             }
         }
@@ -337,6 +339,13 @@ internal class NotificationIndexer(
             } else {
                 index.remove(key)
             }
+        }
+    }
+
+    /** Purges cached active and dismissed notifications matching [isEntryExcluded] without PackageManager IPCs. */
+    fun purgeMatchingEntries(isEntryExcluded: (IndexedNotification) -> Boolean) {
+        synchronized(lock) {
+            index.removeWhere(isEntryExcluded)
         }
     }
 
@@ -480,18 +489,40 @@ internal class NotificationExtractor(
             return true
         }
 
+        private const val APP_LOCK_CACHE_TTL_MS = 15_000L
+
+        private data class CachedAppLock(val locked: Boolean, val sampledAtMs: Long)
+
+        private val appLockCache = java.util.concurrent.ConcurrentHashMap<String, CachedAppLock>()
+
         /**
          * Android 17 QPR2 / Android 18+ native App Lock: notifications from OS-locked apps must never be indexed into
          * unauthenticated search results.
+         *
+         * Live by default so resume-time purges (`NotificationAccess.syncIndex`, shortcut purges, and shortcut scans)
+         * immediately reflect a newly locked app. High-frequency background notification events may pass
+         * [allowCached] = true for a short TTL cache; lookup failures are never cached.
          */
-        internal fun isAppLocked(context: Context, packageName: String): Boolean {
+        internal fun isAppLocked(context: Context, packageName: String, allowCached: Boolean = false): Boolean {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
                 Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.CINNAMON_BUN_2
             ) return false
-            return runCatching {
+            val nowMs = SystemClock.elapsedRealtime()
+            if (allowCached) {
+                val cached = appLockCache[packageName]
+                if (cached != null && nowMs >= cached.sampledAtMs && (nowMs - cached.sampledAtMs) <= APP_LOCK_CACHE_TTL_MS) {
+                    return cached.locked
+                }
+            }
+            val result = runCatching {
                 val flags = PackageManager.ApplicationInfoFlags.of(PackageManager.GET_APP_LOCK_INFO)
                 context.packageManager.getApplicationInfo(packageName, flags).isAppLockEnabled
-            }.getOrDefault(false)
+            }.getOrNull() ?: return false
+            if (appLockCache.size >= 256 && !appLockCache.containsKey(packageName)) {
+                appLockCache.entries.removeIf { (_, entry) -> nowMs - entry.sampledAtMs > APP_LOCK_CACHE_TTL_MS }
+            }
+            appLockCache[packageName] = CachedAppLock(result, nowMs)
+            return result
         }
         private val KNOWN_CLOCKS = setOf(
             "com.google.android.deskclock", "com.android.deskclock", "com.sec.android.app.clockpackage",

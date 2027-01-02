@@ -330,9 +330,27 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     }
                 }
                 item {
+                    val capReached by androidx.compose.runtime.produceState(false, searchFiles, resumeTick) {
+                        if (!searchFiles) {
+                            value = false
+                            return@produceState
+                        }
+                        val app = context.applicationContext
+                        val ep = runCatching {
+                            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                                app,
+                                com.pixel.intelligentsearch.di.AppEntryPoint::class.java
+                            )
+                        }.getOrNull() ?: return@produceState
+                        ep.corpusIndexManager().fileIndexCapReached.collect { value = it }
+                    }
                     SettingsRow(
                         title = "Add Folder",
-                        subtitle = "Choose a folder such as Documents. Subfolders inside Downloads can also be added.",
+                        subtitle = if (capReached) {
+                            "Some folders are too large to index completely. Older or deeply nested files may not appear in search."
+                        } else {
+                            "Choose a folder such as Documents. Subfolders inside Downloads can also be added."
+                        },
                         icon = Symbols.Outlined.CreateNewFolder,
                         onClick = {
                             runCatching { folderPicker.launch(null) }
@@ -386,7 +404,12 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                 }
                 item {
                     var imageText by rememberSetting(SettingsManager.FILES_IMAGE_TEXT)
-                    val imageCounts by androidx.compose.runtime.produceState<Pair<Int, Int>?>(null, searchFiles, imageText, resumeTick) {
+                    val indexProgress by androidx.compose.runtime.produceState<com.pixel.intelligentsearch.core.files.IndexProgress?>(
+                        null,
+                        searchFiles,
+                        imageText,
+                        resumeTick
+                    ) {
                         if (!searchFiles || !imageText) {
                             value = null
                             return@produceState
@@ -409,12 +432,22 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         ) { a, b, c -> Triple(a, b, c) }
                             .collect {
                                 value = runCatching {
-                                    contentIndex.imageIndexCounts(corpus.filesSnapshot)
+                                    contentIndex.progressCounts(corpus.filesSnapshot)
                                 }.getOrNull()
                             }
                     }
-                    val progressPrefix = imageCounts?.takeIf { it.second > 0 }?.let { (read, total) ->
-                        "$read of $total images indexed. "
+                    val progressPrefix = indexProgress?.let { p ->
+                        when {
+                            p.pausedByTor && p.totalImages > 0 ->
+                                "${p.indexedImages} of ${p.totalImages} images indexed. Paused while Tor is your search engine. "
+                            p.pausedByTor ->
+                                "Paused while Tor is your search engine. "
+                            p.totalImages > 0 && p.pendingImages > 0 ->
+                                "${p.indexedImages} of ${p.totalImages} images indexed. Finishes while charging or idle. "
+                            p.totalImages > 0 ->
+                                "${p.indexedImages} of ${p.totalImages} images indexed. "
+                            else -> ""
+                        }
                     }.orEmpty()
                     SettingsRowToggle(
                         title = "Search Text in Images",
@@ -440,10 +473,21 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                                 } else when (ImageTextReader.prepareAndWait(app)) {
                                     ImageTextReader.Readiness.READY -> ep.fileContentIndex().runScheduledIndex(app)
                                     ImageTextReader.Readiness.DOWNLOADING -> withContext(Dispatchers.Main) {
-                                        // The idle indexing job picks the images up once the download is in.
+                                        // The catch-up/idle job picks images up once the download finishes.
                                         if (ImageTextReader.isEnabled(app)) {
                                             Toast.makeText(app, "Google Play services is downloading the text reader. Images will be searchable later.", Toast.LENGTH_LONG).show()
                                         }
+                                    }
+                                    ImageTextReader.Readiness.BLOCKED -> withContext(Dispatchers.Main) {
+                                        val isTor = com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(
+                                            SettingsManager.storedPrefs(app)
+                                        )
+                                        val message = if (isTor) {
+                                            "Image text indexing is paused while Tor is your search engine."
+                                        } else {
+                                            "Turn on Web search once to download the image text reader."
+                                        }
+                                        Toast.makeText(app, message, Toast.LENGTH_LONG).show()
                                     }
                                     ImageTextReader.Readiness.UNAVAILABLE -> withContext(Dispatchers.Main) {
                                         SettingsManager.storedPrefs(app).edit { put(SettingsManager.FILES_IMAGE_TEXT, false) }

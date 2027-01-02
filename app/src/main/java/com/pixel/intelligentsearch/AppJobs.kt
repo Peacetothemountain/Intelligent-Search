@@ -61,6 +61,18 @@ enum class AppJob(val id: Int) {
         override suspend fun run(context: Context, extras: PersistableBundle) {
             context.appEntryPoint.fileContentIndex().runScheduledIndex(context)
         }
+    },
+    /** One-off document backlog pass, rescheduled by itself only while it keeps making progress. */
+    FILE_CONTENT_CATCH_UP(1012) {
+        override suspend fun run(context: Context, extras: PersistableBundle) {
+            context.appEntryPoint.fileContentIndex().runCatchUpDocs(context)
+        }
+    },
+    /** One-off image text backlog pass while charging, rescheduled by itself only while it keeps making progress. */
+    FILE_OCR_CATCH_UP(1013) {
+        override suspend fun run(context: Context, extras: PersistableBundle) {
+            context.appEntryPoint.fileContentIndex().runCatchUpOcr(context)
+        }
     };
 
     abstract suspend fun run(context: Context, extras: PersistableBundle)
@@ -70,13 +82,26 @@ enum class AppJob(val id: Int) {
 
     /**
      * Schedules this job, replacing one already waiting (a running one is stopped), or with [keepExisting] leaving a
-     * waiting one as it is. A job that can't be scheduled is logged.
+     * waiting one as it is, as long as it was scheduled with the same [revision]: raising a job's revision replaces a
+     * waiting one set up by an older version. [setUp] may set extras of its own; the revision is added to them. A job
+     * that can't be scheduled is logged.
      */
-    fun schedule(context: Context, keepExisting: Boolean = false, setUp: JobInfo.Builder.() -> Unit) {
+    fun schedule(
+        context: Context,
+        keepExisting: Boolean = false,
+        revision: Int = 0,
+        setUp: JobInfo.Builder.() -> Unit
+    ) {
         runCatching {
             val scheduler = context.jobScheduler() ?: return
-            if (keepExisting && isPending(context)) return
-            scheduler.schedule(JobInfo.Builder(id, ComponentName(context, AppJobService::class.java)).apply(setUp).build())
+            if (keepExisting) {
+                val pending = scheduler.getPendingJob(id)
+                if (pending != null && AppJobs.ours(context, pending) && pending.extras.getInt(AppJobs.KEY_JOB_REVISION, 0) == revision) return
+            }
+            val builder = JobInfo.Builder(id, ComponentName(context, AppJobService::class.java)).apply(setUp)
+            // The builder has no getter for extras: they are read back from a first build, then kept with the revision.
+            val extras = PersistableBundle(builder.build().extras).apply { putInt(AppJobs.KEY_JOB_REVISION, revision) }
+            scheduler.schedule(builder.setExtras(extras).build())
         }.onFailure { Log.w(AppJobs.TAG, "Couldn't schedule $name", it) }
     }
 
@@ -91,6 +116,9 @@ enum class AppJob(val id: Int) {
 
 internal object AppJobs {
     const val TAG = "AppJobs"
+
+    /** The extra holding the revision a job was scheduled with, see [AppJob.schedule]. */
+    const val KEY_JOB_REVISION = "app_job_revision"
 
     fun ours(context: Context, job: JobInfo?): Boolean =
         job?.service == ComponentName(context, AppJobService::class.java)

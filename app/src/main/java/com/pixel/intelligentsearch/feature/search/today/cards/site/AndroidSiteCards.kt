@@ -74,7 +74,9 @@ internal class SiteCardException(message: String) : Exception(message)
  */
 internal class AndroidSiteCards private constructor(
     private val context: Context,
-    private val fetcher: SiteFetcher = SiteFetcher(),
+    private val fetcher: SiteFetcher = SiteFetcher(
+        allowNetwork = { NetworkPolicy.siteBlock(SettingsManager.storedPrefs(context)) == null }
+    ),
     private val now: () -> Long = System::currentTimeMillis
 ) : SiteCards {
 

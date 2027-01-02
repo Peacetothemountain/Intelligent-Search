@@ -166,6 +166,7 @@ internal fun GeminiOverlayScreen(
     onShareScreen: () -> Unit,
     onOpenGeminiLive: () -> Unit = onShareScreen,
     onCopyAnswer: (String) -> Unit,
+    onStopAnswer: () -> Unit = {},
     onContinueInGemini: (String) -> Unit,
     onDismiss: () -> Unit,
     baseMode: GeminiOverlayMode? = null,
@@ -221,6 +222,7 @@ internal fun GeminiOverlayScreen(
         onShareScreen = onShareScreen,
         onOpenGeminiLive = onOpenGeminiLive,
         onCopyAnswer = onCopyAnswer,
+        onStopAnswer = onStopAnswer,
         onContinueInGemini = onContinueInGemini,
         onDismiss = onDismiss,
         baseModeProvider = remember { { baseModeState.value } },
@@ -270,6 +272,7 @@ internal fun GeminiOverlayScreen(
     onShareScreen: () -> Unit,
     onOpenGeminiLive: () -> Unit = onShareScreen,
     onCopyAnswer: (String) -> Unit,
+    onStopAnswer: () -> Unit = {},
     onContinueInGemini: (String) -> Unit,
     onDismiss: () -> Unit,
     baseModeProvider: () -> GeminiOverlayMode? = { null },
@@ -734,6 +737,7 @@ internal fun GeminiOverlayScreen(
                                 onLiveClick = onOpenGeminiLive,
                                 onClearAttachment = onClearAttachment,
                                 onCopyAnswer = onCopyAnswer,
+                                onStopAnswer = onStopAnswer,
                                 onContinueInGemini = onContinueInGemini,
                                 onSwipeDown = {
                                     playCancelHaptic()
